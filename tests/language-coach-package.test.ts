@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { spawnSync } from "node:child_process";
 import test from "node:test";
 
 const require = createRequire(import.meta.url);
@@ -87,7 +88,7 @@ test("fork workflow packages through the shared script", () => {
 	assert.match(workflow, /node scripts\/package-language-coach\.mjs/);
 });
 
-type WorkflowStep = { uses?: string; run?: string; with?: Record<string, unknown> };
+type WorkflowStep = { name?: string; uses?: string; run?: string; with?: Record<string, unknown> };
 type WorkflowJob = { permissions?: Record<string, unknown>; steps?: WorkflowStep[]; needs?: string };
 type Workflow = { permissions?: Record<string, unknown>; jobs?: Record<string, WorkflowJob> };
 
@@ -110,6 +111,137 @@ test("the fork release workflow grants write only on the release job", () => {
 	const scripts = (publish.steps ?? []).map(step => step.run).filter((run): run is string => typeof run === "string");
 	assert.equal(scripts.length, 1);
 	assert.match(scripts[0] ?? "", /gh release/);
+});
+
+/** The `gh` boundary: answers the release and tag-lookup calls from a fixed world and logs every call. */
+const GH_STUB = String.raw`
+const fs = require("node:fs");
+const { spawnSync } = require("node:child_process");
+const world = JSON.parse(fs.readFileSync(process.env.GH_STUB_WORLD, "utf8"));
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.GH_STUB_LOG, JSON.stringify(args) + "\n");
+const refuse = (code) => { console.error("gh stub refused: " + args.join(" ")); process.exit(code); };
+const [group, action, name] = args;
+if (group === "release" && action === "view") process.exit(world.releases.includes(name) ? 0 : 1);
+if (group === "release" && ["create", "upload"].includes(action)) process.exit(0);
+if (group !== "api") refuse(99);
+if (world.apiFails) refuse(1);
+const refs = /^repos\/[^/]+\/[^/]+\/git\/matching-refs\/tags\/(.+)$/.exec(action);
+const tagObject = /^repos\/[^/]+\/[^/]+\/git\/tags\/(.+)$/.exec(action);
+let body;
+if (refs) body = Object.entries(world.tags).filter(([tag]) => tag.startsWith(refs[1])).map(([tag, object]) => ({ ref: "refs/tags/" + tag, object }));
+else if (tagObject && world.objects[tagObject[1]]) body = { sha: tagObject[1], object: world.objects[tagObject[1]] };
+else refuse(1);
+const filter = args.indexOf("--jq");
+process.stdout.write(filter < 0 ? JSON.stringify(body) : spawnSync("jq", ["-r", args[filter + 1]], { input: JSON.stringify(body), encoding: "utf8" }).stdout);
+`;
+
+type TagObject = { type: string; sha: string };
+type GhWorld = { tags?: Record<string, TagObject>; objects?: Record<string, TagObject>; releases?: string[]; apiFails?: boolean };
+/** What one execution of the publish shell did: its exit status, output and every `gh` call it made. */
+interface PublishRun { status: number | null; output: string; calls: string[][]; writes: string[][] }
+
+const BUILT = "a".repeat(40), OTHER = "b".repeat(40), ANNOTATED = "c".repeat(40), NESTED = "d".repeat(40);
+const VERSION = "1.2.3", TAG = `language-coach-v${VERSION}`, ARCHIVE = `dist/language-coach-${VERSION}.zip`;
+const commit = (sha: string): TagObject => ({ type: "commit", sha });
+const tagged = (sha: string): TagObject => ({ type: "tag", sha });
+
+function publishScript(): string {
+	const workflow = yaml.load(fs.readFileSync(path.join(root, ".github", "workflows", "language-coach-release.yml"), "utf8")) as Workflow;
+	const step = workflow.jobs?.publish?.steps?.find(candidate => candidate.name === "Publish GitHub release asset");
+	assert.ok(step?.run, "the publish job must have the release step");
+	return step.run;
+}
+
+/** Runs the workflow's own publish shell against the `gh` boundary stub in a throwaway checkout. */
+function runPublish(world: GhWorld, trigger: Record<string, string> = { GITHUB_REF_TYPE: "branch", GITHUB_REF_NAME: "main" }): PublishRun {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-release-publish-"));
+	try {
+		fs.mkdirSync(path.join(dir, "bin"));
+		fs.writeFileSync(path.join(dir, "bin", "gh"), `#!${process.execPath}\n${GH_STUB}`, { mode: 0o755 });
+		fs.writeFileSync(path.join(dir, "world.json"), JSON.stringify({ tags: {}, objects: {}, releases: [], ...world }));
+		fs.mkdirSync(path.join(dir, "plugins", "language-coach", "dist"), { recursive: true });
+		fs.writeFileSync(path.join(dir, "plugins", "language-coach", "dist", "manifest.json"), JSON.stringify({ version: VERSION }));
+		fs.mkdirSync(path.join(dir, "dist"));
+		fs.writeFileSync(path.join(dir, ARCHIVE), "zip");
+		const env = {
+			NODE_ENV: "test" as const, PATH: `${path.join(dir, "bin")}:${path.dirname(process.execPath)}:/usr/bin:/bin`,
+			GH_REPO: "fork/learnharness", GITHUB_SHA: BUILT,
+			GH_STUB_WORLD: path.join(dir, "world.json"), GH_STUB_LOG: path.join(dir, "gh.log"),
+			...trigger,
+		};
+		const result = spawnSync("bash", ["-e", "-c", publishScript()], { cwd: dir, encoding: "utf8", env });
+		const logged = fs.existsSync(env.GH_STUB_LOG) ? fs.readFileSync(env.GH_STUB_LOG, "utf8") : "";
+		const calls = logged.split("\n").filter(Boolean).map(line => JSON.parse(line) as string[]);
+		const writes = calls.filter(([group, action]) => group === "release" && ["create", "upload"].includes(action ?? ""));
+		return { status: result.status, output: result.stdout + result.stderr, calls, writes };
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+const verb = (run: PublishRun, action: string) => run.calls.find(([group, name]) => group === "release" && name === action);
+
+function assertPublished(run: PublishRun, { created }: { created: boolean }) {
+	assert.equal(run.status, 0, run.output);
+	const create = verb(run, "create");
+	assert.equal(create !== undefined, created, "release creation must match whether a release already existed");
+	if (create) assert.equal(create[create.indexOf("--target") + 1], BUILT, "a new release must be bound to the built commit");
+	assert.deepEqual(verb(run, "upload"), ["release", "upload", TAG, ARCHIVE, "--clobber"]);
+}
+
+function assertRefused(run: PublishRun) {
+	assert.notEqual(run.status, 0, "the publish step must fail");
+	assert.deepEqual(run.writes, [], "no release or asset write may precede a failed verification");
+}
+
+test("a new release tag is created at the built commit, not at the default branch head", () => {
+	// A tag that merely shares the prefix of this one is not this tag.
+	assertPublished(runPublish({ tags: { [`${TAG}0`]: commit(OTHER) } }), { created: true });
+});
+
+const BOUND_TAGS: Record<string, GhWorld> = {
+	lightweight: { tags: { [TAG]: commit(BUILT) } },
+	annotated: { tags: { [TAG]: tagged(ANNOTATED) }, objects: { [ANNOTATED]: commit(BUILT) } },
+	"nested annotated": { tags: { [TAG]: tagged(ANNOTATED) }, objects: { [ANNOTATED]: tagged(NESTED), [NESTED]: commit(BUILT) } },
+};
+const MOVED_TAGS: Record<string, GhWorld> = {
+	lightweight: { tags: { [TAG]: commit(OTHER) } },
+	annotated: { tags: { [TAG]: tagged(ANNOTATED) }, objects: { [ANNOTATED]: commit(OTHER) } },
+	"nested annotated": { tags: { [TAG]: tagged(ANNOTATED) }, objects: { [ANNOTATED]: tagged(NESTED), [NESTED]: commit(OTHER) } },
+	"non-commit": { tags: { [TAG]: { type: "tree", sha: BUILT } } },
+};
+
+for (const [kind, world] of Object.entries(BOUND_TAGS)) {
+	test(`a ${kind} tag on the built commit is reused on a re-run with its release`, () => {
+		assertPublished(runPublish({ ...world, releases: [TAG] }), { created: false });
+	});
+	test(`a ${kind} tag on the built commit gets its missing release at that commit`, () => {
+		assertPublished(runPublish(world, { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: TAG }), { created: true });
+	});
+}
+
+for (const [kind, world] of Object.entries(MOVED_TAGS)) {
+	test(`a ${kind} tag on another commit is refused before any asset write`, () => {
+		assertRefused(runPublish({ ...world, releases: [TAG] }));
+	});
+	test(`a ${kind} tag on another commit is refused even though it has no release yet`, () => {
+		assertRefused(runPublish(world));
+	});
+}
+
+test("a release whose tag does not exist is refused rather than uploaded to", () => {
+	assertRefused(runPublish({ releases: [TAG] }));
+});
+
+test("a failing tag lookup stops the publish before any write", () => {
+	assertRefused(runPublish({ apiFails: true }));
+});
+
+test("a pushed tag that is not the manifest version is refused before any lookup", () => {
+	const run = runPublish({}, { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "language-coach-v9.9.9" });
+	assertRefused(run);
+	assert.deepEqual(run.calls, []);
 });
 
 test("the stored zip refuses an archive that would overflow the 32-bit offset fields", () => {

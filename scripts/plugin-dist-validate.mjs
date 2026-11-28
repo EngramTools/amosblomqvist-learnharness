@@ -6,6 +6,7 @@ const NUMERIC_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const PLUGIN_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const ENTRY_NAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 const NON_DISTRIBUTABLE = /^(?:\.env(?:\..*)?|auth\.json|.*-credentials\.json.*)$/;
+const MANIFEST_ENTRIES = [["main", ".js"], ["backend", ".cjs"], ["styles", ".css"]];
 
 export function directoryRoot(input) {
 	const absolute = path.resolve(input);
@@ -14,21 +15,45 @@ export function directoryRoot(input) {
 	return fs.realpathSync(absolute);
 }
 
-export function admit(root, filename, kind, optional = false) {
+/** Whether a relative path leaves the directory it was taken from. */
+function escapes(relative) {
+	if (path.isAbsolute(relative)) return true;
+	return relative === ".." || relative.startsWith(".." + path.sep);
+}
+
+export function inside(parent, child) {
+	return !escapes(path.relative(parent, child));
+}
+
+function relativeInside(root, filename) {
 	const relative = path.relative(root, filename);
-	if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) throw Error(`Refusing path outside root: ${filename}`);
+	if (escapes(relative)) throw Error(`Refusing path outside root: ${filename}`);
+	return relative;
+}
+
+function checkKind(stat, current, directory) {
+	if (stat.isSymbolicLink()) throw Error(`Refusing symlink: ${current}`);
+	const label = directory ? "directory" : "file";
+	if (!{ directory: stat.isDirectory(), file: stat.isFile() }[label]) throw Error(`Refusing non-${label}: ${current}`);
+}
+
+export function admit(root, filename, kind, optional = false) {
+	const relative = relativeInside(root, filename);
 	let current = root;
 	const parts = relative ? ["", ...relative.split(path.sep)] : [""];
-	for (let index = 0; index < parts.length; index++) {
-		current = path.join(current, parts[index]);
+	for (const [index, part] of parts.entries()) {
+		current = path.join(current, part);
 		const stat = fs.lstatSync(current, { throwIfNoEntry: false });
 		if (!stat && optional) return false;
 		if (!stat) throw Error(`Missing package path: ${current}`);
-		if (stat.isSymbolicLink()) throw Error(`Refusing symlink: ${current}`);
-		const directory = index < parts.length - 1 || kind === "directory";
-		if (directory ? !stat.isDirectory() : !stat.isFile()) throw Error(`Refusing non-${directory ? "directory" : "file"}: ${current}`);
+		checkKind(stat, current, index < parts.length - 1 || kind === "directory");
 	}
 	return true;
+}
+
+function checkDistributable(name, filename, stat) {
+	if (stat.isSymbolicLink()) throw Error(`Refusing package symlink: ${filename}`);
+	if (["data", "node_modules", ".git"].includes(name) || NON_DISTRIBUTABLE.test(name)) throw Error(`Refusing non-distributable package entry: ${filename}`);
 }
 
 export function packageFiles(root, directory) {
@@ -36,27 +61,40 @@ export function packageFiles(root, directory) {
 	return fs.readdirSync(directory).sort().flatMap(name => {
 		const filename = path.join(directory, name);
 		const stat = fs.lstatSync(filename);
-		if (stat.isSymbolicLink()) throw Error(`Refusing package symlink: ${filename}`);
-		if (["data", "node_modules", ".git"].includes(name) || NON_DISTRIBUTABLE.test(name)) throw Error(`Refusing non-distributable package entry: ${filename}`);
+		checkDistributable(name, filename, stat);
 		if (stat.isDirectory()) return packageFiles(root, filename);
 		admit(root, filename, "file");
 		return [filename];
 	});
 }
 
-function requireVersionField(value, key) {
-	if (typeof value[key] !== "string" || !NUMERIC_VERSION.test(value[key])) throw Error(`Manifest ${key} must be a numeric x.y.z version`);
+/** A declared manifest entry must be a bare file name with the extension its key requires. */
+function requireEntryName(value, key, extension) {
+	const named = typeof value[key] === "string" && ENTRY_NAME.test(value[key]);
+	if (!named || !value[key].endsWith(extension)) throw Error(`Manifest ${key} must name a root ${extension} file`);
 }
 
-function requireOptionalString(value, key) {
-	if (value[key] !== undefined && typeof value[key] !== "string") throw Error(`Manifest ${key} must be a string`);
+const isText = value => typeof value === "string";
+const isVersion = value => isText(value) && NUMERIC_VERSION.test(value);
+const optionalText = value => value === undefined || isText(value);
+/** Manifest fields in the order they are checked, each with the error a violation raises. */
+const FIELD_RULES = [
+	["id", value => isText(value) && PLUGIN_ID.test(value), "Invalid plugin manifest id"],
+	["apiVersion", value => value === 1, "Expected plugin apiVersion 1"],
+	["name", value => isText(value) && value.trim() !== "", "Manifest name is required"],
+	["version", isVersion, "Manifest version must be a numeric x.y.z version"],
+	["minAppVersion", isVersion, "Manifest minAppVersion must be a numeric x.y.z version"],
+	["description", optionalText, "Manifest description must be a string"],
+	["author", optionalText, "Manifest author must be a string"],
+];
+
+function requireValidFields(value) {
+	for (const [key, valid, message] of FIELD_RULES) if (!valid(value[key])) throw Error(message);
 }
 
-function requireManifestEntry(value, root, dist, key, extension) {
-	if (value[key] === undefined) return;
-	const entry = value[key];
-	if (typeof entry !== "string" || !ENTRY_NAME.test(entry) || !entry.endsWith(extension)) throw Error(`Manifest ${key} must name a root ${extension} file`);
-	admit(root, path.join(dist, entry), "file");
+function requireEntryPoints(value) {
+	if (!value.main && !value.backend) throw Error("A plugin needs a main or backend entry");
+	if (value.styles && !value.main) throw Error("styles requires a frontend main entry");
 }
 
 /** Validate manifest.json and referenced entry files under dist. */
@@ -64,17 +102,13 @@ export function validateBuiltManifest(root, dist) {
 	const filename = path.join(dist, "manifest.json");
 	admit(root, filename, "file");
 	const value = JSON.parse(fs.readFileSync(filename, "utf8"));
-	if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("Invalid plugin manifest");
-	if (typeof value.id !== "string" || !PLUGIN_ID.test(value.id)) throw Error("Invalid plugin manifest id");
-	if (value.apiVersion !== 1) throw Error("Expected plugin apiVersion 1");
-	if (typeof value.name !== "string" || !value.name.trim()) throw Error("Manifest name is required");
-	requireVersionField(value, "version");
-	requireVersionField(value, "minAppVersion");
-	requireOptionalString(value, "description");
-	requireOptionalString(value, "author");
-	for (const [key, extension] of [["main", ".js"], ["backend", ".cjs"], ["styles", ".css"]]) requireManifestEntry(value, root, dist, key, extension);
-	if (!value.main && !value.backend) throw Error("A plugin needs a main or backend entry");
-	if (value.styles && !value.main) throw Error("styles requires a frontend main entry");
+	if (Object.prototype.toString.call(value) !== "[object Object]") throw Error("Invalid plugin manifest");
+	requireValidFields(value);
+	for (const [key, extension] of MANIFEST_ENTRIES.filter(([key]) => value[key] !== undefined)) {
+		requireEntryName(value, key, extension);
+		admit(root, path.join(dist, value[key]), "file");
+	}
+	requireEntryPoints(value);
 	return value;
 }
 
@@ -85,11 +119,6 @@ export function validateBuiltPackage(projectRoot, distDirectory = path.join(proj
 	const manifest = validateBuiltManifest(root, dist);
 	const files = packageFiles(root, dist);
 	return { root, dist, manifest, files };
-}
-
-export function inside(parent, child) {
-	const relative = path.relative(parent, child);
-	return !relative || (relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative));
 }
 
 export function targetDist(root, plugin) {

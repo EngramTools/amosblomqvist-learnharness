@@ -33,7 +33,7 @@ function withPayload(test: (fixture: {
 		seedAuthoringReferenceFixture(root);
 		write(path.join("scripts", "build-server.mjs"), source);
 		write("scripts/build-plugin-authoring.mjs", fs.readFileSync(new URL("../scripts/build-plugin-authoring.mjs", import.meta.url), "utf8"));
-		for (const name of ["install-plugin-local.mjs", "plugin-dist-validate.mjs"]) {
+		for (const name of ["install-plugin-local.mjs", "plugin-dist-validate.mjs", "create-stored-zip.mjs"]) {
 			write(`scripts/${name}`, fs.readFileSync(new URL(`../scripts/${name}`, import.meta.url), "utf8"));
 		}
 		write("package.json", JSON.stringify({ version: "0.4.1" }));
