@@ -31,7 +31,7 @@ async function settingsReply(hold: FixtureOptions["holdSettings"]): Promise<unkn
 
 async function answer(options: FixtureOptions, operation: string, input?: unknown): Promise<unknown> {
   if (operation === "get-settings") return settingsReply(options.holdSettings);
-  if (operation === "get-coach-profile") return { targetLanguage: "en-US", firstLanguage: "en" };
+  if (operation === "get-coach-profile") return { targetLanguage: options.targetLanguage ?? "en-US", firstLanguage: "en" };
   if (operation === "get-reference-audio") return options.referenceAudio ?? { status: "unavailable", reason: "Reference audio is unavailable." };
   if (options.failSave) {
     throw new Error(options.rejectWithKey ? `Transport failed near ${options.rejectWithKey}` : "The settings could not be saved.");
@@ -44,7 +44,7 @@ async function answer(options: FixtureOptions, operation: string, input?: unknow
     tonePerfectConfigured: true,
     enVoice: typeof fields.enVoice === "string" ? fields.enVoice : DEFAULT_EN_VOICE,
     zhVoice: typeof fields.zhVoice === "string" ? fields.zhVoice : DEFAULT_ZH_VOICE,
-    targetLanguage: "en-US",
+    targetLanguage: options.targetLanguage ?? "en-US",
     firstLanguage: "en",
   };
 }
@@ -57,6 +57,8 @@ type FixtureOptions = {
   assessments?: unknown[];
   pendingAssessment?: Promise<unknown>;
   referenceAudio?: unknown;
+  /** The target language the saved coach profile reports. */
+  targetLanguage?: string;
   /** Holds the first get-settings reply until released, with this region. */
   holdSettings?: { until: Promise<void>; region: string; fail?: boolean };
 };
@@ -588,6 +590,40 @@ test("the reference play button is disabled with the missing-key reason, and the
   assert.equal(play.disabled, true);
   assert.match(container.textContent!, /Add an Azure Speech key in Language coach settings\./);
   assert.equal((button(container, "Record") as HTMLButtonElement).disabled, false);
+  controller.abort();
+});
+
+test("the reference play button stays disabled until the settings say whether Azure is configured", async () => {
+  const hold = Promise.withResolvers<void>();
+  const { f, container, controller } = await mounted({ holdSettings: { until: hold.promise, region: "westus" } });
+  const region = container.querySelector("#lh-language-coach-region") as HTMLInputElement;
+  region.value = "eastus";
+  fire(f.document, region, "input");
+  await settle();
+  const play = button(container, "Play reference") as HTMLButtonElement;
+  assert.equal(play.disabled, true);
+
+  hold.resolve();
+  await settle();
+  assert.equal(play.disabled, true);
+  assert.match(container.textContent!, /Add an Azure Speech key in Language coach settings\./);
+  controller.abort();
+});
+
+test("the target language select follows the loaded profile and is saved", async () => {
+  const { f, container, controller } = await mounted({ targetLanguage: "zh-CN" });
+  const select = container.querySelector("#lh-language-coach-target") as HTMLSelectElement;
+  assert.equal(select.value, "zh-CN");
+
+  const english = Array.from(select.options).find(option => option.value === "en-US");
+  assert.ok(english);
+  english.selected = true;
+  fire(f.document, select, "change");
+  fire(f.document, container.querySelector("form")!, "submit");
+  await settle();
+
+  const save = f.calls.find(call => call.operation === "save-settings");
+  assert.equal((save?.input as Record<string, unknown> | undefined)?.targetLanguage, "en-US");
   controller.abort();
 });
 

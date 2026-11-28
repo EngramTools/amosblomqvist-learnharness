@@ -107,6 +107,8 @@ async function requestAzureAudio(request: AzureRequest): Promise<AzureResult> {
       },
       body: request.ssml,
       signal: controller.signal,
+      // A redirect is never followed, so the subscription key cannot reach another origin.
+      redirect: "manual",
     }).catch(() => null);
     if (!response) return unavailable(timedOut ? "Azure reference audio timed out." : "Azure reference audio could not be reached.");
     return await readAudioResponse(response, () => timedOut);
@@ -142,7 +144,7 @@ export async function synthesizeReference(options: ReferenceTtsOptions): Promise
   });
   if (audio.status !== "ok") return audio;
   try {
-    writeCachedReferenceAudio({
+    await writeCachedReferenceAudio({
       directory: options.cacheDirectory,
       key,
       audio: audio.audio,

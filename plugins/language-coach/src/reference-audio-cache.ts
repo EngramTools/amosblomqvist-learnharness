@@ -5,7 +5,11 @@ import path from "node:path";
 export const DEFAULT_REFERENCE_CACHE_ENTRIES = 64;
 
 const INDEX_FILE = "index.json";
+const LOCK_FILE = ".index.lock";
 const KEY_PATTERN = /^[a-f0-9]{64}$/;
+const LOCK_WAIT_MS = 20;
+const LOCK_TIMEOUT_MS = 5_000;
+const LOCK_STALE_MS = 30_000;
 
 export type ReferenceAudioIdentity = { voice: string; text: string; pronunciation: string };
 export type CachedReferenceAudio = { audio: Uint8Array; contentType: string };
@@ -84,6 +88,44 @@ function cacheLimit(maxEntries: number | undefined): number {
     : DEFAULT_REFERENCE_CACHE_ENTRIES;
 }
 
+function sleep(ms: number): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  setTimeout(resolve, ms);
+  return promise;
+}
+
+/** Serialises index updates so two writers cannot lose each other's entries. */
+async function acquireIndexLock(directory: string): Promise<() => void> {
+  const lockPath = path.join(directory, LOCK_FILE);
+  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  for (;;) {
+    try {
+      const handle = fs.openSync(lockPath, "wx");
+      return () => {
+        fs.closeSync(handle);
+        fs.rmSync(lockPath, { force: true });
+      };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      const stat = fs.statSync(lockPath, { throwIfNoEntry: false });
+      if (stat && Date.now() - stat.mtimeMs > LOCK_STALE_MS) {
+        fs.rmSync(lockPath, { force: true });
+        continue;
+      }
+      if (Date.now() > deadline) throw new Error("The reference audio cache is locked by another writer.");
+      await sleep(LOCK_WAIT_MS);
+    }
+  }
+}
+
+/** Audio without an index entry is unreachable, so it is removed instead of lingering. */
+function pruneOrphanAudio(directory: string, entries: CacheEntry[]): void {
+  const known = new Set(entries.map(entry => `${entry.key}.mp3`));
+  for (const name of fs.readdirSync(directory)) {
+    if (name.endsWith(".mp3") && !known.has(name)) fs.rmSync(path.join(directory, name), { force: true });
+  }
+}
+
 export function readCachedReferenceAudio(directory: string, key: string): CachedReferenceAudio | undefined {
   const entry = readIndex(directory).find(item => item.key === key);
   if (!entry) return undefined;
@@ -96,12 +138,19 @@ export function readCachedReferenceAudio(directory: string, key: string): Cached
 }
 
 /** Insertion order is age order, so the first entries are the oldest. */
-export function writeCachedReferenceAudio(store: StoreReferenceAudio): void {
+export async function writeCachedReferenceAudio(store: StoreReferenceAudio): Promise<void> {
   fs.mkdirSync(store.directory, { recursive: true });
-  const entries = readIndex(store.directory).filter(entry => entry.key !== store.key);
-  writeAudio(store.directory, store.key, store.audio);
-  entries.push({ key: store.key, contentType: store.contentType });
-  const evicted = entries.splice(0, Math.max(0, entries.length - cacheLimit(store.maxEntries)));
-  for (const entry of evicted) fs.rmSync(audioFile(store.directory, entry.key), { force: true });
-  writeIndex(store.directory, entries);
+  const release = await acquireIndexLock(store.directory);
+  try {
+    const entries = readIndex(store.directory).filter(entry => entry.key !== store.key
+      && fs.existsSync(audioFile(store.directory, entry.key)));
+    writeAudio(store.directory, store.key, store.audio);
+    entries.push({ key: store.key, contentType: store.contentType });
+    const evicted = entries.splice(0, Math.max(0, entries.length - cacheLimit(store.maxEntries)));
+    for (const entry of evicted) fs.rmSync(audioFile(store.directory, entry.key), { force: true });
+    writeIndex(store.directory, entries);
+    pruneOrphanAudio(store.directory, entries);
+  } finally {
+    release();
+  }
 }

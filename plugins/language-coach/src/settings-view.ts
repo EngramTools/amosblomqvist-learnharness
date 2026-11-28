@@ -187,7 +187,8 @@ function applyPublicSettings(fields: FormFields, settings: PublicSettings, profi
   fields.region.input.value = settings.region;
   fields.enVoice.input.value = settings.enVoice;
   fields.zhVoice.input.value = settings.zhVoice;
-  // linkedom exposes select.value as getter-only; selecting the option also works in browsers.
+  // linkedom exposes select.value as getter-only; selecting the option is the same DOM operation
+  // a browser performs, where the select's value follows the selected option.
   const target = Array.from(fields.target.input.options).find(option => option.value === profile.targetLanguage);
   if (target) target.selected = true;
   fields.first.input.value = profile.firstLanguage;
@@ -373,9 +374,11 @@ export function mountLanguageCoachSettings(container: HTMLElement, ctx: Settings
   const initialise = async () => {
     try {
       const [settings, profile] = await loadSettings(ctx);
-      if (isLive() && !newerThanLoad) {
-        applySettings(settings, profile);
-      }
+      if (!isLive()) return;
+      // The saved settings decide whether Azure is usable, so the player learns them even when
+      // the learner already typed something the late load must not overwrite.
+      player.setAvailable(settings);
+      if (!newerThanLoad) applyPublicSettings(fields, settings, profile);
     } catch {
       if (isLive() && !newerThanLoad) setStatus("The saved settings could not be read.", true);
     }

@@ -16,6 +16,7 @@ const ARPABET_TO_IPA: Record<string, string> = {
 
 const EN_WORD = /[A-Za-z][A-Za-z'’]*/g;
 const PINYIN_TONE = /^([a-züêv]+)([0-5])$/;
+const PINYIN_OPTIONS = { toneType: "num", type: "array", nonZh: "spaced", toneSandhi: false } as const;
 
 function escapeXml(text: string): string {
   return text.replace(/[&<>"']/g, character => {
@@ -72,7 +73,11 @@ function englishPronunciation(text: string): Pronunciation {
 
 function mandarinPronunciation(text: string): Pronunciation {
   const characters = Array.from(text);
-  const syllables = pinyin(text, { toneType: "num", type: "array", nonZh: "spaced", toneSandhi: false });
+  const syllables = pinyin(text, PINYIN_OPTIONS);
+  // pinyin-pro returns one entry per code point; a mismatch would shift every phoneme.
+  const aligned = syllables.length === characters.length
+    ? syllables
+    : characters.map(character => pinyin(character, PINYIN_OPTIONS)[0] ?? "");
   let markup = "";
   const values: string[] = [];
   let runText = "";
@@ -86,14 +91,15 @@ function mandarinPronunciation(text: string): Pronunciation {
     runValues = [];
   };
   characters.forEach((character, index) => {
-    const match = PINYIN_TONE.exec(syllables[index] ?? "");
+    const match = PINYIN_TONE.exec(aligned[index] ?? "");
     if (!match?.[1] || !match[2]) {
       flush();
       markup += escapeXml(character);
       return;
     }
     runText += character;
-    runValues.push(`${match[1]} ${match[2]}`);
+    // Azure SAPI spells a syllable and its tone together, for example "ni3".
+    runValues.push(`${match[1]}${match[2]}`);
   });
   flush();
   return values.length ? { status: "ok", value: values.join(" "), markup } : unavailable("The reference text has no Chinese characters.");

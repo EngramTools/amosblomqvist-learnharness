@@ -16,6 +16,7 @@ export type ReferenceAudioPlayerDeps = {
 
 const MISSING_KEY = "Add an Azure Speech key in Language coach settings.";
 const MISSING_REGION = "Add an Azure Speech region in Language coach settings.";
+const CHECKING = "Checking the Azure Speech settings.";
 const NEEDS_TEXT = "Enter the reference text before playing.";
 const UNREADABLE = "The reference audio could not be read.";
 const LOADING = "Loading reference audio…";
@@ -58,6 +59,7 @@ function playInBrowser(audio: HTMLAudioElement, source: string): Promise<void> {
 export function createReferenceAudioPlayer(deps: ReferenceAudioPlayerDeps) {
   const { button, status, audio } = deps;
   let configReason = "";
+  let configKnown = false;
   let failureReason = "";
   let busy = false;
   let generation = 0;
@@ -75,10 +77,13 @@ export function createReferenceAudioPlayer(deps: ReferenceAudioPlayerDeps) {
   const applyState = () => {
     const reason = configReason || failureReason;
     if (reason) disable(reason);
+    // Without the loaded settings the Azure configuration is unknown, so Play stays off.
+    else if (!configKnown) disable(CHECKING);
     else if (!busy) button.disabled = false;
   };
 
   const setAvailable = (settings: ReferenceAudioSettings) => {
+    configKnown = true;
     configReason = !settings.configured ? MISSING_KEY : !settings.region ? MISSING_REGION : "";
     if (configReason) disable(configReason);
     else if (!failureReason) {
