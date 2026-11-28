@@ -130,7 +130,7 @@ short-audio pronunciation endpoint with scripted grading:
 
 ## Reference audio
 
-The settings view's clip recorder (the *Record a clip* section) has a *Play reference* button that synthesizes the entered text with Azure
+The settings view’s clip recorder (the *Record a clip* section) has a *Play reference* button that synthesizes the entered text with Azure
 neural text-to-speech, forcing the pronunciation from bundled dictionary data:
 
 - en-US uses CMUdict, with Arpabet mapped to IPA inside
