@@ -60,6 +60,9 @@ plugins**).
   language is `zh-CN`, Mandarin assessment uses TonePerfect instead of Azure. A saved key
   can be replaced with a new one but cannot be cleared from the settings row (remove it
   from `data/settings.json` if you need to drop it entirely).
+- **English and Mandarin reference voices** — Azure neural voice names, defaulting to
+  `en-US-JennyNeural` and `zh-CN-XiaoxiaoNeural`. Saving a blank voice writes the default
+  voice name to settings.
 - **Target language** — `en-US` or `zh-CN`.
 - **Learner first language** — saved with the coach profile (`coachProfile()` in
   `src/settings-store.ts`); teacher prompts that use it are planned but not implemented yet.
@@ -69,9 +72,11 @@ plugins**).
 - **Plugin licence** — AGPL-3.0-only. The licence text ships inside the release zip at
   `language-coach/dist/LICENSE`, next to the bundles, and in the source repository as
   `plugins/language-coach/LICENSE`.
-- **No bundled lexicons** — phoneme, syllable and tone data come from the speech providers
-  you configure (Azure, and TonePerfect for Mandarin). The plugin ships no CMUdict or
-  pinyin-pro data, so no third-party lexicon licence applies to the zip.
+- **Bundled lexicons (reference audio)** — en-US reference TTS uses
+  [cmu-pronouncing-dictionary](https://github.com/wooorm/cmu-pronouncing-dictionary)
+  (ISC packaging; the CMUdict data carries its own license). zh-CN reference TTS uses
+  [pinyin-pro](https://github.com/zh-lx/pinyin-pro) (MIT). See [Reference audio](#reference-audio)
+  for how they are used.
 
 Plugin recordings and assessment results stay in `<plugins-directory>/language-coach/data/`.
 They are not sent except to the speech providers you configure (Azure and/or TonePerfect).
@@ -80,7 +85,7 @@ They are not sent except to the speech providers you configure (Azure and/or Ton
 
 See [Azure and TonePerfect credentials](#azure-and-toneperfect-credentials) for every
 settings row: the Azure Speech key, the Azure Speech region, the optional TonePerfect key,
-the target language and the learner first language.
+the English and Mandarin reference voices, the target language and the learner first language.
 
 ## Development
 
@@ -122,3 +127,28 @@ short-audio pronunciation endpoint with scripted grading:
   carries its initial, final and tone rows with the expected and heard sound, score and
   the provider's `review` / `uncertain` / `no_correction` decision; the decision, not
   the raw score, is what consumers act on.
+
+## Reference audio
+
+The settings view's clip recorder (the *Record a clip* section) has a *Play reference* button that synthesizes the entered text with Azure
+neural text-to-speech, forcing the pronunciation from bundled dictionary data:
+
+- en-US uses CMUdict, with Arpabet mapped to IPA inside
+  `<phoneme alphabet="ipa">` SSML.
+- zh-CN uses pinyin-pro, with numeric tones inside `<phoneme alphabet="sapi">` SSML.
+
+A word missing from the dictionary, a missing Azure key or region, and a TTS failure all
+return a readable `unavailable` result; the play button is disabled with that reason and
+the recorder still works. Successful audio is cached under the plugin data directory
+(`reference-audio/`), keyed by a SHA-256 hash of the voice, text and pronunciation. The
+cache keeps the 64 most recently inserted entries and evicts the oldest insertion first.
+Playing a cached entry does not refresh its age; different voices count as separate entries.
+
+Dependencies: [pinyin-pro](https://github.com/zh-lx/pinyin-pro) (MIT) and
+[cmu-pronouncing-dictionary](https://github.com/wooorm/cmu-pronouncing-dictionary)
+(ISC packaging; the CMUdict data carries its own license).
+
+The committed package-lock.json resolves cmu-pronouncing-dictionary 3.0.0 and
+pinyin-pro 3.29.5 from the default registry, registry.npmjs.org. Neither published
+package defines preinstall, install, or postinstall scripts. The installed
+pinyin-pro package includes its MIT terms in LICENSE.
