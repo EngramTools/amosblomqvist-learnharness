@@ -8,6 +8,7 @@ import test from "node:test";
 const require = createRequire(import.meta.url);
 const yaml = require("js-yaml") as { load(source: string): Record<string, unknown> };
 import { packageLanguageCoach } from "../scripts/package-language-coach.mjs";
+import { createStoredZip } from "../scripts/create-stored-zip.mjs";
 import { validateBuiltManifest, validateBuiltPackage } from "../scripts/plugin-dist-validate.mjs";
 import { setupPlugins } from "../scripts/setup-plugins.mjs";
 import { parsePluginManifest } from "../src/core/plugins.ts";
@@ -84,4 +85,62 @@ test("fork language-coach workflow does not share upstream desktop release trigg
 test("fork workflow packages through the shared script", () => {
 	const workflow = fs.readFileSync(path.join(root, ".github", "workflows", "language-coach-release.yml"), "utf8");
 	assert.match(workflow, /node scripts\/package-language-coach\.mjs/);
+});
+
+type WorkflowStep = { uses?: string; run?: string; with?: Record<string, unknown> };
+type WorkflowJob = { permissions?: Record<string, unknown>; steps?: WorkflowStep[]; needs?: string };
+type Workflow = { permissions?: Record<string, unknown>; jobs?: Record<string, WorkflowJob> };
+
+test("the fork release workflow grants write only on the release job", () => {
+	const workflow = yaml.load(fs.readFileSync(path.join(root, ".github", "workflows", "language-coach-release.yml"), "utf8")) as Workflow;
+	assert.deepEqual(workflow.permissions, { contents: "read" });
+	const jobs = workflow.jobs ?? {};
+	const packaging = jobs.package;
+	const publish = jobs.publish;
+	assert.ok(packaging && publish, "packaging and publishing must run in separate jobs");
+	assert.deepEqual(packaging.permissions, { contents: "read" });
+	assert.deepEqual(publish.permissions, { contents: "write" });
+	assert.equal(publish.needs, "package");
+	const checkout = packaging.steps?.find(step => step.uses?.startsWith("actions/checkout"));
+	assert.equal(checkout?.with?.["persist-credentials"], false, "checkout must not persist credentials");
+	for (const step of packaging.steps ?? []) {
+		assert.notEqual(step.run?.includes("gh release"), true, "packaging must not publish");
+	}
+	// The write-scoped job only publishes; it never installs dependencies or builds.
+	const scripts = (publish.steps ?? []).map(step => step.run).filter((run): run is string => typeof run === "string");
+	assert.equal(scripts.length, 1);
+	assert.match(scripts[0] ?? "", /gh release/);
+});
+
+test("the stored zip refuses an archive that would overflow the 32-bit offset fields", () => {
+	const entries = [
+		{ name: "a.txt", data: Buffer.alloc(60) },
+		{ name: "b.txt", data: Buffer.alloc(60) },
+	];
+	// One entry fits the budget; the second would push the central-directory offset past it.
+	assert.doesNotThrow(() => createStoredZip([entries[0]], { limit: 150 }));
+	assert.throws(() => createStoredZip(entries, { limit: 150 }), /ZIP32 limit exceeded/);
+});
+
+test("the language-coach README documents every desktop platform and where the licence ships", () => {
+	const readme = fs.readFileSync(path.join(root, "plugins", "language-coach", "README.md"), "utf8");
+	for (const platform of ["### macOS", "### Windows", "### Linux"]) assert.ok(readme.includes(platform), platform);
+	assert.ok(readme.includes("language-coach/dist/LICENSE"), "the README must say where the licence ships");
+	assert.ok(readme.includes("data/settings.json"), "the key removal path must stay documented");
+	const reference = readme.slice(readme.indexOf("## Settings reference"));
+	assert.doesNotMatch(reference, /^\s*-\s+Azure/m, "the settings reference must not restate the credentials bullets");
+	assert.match(reference, /#azure-and-toneperfect-credentials/, "the settings reference must link to the credentials section");
+});
+
+test("the language-coach README keeps balanced fences, one apostrophe style and a final newline", () => {
+	const readme = fs.readFileSync(path.join(root, "plugins", "language-coach", "README.md"), "utf8");
+	assert.ok(readme.endsWith("\n"), "the README must end with a newline");
+	assert.doesNotMatch(readme, /’/, "the README must use straight apostrophes");
+	const fences = readme.split("\n").filter(line => line.trim().startsWith("```"));
+	assert.equal(fences.length % 2, 0, "the README code fences must be balanced");
+});
+
+test("the authoring guide names the installer script it asks projects to add", () => {
+	const guide = fs.readFileSync(path.join(root, "docs", "plugin-authoring.md"), "utf8");
+	assert.match(guide, /Add the `install:local` script/);
 });

@@ -6,7 +6,7 @@ on:
     tags: ["language-coach-v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: language-coach-release-${{ github.ref }}
@@ -21,8 +21,14 @@ jobs:
     if: github.repository != 'amosblomqvist/learnharness'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # The build never needs write access; the token stays read-only for every
+    # install script that runs here.
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: "26"
@@ -30,9 +36,32 @@ jobs:
       - run: npm ci
       - run: npm run plugins:setup
       - run: node scripts/package-language-coach.mjs --output dist
+      - name: Upload the release package
+        uses: actions/upload-artifact@v7
+        with:
+          name: language-coach-package
+          if-no-files-found: error
+          path: |
+            dist/language-coach-*.zip
+            plugins/language-coach/dist/manifest.json
+
+  publish:
+    name: Publish GitHub release asset
+    needs: package
+    if: github.repository != 'amosblomqvist/learnharness'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Only this job publishes; it never installs dependencies or runs builds.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: language-coach-package
       - name: Publish GitHub release asset
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           VERSION=$(node --input-type=module -e 'import fs from "node:fs"; console.log(JSON.parse(fs.readFileSync("plugins/language-coach/dist/manifest.json","utf8")).version)')

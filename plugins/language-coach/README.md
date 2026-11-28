@@ -7,18 +7,14 @@ Azure assesses both target languages; when a TonePerfect key is saved it assesse
 
 ## Install from a release zip (no Node toolchain)
 
-Download `language-coach-<version>.zip` from this repository’s GitHub Releases (fork
+Download `language-coach-<version>.zip` from this repository's GitHub Releases (fork
 releases use tags like `language-coach-v<version>`). The archive contains a ready-made
 `language-coach/dist/` tree — you do not build from source on the machine running
 LearnHarness.
 
-### macOS
-
 1. Open **Settings → Community plugins** and copy the plugins directory path shown there.
-   On macOS this lives under your LearnHarness learning-data folder (the same path the
-   desktop app displays in Settings).
-2. In Finder, unzip the download. Move or merge the extracted `language-coach` folder so
-   the installed layout is:
+2. Unzip the download. Move or merge the extracted `language-coach` folder so the installed
+   layout is:
 
    ```text
    <plugins-directory>/language-coach/dist/manifest.json
@@ -32,14 +28,31 @@ LearnHarness.
 
 No `npm`, compiler, or LearnHarness source checkout is required on this machine.
 
+### macOS
+
+The plugins directory is `~/Library/Application Support/LearnHarness/data/plugins`; unzip
+the download in Finder.
+
+### Windows
+
+The plugins directory is `%APPDATA%\LearnHarness\data\plugins`; unzip the download in
+File Explorer.
+
+### Linux
+
+The plugins directory is `~/.config/LearnHarness/data/plugins`; unzip the download in your
+file manager.
+
+Copy the path from Settings in step 1 rather than typing it: that path is authoritative.
+
 ## Azure and TonePerfect credentials
 
-Open **Language coach** settings (gear on the plugin’s page or **Settings → Community
+Open **Language coach** settings (gear on the plugin's page or **Settings → Community
 plugins**).
 
-- **Azure Speech key** — stored in this plugin’s data directory; the UI row only shows
-  whether a key is saved. Create a key in the [Azure Speech resource](https://portal.azure.com)
-  for your subscription.
+- **Azure Speech key** — stored in this plugin's data directory and never handed to the
+  frontend; the UI row only shows whether a key is saved. Create a key in the
+  [Azure Speech resource](https://portal.azure.com) for your subscription.
 - **Azure Speech region** — the Azure region hosting that resource (for example `westus` or
   `eastus`). Recorded clips are sent to Azure for assessment when the target is `en-US`, or
   when the target is `zh-CN` and no TonePerfect key is saved.
@@ -48,32 +61,26 @@ plugins**).
   can be replaced with a new one but cannot be cleared from the settings row (remove it
   from `data/settings.json` if you need to drop it entirely).
 - **Target language** — `en-US` or `zh-CN`.
-- **Learner first language** — saved with the coach profile; teacher prompts that use it are
-  planned but not implemented yet.
+- **Learner first language** — saved with the coach profile (`coachProfile()` in
+  `src/settings-store.ts`); teacher prompts that use it are planned but not implemented yet.
 
 ## Data and licence attributions
 
-Assessment and reference text use bundled pronunciation lexicons:
-
-- **CMUdict** — English grapheme-to-phoneme reference data (Carnegie Mellon University;
-  see `LICENSE` and upstream CMUdict terms for redistribution).
-- **pinyin-pro** — Mandarin pinyin and syllable handling bundled into the built plugin
-  (`dist/`); follow the pinyin-pro licence included with that dependency in the source tree.
+- **Plugin licence** — AGPL-3.0-only. The licence text ships inside the release zip at
+  `language-coach/dist/LICENSE`, next to the bundles, and in the source repository as
+  `plugins/language-coach/LICENSE`.
+- **No bundled lexicons** — phoneme, syllable and tone data come from the speech providers
+  you configure (Azure, and TonePerfect for Mandarin). The plugin ships no CMUdict or
+  pinyin-pro data, so no third-party lexicon licence applies to the zip.
 
 Plugin recordings and assessment results stay in `<plugins-directory>/language-coach/data/`.
 They are not sent except to the speech providers you configure (Azure and/or TonePerfect).
 
 ## Settings reference
 
-- Azure Speech key — stored in this plugin's data directory and never handed to the
-  frontend; the settings row only shows whether a key is saved.
-- TonePerfect key — stored the same way. When it is set and the target language is
-  `zh-CN`, Mandarin assessment uses TonePerfect; otherwise Azure assesses the clip.
-- Azure Speech region — editable in the settings row, stored next to the key.
-- Target language: `en-US` or `zh-CN`.
-- Learner first language — saved with the coach profile (`coachProfile()` in
-  `src/settings-store.ts`). Teacher prompts that use it are planned but not
-  implemented yet.
+See [Azure and TonePerfect credentials](#azure-and-toneperfect-credentials) for every
+settings row: the Azure Speech key, the Azure Speech region, the optional TonePerfect key,
+the target language and the learner first language.
 
 ## Development
 
