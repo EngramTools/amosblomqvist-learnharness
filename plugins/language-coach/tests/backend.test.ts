@@ -6,10 +6,13 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { PluginBackendContext } from "learnharness-plugin-api";
 import { activate, type LanguageCoachBackendOptions } from "../src/backend.ts";
+import { acquireIndexLock } from "../src/reference-audio-cache.ts";
 import type { AssessmentOk, AssessmentResult, CoachLocale } from "../src/judge-types.ts";
+import { synthesizeReference } from "../src/reference-tts.ts";
 import { SPEECH_KEY_MAX_LENGTH, TONEPERFECT_KEY_MAX_LENGTH } from "../src/settings-store.ts";
+import { DEFAULT_EN_VOICE, DEFAULT_ZH_VOICE } from "../src/voice-config.ts";
 import { encodeWav16kMono } from "../src/wav-encoder.ts";
-import { sendJson, stubSpeechServer, type StubServer } from "./support/http-stub.ts";
+import { sendJson, stubSpeechServer, type StubRequest, type StubServer } from "./support/http-stub.ts";
 
 const temporaryDirectories: string[] = [];
 after(() => { for (const directory of temporaryDirectories) fs.rmSync(directory, { recursive: true, force: true }); });
@@ -27,7 +30,7 @@ function tempDirectory(): string {
   return directory;
 }
 
-type BackendHosts = { azure?: string; tonePerfect?: string };
+type BackendHosts = { azure?: string; tonePerfect?: string; referenceTts?: string; maxCacheEntries?: number };
 
 type Backend = {
   call: (name: string, input?: unknown) => Promise<unknown>;
@@ -48,6 +51,9 @@ function backendFixture(dataDirectory: string, hosts: BackendHosts = {}) {
   const runtime: LanguageCoachBackendOptions = {};
   if (hosts.azure) runtime.judge = { endpointBase: hosts.azure };
   if (hosts.tonePerfect) runtime.tonePerfectJudge = { endpointBase: hosts.tonePerfect };
+  if (hosts.referenceTts) {
+    runtime.referenceTts = { endpointBase: hosts.referenceTts, maxCacheEntries: hosts.maxCacheEntries };
+  }
   const cleanup = activate(ctx, runtime);
   const call = async (name: string, input?: unknown) => {
     const handler = handlers.get(name);
@@ -101,6 +107,39 @@ async function withProviderStubs(body: (backend: Backend, stubs: ProviderStubs) 
   }
 }
 
+const REFERENCE_AUDIO = Buffer.from("ID3-reference-audio");
+
+type ReferenceStubOptions = { status?: number; maxCacheEntries?: number };
+
+/** Runs `body` against a backend whose Azure TTS endpoint is a stub. */
+async function withReferenceTts(
+  body: (backend: Backend, requests: StubRequest[], directory: string) => Promise<void>,
+  options: ReferenceStubOptions = {},
+) {
+  const status = options.status ?? 200;
+  const stub = await stubSpeechServer((_request, response) => {
+    response.writeHead(status, { "content-type": "audio/mpeg" });
+    response.end(status < 300 ? REFERENCE_AUDIO : "unavailable");
+  });
+  const directory = tempDirectory();
+  const backend = backendFixture(directory, { referenceTts: stub.host, maxCacheEntries: options.maxCacheEntries });
+  try {
+    await body(backend, stub.requests, directory);
+  } finally {
+    backend.cleanup();
+    await stub.close();
+  }
+}
+
+type ReferenceReply = {
+  status: string;
+  cached?: boolean;
+  audioBase64?: string;
+  contentType?: string;
+  voice?: string;
+  reason?: string;
+};
+
 test("settings storage never returns the Azure key to callers", async () => {
   const directory = tempDirectory();
   const secret = "[REDACTED:credential-assignment]";
@@ -115,6 +154,8 @@ test("settings storage never returns the Azure key to callers", async () => {
     configured: true,
     region: "westus",
     tonePerfectConfigured: false,
+    enVoice: DEFAULT_EN_VOICE,
+    zhVoice: DEFAULT_ZH_VOICE,
     targetLanguage: "en-US",
     firstLanguage: "zh",
   } satisfies Record<string, unknown>);
@@ -122,7 +163,13 @@ test("settings storage never returns the Azure key to callers", async () => {
   assert.equal(disk.azureSpeechKey, secret);
 
   const read = await call("get-settings");
-  assert.deepEqual(read, { configured: true, region: "westus", tonePerfectConfigured: false });
+  assert.deepEqual(read, {
+    configured: true,
+    region: "westus",
+    tonePerfectConfigured: false,
+    enVoice: DEFAULT_EN_VOICE,
+    zhVoice: DEFAULT_ZH_VOICE,
+  });
   assert.equal(JSON.stringify(read).includes(secret), false);
   assert.deepEqual(await call("get-coach-profile"), { targetLanguage: "en-US", firstLanguage: "zh" });
   cleanup();
@@ -137,6 +184,8 @@ test("save-settings rejects a blank key and a key over the length cap, and keeps
     configured: true,
     region: "",
     tonePerfectConfigured: false,
+    enVoice: DEFAULT_EN_VOICE,
+    zhVoice: DEFAULT_ZH_VOICE,
     targetLanguage: "en-US",
     firstLanguage: "en",
   });
@@ -225,7 +274,13 @@ test("the TonePerfect key is stored backend-only and settings report only whethe
   assert.equal(JSON.stringify(saved).includes(secret), false);
 
   const read = await call("get-settings");
-  assert.deepEqual(read, { configured: false, region: "", tonePerfectConfigured: true });
+  assert.deepEqual(read, {
+    configured: false,
+    region: "",
+    tonePerfectConfigured: true,
+    enVoice: DEFAULT_EN_VOICE,
+    zhVoice: DEFAULT_ZH_VOICE,
+  });
   assert.equal(JSON.stringify(read).includes(secret), false);
 
   const disk = JSON.parse(fs.readFileSync(path.join(directory, "settings.json"), "utf8")) as { tonePerfectKey?: string };
@@ -243,4 +298,292 @@ test("save-settings validates the TonePerfect key with the Azure key rules", asy
   const saved = await call("save-settings", { tonePerfectKey: "k".repeat(TONEPERFECT_KEY_MAX_LENGTH) }) as Record<string, unknown>;
   assert.equal(saved.tonePerfectConfigured, true);
   cleanup();
+});
+
+test("zh-CN reference audio sends sapi pinyin SSML with the configured voice and then serves the cache", async () => {
+  await withReferenceTts(async (backend, requests) => {
+    await backend.call("save-settings", {
+      key: "azure-key",
+      region: "westus",
+      targetLanguage: "zh-CN",
+      zhVoice: "zh-CN-YunxiNeural",
+    });
+    const input = { text: "你好", locale: "zh-CN" as const };
+
+    const first = await backend.call("get-reference-audio", input) as ReferenceReply;
+    assert.equal(first.status, "ok");
+    assert.equal(first.cached, false);
+    assert.equal(first.voice, "zh-CN-YunxiNeural");
+    assert.equal(first.contentType, "audio/mpeg");
+    assert.deepEqual(Buffer.from(first.audioBase64 ?? "", "base64"), REFERENCE_AUDIO);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0]?.path, "/cognitiveservices/v1");
+    assert.equal(requests[0]?.headers["ocp-apim-subscription-key"], "azure-key");
+    const ssml = requests[0]?.body.toString("utf8") ?? "";
+    assert.match(ssml, /<phoneme alphabet="sapi" ph="ni 3 hao 3">你好<\/phoneme>/);
+    assert.match(ssml, /<voice name="zh-CN-YunxiNeural">/);
+
+    const second = await backend.call("get-reference-audio", input) as ReferenceReply;
+    assert.equal(second.status, "ok");
+    assert.equal(second.cached, true);
+    assert.deepEqual(Buffer.from(second.audioBase64 ?? "", "base64"), REFERENCE_AUDIO);
+    assert.equal(requests.length, 1);
+  });
+});
+
+test("the reference audio cache distinguishes a changed voice and a changed text", async () => {
+  await withReferenceTts(async (backend, requests) => {
+    const reference = (text: string) => backend.call("get-reference-audio", { text, locale: "zh-CN" }) as Promise<ReferenceReply>;
+    await backend.call("save-settings", { key: "azure-key", region: "westus", targetLanguage: "zh-CN", zhVoice: "zh-CN-YunxiNeural" });
+    assert.equal((await reference("你好")).cached, false);
+    assert.equal((await reference("你好")).cached, true);
+    assert.equal(requests.length, 1);
+
+    // Only the voice changes: audio spoken by the other voice must not be served.
+    await backend.call("save-settings", { zhVoice: "zh-CN-XiaoxiaoNeural" });
+    const otherVoice = await reference("你好");
+    assert.equal(otherVoice.cached, false);
+    assert.equal(otherVoice.voice, "zh-CN-XiaoxiaoNeural");
+    assert.equal(requests.length, 2);
+    assert.match(requests[1]?.body.toString("utf8") ?? "", /<voice name="zh-CN-XiaoxiaoNeural">/);
+
+    // Only the text changes.
+    assert.equal((await reference("再见")).cached, false);
+    assert.equal(requests.length, 3);
+
+    // Each voice keeps its own entry, so returning to the first voice is a hit.
+    await backend.call("save-settings", { zhVoice: "zh-CN-YunxiNeural" });
+    const first = await reference("你好");
+    assert.equal(first.cached, true);
+    assert.equal(first.voice, "zh-CN-YunxiNeural");
+    assert.equal(requests.length, 3);
+  });
+});
+
+test("en-US reference audio uses the CMUdict IPA in SSML and a configured voice", async () => {
+  await withReferenceTts(async (backend, requests) => {
+    await backend.call("save-settings", {
+      key: "azure-key",
+      region: "westus",
+      targetLanguage: "en-US",
+      enVoice: "en-US-GuyNeural",
+    });
+    const result = await backend.call("get-reference-audio", { text: "think", locale: "en-US" }) as ReferenceReply;
+    assert.equal(result.status, "ok");
+    assert.equal(result.voice, "en-US-GuyNeural");
+    const ssml = requests[0]?.body.toString("utf8") ?? "";
+    assert.match(ssml, /<phoneme alphabet="ipa" ph="θɪŋk">think<\/phoneme>/);
+    assert.match(ssml, /<voice name="en-US-GuyNeural">/);
+  });
+});
+
+test("the reference audio cache is bounded and evicts the oldest entry first", async () => {
+  await withReferenceTts(async (backend, requests, directory) => {
+    await backend.call("save-settings", { key: "azure-key", region: "westus", targetLanguage: "zh-CN" });
+    for (const text of ["你好", "再见", "谢谢"]) {
+      const result = await backend.call("get-reference-audio", { text, locale: "zh-CN" }) as ReferenceReply;
+      assert.equal(result.status, "ok");
+    }
+    assert.equal(requests.length, 3);
+    const cacheDirectory = path.join(directory, "reference-audio");
+    assert.equal(fs.readdirSync(cacheDirectory).filter(name => name.endsWith(".mp3")).length, 2);
+
+    const evicted = await backend.call("get-reference-audio", { text: "你好", locale: "zh-CN" }) as ReferenceReply;
+    assert.equal(evicted.status, "ok");
+    assert.equal(evicted.cached, false);
+    assert.equal(requests.length, 4);
+  }, { maxCacheEntries: 2 });
+});
+
+test("a lost cache index update leaves no orphaned audio and keeps the entry limit", async () => {
+  await withReferenceTts(async (backend, requests, directory) => {
+    await backend.call("save-settings", { key: "azure-key", region: "westus", targetLanguage: "en-US" });
+    const cacheDirectory = path.join(directory, "reference-audio");
+    fs.mkdirSync(cacheDirectory, { recursive: true });
+    // Audio whose index entry was lost, and an index entry whose audio is gone.
+    fs.writeFileSync(path.join(cacheDirectory, `${"b".repeat(64)}.mp3`), "orphaned");
+    fs.writeFileSync(path.join(cacheDirectory, "index.json"), JSON.stringify([
+      { key: "c".repeat(64), contentType: "audio/mpeg" },
+    ]));
+
+    const result = await backend.call("get-reference-audio", { text: "hello", locale: "en-US" }) as ReferenceReply;
+    assert.equal(result.status, "ok");
+
+    const index = JSON.parse(fs.readFileSync(path.join(cacheDirectory, "index.json"), "utf8")) as { key: string }[];
+    const audio = fs.readdirSync(cacheDirectory).filter(name => name.endsWith(".mp3"));
+    assert.deepEqual(audio.sort(), index.map(entry => `${entry.key}.mp3`).sort());
+    assert.equal(audio.length, 1);
+  }, { maxCacheEntries: 2 });
+});
+
+test("a cache lock takeover leaves the new owner's lock alone", async () => {
+  const directory = tempDirectory();
+  const lock = path.join(directory, ".index.lock");
+  const owner = await acquireIndexLock(directory);
+  assert.equal(fs.existsSync(lock), true);
+
+  // The owner's lock looks abandoned, so another writer takes it over.
+  const abandoned = new Date(Date.now() - 60_000);
+  fs.utimesSync(lock, abandoned, abandoned);
+  const takeover = await acquireIndexLock(directory);
+
+  // The owner that lost its lock must not remove the lock the new owner now holds.
+  owner();
+  assert.equal(fs.existsSync(lock), true);
+
+  takeover();
+  assert.equal(fs.existsSync(lock), false);
+});
+
+test("a stale cache lock left by a crashed writer is taken over", async () => {
+  const directory = tempDirectory();
+  const lock = path.join(directory, ".index.lock");
+  fs.writeFileSync(lock, "crashed-writer");
+  const abandoned = new Date(Date.now() - 60_000);
+  fs.utimesSync(lock, abandoned, abandoned);
+
+  const release = await acquireIndexLock(directory);
+  assert.equal(fs.existsSync(lock), true);
+  release();
+  assert.equal(fs.existsSync(lock), false);
+});
+
+test("concurrent reference audio writes keep every cached phrase", async () => {
+  await withReferenceTts(async (backend, requests, directory) => {
+    await backend.call("save-settings", { key: "azure-key", region: "westus", targetLanguage: "zh-CN" });
+    const results = await Promise.all([
+      backend.call("get-reference-audio", { text: "你好", locale: "zh-CN" }) as Promise<ReferenceReply>,
+      backend.call("get-reference-audio", { text: "再见", locale: "zh-CN" }) as Promise<ReferenceReply>,
+    ]);
+    assert.deepEqual(results.map(result => result.status), ["ok", "ok"]);
+
+    const cacheDirectory = path.join(directory, "reference-audio");
+    const index = JSON.parse(fs.readFileSync(path.join(cacheDirectory, "index.json"), "utf8")) as { key: string }[];
+    assert.equal(index.length, 2);
+    assert.equal(fs.readdirSync(cacheDirectory).filter(name => name.endsWith(".mp3")).length, 2);
+
+    const replay = await backend.call("get-reference-audio", { text: "你好", locale: "zh-CN" }) as ReferenceReply;
+    assert.equal(replay.cached, true);
+    assert.equal(requests.length, 2);
+  }, { maxCacheEntries: 8 });
+});
+
+test("reference audio reports missing credentials and a TTS failure as unavailable, without caching", async () => {
+  await withReferenceTts(async (backend, requests) => {
+    const missing = await backend.call("get-reference-audio", { text: "hello", locale: "en-US" }) as ReferenceReply;
+    assert.equal(missing.status, "unavailable");
+    assert.match(missing.reason ?? "", /Azure Speech key/);
+    assert.equal(requests.length, 0);
+
+    await backend.call("save-settings", { key: "azure-key", region: "westus" });
+    const unknown = await backend.call("get-reference-audio", { text: "zzzz", locale: "en-US" }) as ReferenceReply;
+    assert.equal(unknown.status, "unavailable");
+    assert.match(unknown.reason ?? "", /No CMUdict pronunciation/);
+    assert.equal(requests.length, 0);
+
+    const failed = await backend.call("get-reference-audio", { text: "hello", locale: "en-US" }) as ReferenceReply;
+    assert.equal(failed.status, "unavailable");
+    assert.match(failed.reason ?? "", /failed \(503\)/);
+    assert.equal(requests.length, 1);
+  }, { status: 503 });
+});
+
+test("reference voices default per language and are validated in settings", async () => {
+  const { call, cleanup } = backendFixture(tempDirectory());
+  assert.deepEqual(await call("get-settings"), {
+    configured: false,
+    region: "",
+    tonePerfectConfigured: false,
+    enVoice: DEFAULT_EN_VOICE,
+    zhVoice: DEFAULT_ZH_VOICE,
+  });
+
+  const saved = await call("save-settings", {
+    enVoice: "  en-US-GuyNeural  ",
+    zhVoice: "zh-CN-YunxiNeural",
+  }) as Record<string, unknown>;
+  assert.equal(saved.enVoice, "en-US-GuyNeural");
+  assert.equal(saved.zhVoice, "zh-CN-YunxiNeural");
+
+  await assert.rejects(
+    () => call("save-settings", { enVoice: "zh-CN-XiaoxiaoNeural" }),
+    /Azure en-US neural voice/,
+  );
+  await assert.rejects(
+    () => call("save-settings", { zhVoice: "en-US-JennyNeural" }),
+    /Azure zh-CN neural voice/,
+  );
+  const reset = await call("save-settings", { enVoice: "   " }) as Record<string, unknown>;
+  assert.equal(reset.enVoice, DEFAULT_EN_VOICE);
+  cleanup();
+});
+
+test("reference dictionary ignores inherited object properties", async () => {
+  const { pronunciationFor } = await import("../src/pronunciation.ts");
+  const prototype = Object.prototype;
+  Object.defineProperty(prototype, "valueof", { value: () => "inherited", configurable: true });
+  try {
+    assert.deepEqual(pronunciationFor("valueOf", "en-US"), {
+      status: "unavailable", reason: 'No CMUdict pronunciation for "valueOf".',
+    });
+    assert.equal(pronunciationFor("constructor", "en-US").status, "ok");
+  } finally {
+    Reflect.deleteProperty(prototype, "valueof");
+  }
+});
+
+test("reference TTS rejects unsafe regions before sending credentials", async () => {
+  const { synthesizeReference } = await import("../src/reference-tts.ts");
+  for (const region of ["evil.example/x#", "west/us", "west#us", "west@us", "WestUS"]) {
+    let calls = 0;
+    const result = await synthesizeReference({
+      subscriptionKey: "secret", region, voice: DEFAULT_EN_VOICE, text: "hello",
+      locale: "en-US", cacheDirectory: tempDirectory(),
+      fetch: async () => { calls++; return new Response("audio"); },
+    });
+    assert.equal(result.status, "unavailable");
+    assert.equal(calls, 0);
+  }
+});
+
+test("reference TTS never follows a redirect, so the key cannot reach another origin", async () => {
+  let init: RequestInit | undefined;
+  const result = await synthesizeReference({
+    subscriptionKey: "secret", region: "westus", voice: DEFAULT_EN_VOICE, text: "hello",
+    locale: "en-US", cacheDirectory: tempDirectory(),
+    fetch: async (_url, request) => {
+      init = request;
+      return new Response(null, { status: 302 });
+    },
+  });
+  assert.equal(init?.redirect, "manual");
+  assert.deepEqual(result, { status: "unavailable", reason: "Azure reference audio failed (302)." });
+});
+
+test("mixed reference text keeps the Chinese phonemes aligned with their characters", async () => {
+  await withReferenceTts(async (backend, requests) => {
+    await backend.call("save-settings", { key: "azure-key", region: "westus", targetLanguage: "zh-CN" });
+    const result = await backend.call("get-reference-audio", { text: "hello 你好", locale: "zh-CN" }) as ReferenceReply;
+    assert.equal(result.status, "ok");
+    const ssml = requests[0]?.body.toString("utf8") ?? "";
+    assert.match(ssml, /hello <phoneme alphabet="sapi" ph="ni 3 hao 3">你好<\/phoneme>/);
+  });
+});
+
+test("reference TTS timeout covers a stalled response body", async () => {
+  const { synthesizeReference } = await import("../src/reference-tts.ts");
+  const result = await synthesizeReference({
+    subscriptionKey: "secret", region: "westus", voice: DEFAULT_EN_VOICE, text: "hello",
+    locale: "en-US", cacheDirectory: tempDirectory(), timeoutMs: 10,
+    fetch: async (_url, init) => new Response(new ReadableStream({
+      start(controller) {
+        const fallback = setTimeout(() => controller.error(new Error("body stalled")), 100);
+        init?.signal?.addEventListener("abort", () => {
+          clearTimeout(fallback);
+          controller.error(new Error("aborted"));
+        }, { once: true });
+      },
+    })),
+  });
+  assert.deepEqual(result, { status: "unavailable", reason: "Azure reference audio timed out." });
 });

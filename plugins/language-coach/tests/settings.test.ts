@@ -3,7 +3,14 @@ import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import type { PluginCleanup, PluginFrontendContext, PluginSettingsRegistration } from "learnharness-plugin-api";
 import { activate } from "../src/main.ts";
-import { readPublicSettings, SPEECH_KEY_DESCRIPTION, SPEECH_KEY_LABEL, TONEPERFECT_KEY_LABEL } from "../src/settings-view.ts";
+import { createReferenceAudioPlayer } from "../src/reference-audio-player.ts";
+import {
+  readPublicSettings,
+  SPEECH_KEY_DESCRIPTION,
+  SPEECH_KEY_LABEL,
+  TONEPERFECT_KEY_LABEL,
+} from "../src/settings-view.ts";
+import { DEFAULT_EN_VOICE, DEFAULT_ZH_VOICE } from "../src/voice-config.ts";
 
 type Mount = (container: HTMLElement, signal: AbortSignal) => void | PluginCleanup | Promise<void | PluginCleanup>;
 
@@ -23,14 +30,41 @@ async function settingsReply(hold: FixtureOptions["holdSettings"]): Promise<unkn
   return { configured: false, region: hold?.region ?? "", tonePerfectConfigured: false };
 }
 
-async function answer(options: FixtureOptions, operation: string): Promise<unknown> {
-  if (operation === "get-settings") return settingsReply(options.holdSettings);
-  if (operation === "get-coach-profile") return { targetLanguage: "en-US", firstLanguage: "en" };
-  if (options.failSave) {
-    throw new Error(options.rejectWithKey ? `Transport failed near ${options.rejectWithKey}` : "The settings could not be saved.");
-  }
+/** Operations that read stored state and never fail on a rejected save. */
+const READ_OPERATIONS: Record<string, (options: FixtureOptions) => unknown> = {
+  "get-settings": options => settingsReply(options.holdSettings),
+  "get-coach-profile": options => ({ targetLanguage: options.targetLanguage ?? "en-US", firstLanguage: "en" }),
+  "get-reference-audio": options => options.referenceAudio ?? { status: "unavailable", reason: "Reference audio is unavailable." },
+};
+
+function saveFailure(options: FixtureOptions): Error {
+  return new Error(options.rejectWithKey ? `Transport failed near ${options.rejectWithKey}` : "The settings could not be saved.");
+}
+
+function voiceFrom(fields: Record<string, unknown>, name: "enVoice" | "zhVoice", fallback: string): string {
+  const voice = fields[name];
+  return typeof voice === "string" ? voice : fallback;
+}
+
+function savedSettings(options: FixtureOptions, input: unknown): unknown {
+  const fields = input !== null && typeof input === "object" ? input as Record<string, unknown> : {};
+  return {
+    configured: true,
+    region: "westus",
+    tonePerfectConfigured: true,
+    enVoice: voiceFrom(fields, "enVoice", DEFAULT_EN_VOICE),
+    zhVoice: voiceFrom(fields, "zhVoice", DEFAULT_ZH_VOICE),
+    targetLanguage: options.targetLanguage ?? "en-US",
+    firstLanguage: "en",
+  };
+}
+
+async function answer(options: FixtureOptions, operation: string, input?: unknown): Promise<unknown> {
+  const read = READ_OPERATIONS[operation];
+  if (read) return read(options);
+  if (options.failSave) throw saveFailure(options);
   if (operation === "assess-pronunciation") return nextAssessment(options);
-  return { configured: true, region: "westus", tonePerfectConfigured: true, targetLanguage: "en-US", firstLanguage: "en" };
+  return savedSettings(options, input);
 }
 
 type FixtureOptions = {
@@ -40,6 +74,9 @@ type FixtureOptions = {
   /** Answers handed out in order, one per assessment call. */
   assessments?: unknown[];
   pendingAssessment?: Promise<unknown>;
+  referenceAudio?: unknown;
+  /** The target language the saved coach profile reports. */
+  targetLanguage?: string;
   /** Holds the first get-settings reply until released, with this region. */
   holdSettings?: { until: Promise<void>; region: string; fail?: boolean };
 };
@@ -52,7 +89,7 @@ function fixture(options: FixtureOptions = {}) {
   const cleanup = activate({
     call: async (operation: string, input?: unknown) => {
       calls.push({ operation, input });
-      return answer(options, operation);
+      return answer(options, operation, input);
     },
     onNotification(listener: (event: { topic: string; data: unknown }) => void) {
       notify = listener;
@@ -206,7 +243,13 @@ test("the frontend reads back only whether the TonePerfect key is configured", (
     tonePerfectConfigured: true,
     tonePerfectKey: "toneperfect-secret",
   });
-  assert.deepEqual(settings, { configured: false, region: "westus", tonePerfectConfigured: true });
+  assert.deepEqual(settings, {
+    configured: false,
+    region: "westus",
+    tonePerfectConfigured: true,
+    enVoice: DEFAULT_EN_VOICE,
+    zhVoice: DEFAULT_ZH_VOICE,
+  });
 });
 
 test("a save failure never echoes the key into the status", async () => {
@@ -536,4 +579,203 @@ test("a failed late initial load does not replace the saved status", async () =>
   await settle();
   assert.equal(container.textContent!.includes("could not be read"), false);
   controller.abort();
+});
+
+test("reference voices are editable with the defaults filled in", async () => {
+  const { f, container, controller } = await mounted();
+  const en = container.querySelector("#lh-language-coach-en-voice") as HTMLInputElement;
+  const zh = container.querySelector("#lh-language-coach-zh-voice") as HTMLInputElement;
+  assert.equal(en.value, DEFAULT_EN_VOICE);
+  assert.equal(zh.value, DEFAULT_ZH_VOICE);
+
+  en.value = "en-US-GuyNeural";
+  zh.value = "zh-CN-YunxiNeural";
+  fire(f.document, container.querySelector("form")!, "submit");
+  await settle();
+
+  const save = f.calls.find(call => call.operation === "save-settings");
+  const input = save?.input as Record<string, unknown> | undefined;
+  assert.equal(input?.enVoice, "en-US-GuyNeural");
+  assert.equal(input?.zhVoice, "zh-CN-YunxiNeural");
+  assert.equal(en.value, "en-US-GuyNeural");
+  assert.equal(zh.value, "zh-CN-YunxiNeural");
+  controller.abort();
+});
+
+test("the reference play button is disabled with the missing-key reason, and the drill still works", async () => {
+  const { container, controller } = await mounted();
+  const play = button(container, "Play reference") as HTMLButtonElement;
+  assert.equal(play.disabled, true);
+  assert.match(container.textContent!, /Add an Azure Speech key in Language coach settings\./);
+  assert.equal((button(container, "Record") as HTMLButtonElement).disabled, false);
+  controller.abort();
+});
+
+test("the reference play button stays disabled until the settings say whether Azure is configured", async () => {
+  const hold = Promise.withResolvers<void>();
+  const { f, container, controller } = await mounted({ holdSettings: { until: hold.promise, region: "westus" } });
+  const region = container.querySelector("#lh-language-coach-region") as HTMLInputElement;
+  region.value = "eastus";
+  fire(f.document, region, "input");
+  await settle();
+  const play = button(container, "Play reference") as HTMLButtonElement;
+  assert.equal(play.disabled, true);
+
+  hold.resolve();
+  await settle();
+  assert.equal(play.disabled, true);
+  assert.match(container.textContent!, /Add an Azure Speech key in Language coach settings\./);
+  controller.abort();
+});
+
+test("the target language select follows the loaded profile and is saved", async () => {
+  const { f, container, controller } = await mounted({ targetLanguage: "zh-CN" });
+  const select = container.querySelector("#lh-language-coach-target") as HTMLSelectElement;
+  assert.equal(select.value, "zh-CN");
+
+  const english = Array.from(select.options).find(option => option.value === "en-US");
+  assert.ok(english);
+  english.selected = true;
+  fire(f.document, select, "change");
+  fire(f.document, container.querySelector("form")!, "submit");
+  await settle();
+
+  const save = f.calls.find(call => call.operation === "save-settings");
+  assert.equal((save?.input as Record<string, unknown> | undefined)?.targetLanguage, "en-US");
+  controller.abort();
+});
+
+test("a TTS failure disables the play button with its reason without disabling the drill", async () => {
+  const { f, container, controller } = await mounted({
+    referenceAudio: { status: "unavailable", reason: "Azure reference audio failed (503)." },
+  });
+  f.notify!({
+    topic: "settings-changed",
+    data: { configured: true, region: "westus", tonePerfectConfigured: false, targetLanguage: "en-US", firstLanguage: "en" },
+  });
+  await settle();
+  setReference(container, "think");
+  const play = button(container, "Play reference") as HTMLButtonElement;
+  assert.equal(play.disabled, false);
+
+  click(f.document, play);
+  await settle();
+
+  assert.equal(play.disabled, true);
+  assert.match(container.textContent!, /Azure reference audio failed \(503\)\./);
+  assert.equal((button(container, "Record") as HTMLButtonElement).disabled, false);
+  const call = f.calls.find(item => item.operation === "get-reference-audio");
+  assert.deepEqual(call?.input, { text: "think", locale: "en-US" });
+  controller.abort();
+});
+
+test("playing reference audio loads the audio element and reports the source", async () => {
+  const { f, container, controller } = await mounted({
+    referenceAudio: {
+      status: "ok",
+      audioBase64: Buffer.from("audio-bytes").toString("base64"),
+      contentType: "audio/mpeg",
+      voice: DEFAULT_EN_VOICE,
+      cached: false,
+    },
+  });
+  f.notify!({
+    topic: "settings-changed",
+    data: { configured: true, region: "westus", tonePerfectConfigured: false, targetLanguage: "en-US", firstLanguage: "en" },
+  });
+  await settle();
+  setReference(container, "think");
+
+  click(f.document, button(container, "Play reference"));
+  await settle();
+
+  const audio = container.querySelector("audio") as HTMLAudioElement;
+  assert.equal(audio.src.startsWith("data:audio/mpeg;base64,"), true);
+  assert.match(container.textContent!, /Playing reference audio\./);
+  assert.equal((button(container, "Play reference") as HTMLButtonElement).disabled, false);
+  controller.abort();
+});
+
+test("a settings notification keeps the play button available when the initial load arrives late", async () => {
+  const hold = Promise.withResolvers<void>();
+  const { f, container, controller } = await mounted({ holdSettings: { until: hold.promise, region: "westus" } });
+  f.notify!({
+    topic: "settings-changed",
+    data: { configured: true, region: "westus", tonePerfectConfigured: false, targetLanguage: "en-US", firstLanguage: "en" },
+  });
+  await settle();
+  const play = button(container, "Play reference") as HTMLButtonElement;
+  assert.equal(play.disabled, false);
+
+  hold.resolve();
+  await settle();
+  assert.equal(play.disabled, false);
+  assert.doesNotMatch(container.textContent!, /Add an Azure Speech key/);
+  controller.abort();
+});
+
+test("typing the reference text does not skip the initial settings load", async () => {
+  const hold = Promise.withResolvers<void>();
+  const { f, container, controller } = await mounted({ holdSettings: { until: hold.promise, region: "northeurope" } });
+  const reference = container.querySelector('input[placeholder="Reference text to read aloud"]') as HTMLInputElement;
+  reference.value = "think";
+  fire(f.document, reference, "input");
+  hold.resolve();
+  await settle();
+  assert.equal(fieldValue(container, "lh-language-coach-region"), "northeurope");
+
+  fire(f.document, container.querySelector("form")!, "submit");
+  await settle();
+  const save = f.calls.find(call => call.operation === "save-settings");
+  const input = save?.input as Record<string, unknown> | undefined;
+  assert.equal(input?.region, "northeurope");
+  assert.equal(input?.enVoice, DEFAULT_EN_VOICE);
+  assert.equal(input?.zhVoice, DEFAULT_ZH_VOICE);
+  controller.abort();
+});
+
+test("a blocked playback leaves the play button usable", async () => {
+  const { document } = parseHTML("<html><body></body></html>");
+  const button = document.createElement("button");
+  const status = document.createElement("p");
+  const player = createReferenceAudioPlayer({
+    button, status, audio: document.createElement("audio"), isLive: () => true,
+    readInput: () => ({ text: "hello", locale: "en-US" }),
+    call: async () => ({ status: "ok", audioBase64: "YQ==", contentType: "audio/mpeg", voice: DEFAULT_EN_VOICE, cached: false }),
+    playAudio: async () => { throw new Error("play() was blocked"); },
+  });
+  player.setAvailable({ configured: true, region: "westus" });
+  await player.play();
+  assert.equal(button.disabled, false);
+  assert.match(status.textContent!, /could not be played/);
+});
+
+test("reset discards obsolete reference successes and failures", async () => {
+  const { createReferenceAudioPlayer } = await import("../src/reference-audio-player.ts");
+  for (const outcome of ["ok", "unavailable", "reject"]) {
+    const { document } = parseHTML("<html><body></body></html>");
+    const button = document.createElement("button");
+    const status = document.createElement("p");
+    let resolve!: (value: unknown) => void;
+    let reject!: (reason: Error) => void;
+    let played = 0;
+    const pending = new Promise((yes, no) => { resolve = yes; reject = no; });
+    const player = createReferenceAudioPlayer({
+      button, status, audio: document.createElement("audio"), isLive: () => true,
+      readInput: () => ({ text: "hello", locale: "en-US" }),
+      call: () => pending, playAudio: async () => { played++; },
+    });
+    player.setAvailable({ configured: true, region: "westus" });
+    const playing = player.play();
+    player.reset();
+    assert.equal(button.disabled, false);
+    if (outcome === "reject") reject(new Error("obsolete failure"));
+    else resolve(outcome === "ok"
+      ? { status: "ok", audioBase64: "YQ==", contentType: "audio/mpeg", voice: DEFAULT_EN_VOICE, cached: false }
+      : { status: "unavailable", reason: "obsolete failure" });
+    await playing;
+    assert.equal(played, 0);
+    assert.equal(status.textContent, "");
+    assert.equal(button.disabled, false);
+  }
 });

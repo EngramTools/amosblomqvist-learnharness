@@ -1,0 +1,127 @@
+import { dictionary } from "cmu-pronouncing-dictionary";
+import { pinyin } from "pinyin-pro";
+import type { CoachLocale } from "./judge-types.ts";
+
+export type PronunciationOk = { status: "ok"; value: string; markup: string };
+export type PronunciationUnavailable = { status: "unavailable"; reason: string };
+export type Pronunciation = PronunciationOk | PronunciationUnavailable;
+
+/** An English word as typed in the reference text. */
+type Word = string;
+/** One CMUdict Arpabet phone with its optional stress digit, for example "AH0". */
+type ArpabetPhone = string;
+/** One pinyin-pro syllable with its numeric tone, for example "nü3". */
+type PinyinSyllable = string;
+/** Text that is safe to place in SSML. */
+type Xml = string;
+
+const ARPABET_TO_IPA: Record<string, string> = {
+  AA: "ɑ", AE: "æ", AO: "ɔ", AW: "aʊ", AY: "aɪ", B: "b", CH: "tʃ", D: "d",
+  DH: "ð", EH: "ɛ", EY: "eɪ", F: "f", G: "ɡ", HH: "h", IH: "ɪ", IY: "i",
+  JH: "dʒ", K: "k", L: "l", M: "m", N: "n", NG: "ŋ", OW: "oʊ", OY: "ɔɪ",
+  P: "p", R: "ɹ", S: "s", SH: "ʃ", T: "t", TH: "θ", UH: "ʊ", UW: "u",
+  V: "v", W: "w", Y: "j", Z: "z", ZH: "ʒ",
+};
+const XML_ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" };
+
+const EN_WORD = /[A-Za-z][A-Za-z'’]*/g;
+const PINYIN_TONE = /^([a-züêv]+)([0-5])$/;
+const PINYIN_OPTIONS = { toneType: "num", type: "array", nonZh: "spaced", toneSandhi: false } as const;
+
+function escapeXml(text: string): Xml {
+  return text.replace(/[&<>"']/g, character => XML_ESCAPES[character] ?? character);
+}
+
+function ipaPhone(phone: ArpabetPhone): string | undefined {
+  const [, base = "", stress] = /^([A-Z]+)([0-2])?$/.exec(phone) ?? [];
+  const unstressed = stress === "0";
+  if (base === "AH") return unstressed ? "ə" : "ʌ";
+  if (base === "ER") return unstressed ? "ɚ" : "ɝ";
+  return ARPABET_TO_IPA[base];
+}
+
+function dictionaryPhones(word: Word): string | undefined {
+  const key = word.replace(/’/g, "'").toLowerCase();
+  return [key, `${key}(2)`].map(entry => (Object.hasOwn(dictionary, entry) ? dictionary[entry] : undefined)).find(Boolean);
+}
+
+function ipaForWord(word: Word): string | undefined {
+  const ipa = dictionaryPhones(word)?.split(" ").map(ipaPhone);
+  return ipa?.every(phone => phone !== undefined) ? ipa.join("") : undefined;
+}
+
+function unavailable(reason: string): PronunciationUnavailable {
+  return { status: "unavailable", reason };
+}
+
+function englishPronunciation(text: string): Pronunciation {
+  let cursor = 0;
+  let markup = "";
+  const values: string[] = [];
+  for (const match of text.matchAll(EN_WORD)) {
+    const index = match.index ?? cursor;
+    const word = match[0];
+    const ipa = ipaForWord(word);
+    if (!ipa) return unavailable(`No CMUdict pronunciation for "${word}".`);
+    markup += `${escapeXml(text.slice(cursor, index))}<phoneme alphabet="ipa" ph="${escapeXml(ipa)}">${escapeXml(word)}</phoneme>`;
+    values.push(ipa);
+    cursor = index + word.length;
+  }
+  markup += escapeXml(text.slice(cursor));
+  return values.length ? { status: "ok", value: values.join(" "), markup } : unavailable("The reference text has no English words.");
+}
+
+/**
+ * Azure's zh-CN `sapi` phone set writes the tone as its own token ("ni 3 hao 3"),
+ * the neutral tone as 5, and ü as v (üe as ue). pinyin-pro emits "nü3", "lüe4" and "ma0".
+ */
+function sapiSyllable(syllable: PinyinSyllable): string | undefined {
+  const match = PINYIN_TONE.exec(syllable);
+  if (!match?.[1] || !match[2]) return undefined;
+  const base = match[1].replace(/üe/g, "ue").replace(/ü/g, "v");
+  return `${base} ${match[2] === "0" ? "5" : match[2]}`;
+}
+
+/** One entry per code point; a length mismatch would shift every phoneme, so fall back to per character. */
+function alignedSyllables(text: string, characters: string[]): string[] {
+  const syllables = pinyin(text, PINYIN_OPTIONS);
+  return syllables.length === characters.length
+    ? syllables
+    : characters.map(character => pinyin(character, PINYIN_OPTIONS)[0] ?? "");
+}
+
+/** A run of consecutive Chinese characters, or one literal character with no syllables. */
+type Segment = { text: string; syllables: string[] };
+
+function segmentMandarin(characters: string[], syllables: string[]): Segment[] {
+  const segments: Segment[] = [];
+  characters.forEach((character, index) => {
+    const syllable = sapiSyllable(syllables[index] ?? "");
+    const run = segments.at(-1);
+    if (!syllable) segments.push({ text: character, syllables: [] });
+    else if (run?.syllables.length) {
+      run.text += character;
+      run.syllables.push(syllable);
+    } else segments.push({ text: character, syllables: [syllable] });
+  });
+  return segments;
+}
+
+function segmentMarkup(segment: Segment): string {
+  const text = escapeXml(segment.text);
+  return segment.syllables.length ? `<phoneme alphabet="sapi" ph="${segment.syllables.join(" ")}">${text}</phoneme>` : text;
+}
+
+function mandarinPronunciation(text: string): Pronunciation {
+  const characters = Array.from(text);
+  const segments = segmentMandarin(characters, alignedSyllables(text, characters));
+  const values = segments.flatMap(segment => segment.syllables);
+  return values.length
+    ? { status: "ok", value: values.join(" "), markup: segments.map(segmentMarkup).join("") }
+    : unavailable("The reference text has no Chinese characters.");
+}
+
+/** Dictionary pronunciation for the SSML and the cache key, never a model-supplied guess. */
+export function pronunciationFor(text: string, locale: CoachLocale): Pronunciation {
+  return locale === "zh-CN" ? mandarinPronunciation(text) : englishPronunciation(text);
+}
