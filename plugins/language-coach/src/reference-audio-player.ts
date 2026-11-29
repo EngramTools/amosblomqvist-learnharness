@@ -19,6 +19,7 @@ const MISSING_REGION = "Add an Azure Speech region in Language coach settings.";
 const CHECKING = "Checking the Azure Speech settings.";
 const NEEDS_TEXT = "Enter the reference text before playing.";
 const UNREADABLE = "The reference audio could not be read.";
+const PLAYBACK_FAILED = "The reference audio could not be played.";
 const LOADING = "Loading reference audio…";
 const PLAYING = "Playing reference audio.";
 const CACHED = "Playing cached reference audio.";
@@ -111,9 +112,16 @@ export function createReferenceAudioPlayer(deps: ReferenceAudioPlayerDeps) {
       fail(result.reason);
       return;
     }
-    await (deps.playAudio ?? (source => playInBrowser(audio, source)))(
-      `data:${result.contentType};base64,${result.audioBase64}`,
-    );
+    try {
+      await (deps.playAudio ?? (source => playInBrowser(audio, source)))(
+        `data:${result.contentType};base64,${result.audioBase64}`,
+      );
+    } catch {
+      // The audio was synthesized and stays cached, so a blocked or failed playback is
+      // reported without disabling Play until the next edit.
+      if (deps.isLive() && current === generation) show(PLAYBACK_FAILED, true);
+      return;
+    }
     if (deps.isLive() && current === generation) show(result.cached ? CACHED : PLAYING);
   };
 

@@ -6,6 +6,7 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { PluginBackendContext } from "learnharness-plugin-api";
 import { activate, type LanguageCoachBackendOptions } from "../src/backend.ts";
+import { acquireIndexLock } from "../src/reference-audio-cache.ts";
 import type { AssessmentOk, AssessmentResult, CoachLocale } from "../src/judge-types.ts";
 import { synthesizeReference } from "../src/reference-tts.ts";
 import { SPEECH_KEY_MAX_LENGTH, TONEPERFECT_KEY_MAX_LENGTH } from "../src/settings-store.ts";
@@ -384,6 +385,38 @@ test("a lost cache index update leaves no orphaned audio and keeps the entry lim
     assert.deepEqual(audio.sort(), index.map(entry => `${entry.key}.mp3`).sort());
     assert.equal(audio.length, 1);
   }, { maxCacheEntries: 2 });
+});
+
+test("a cache lock takeover leaves the new owner's lock alone", async () => {
+  const directory = tempDirectory();
+  const lock = path.join(directory, ".index.lock");
+  const owner = await acquireIndexLock(directory);
+  assert.equal(fs.existsSync(lock), true);
+
+  // The owner's lock looks abandoned, so another writer takes it over.
+  const abandoned = new Date(Date.now() - 60_000);
+  fs.utimesSync(lock, abandoned, abandoned);
+  const takeover = await acquireIndexLock(directory);
+
+  // The owner that lost its lock must not remove the lock the new owner now holds.
+  owner();
+  assert.equal(fs.existsSync(lock), true);
+
+  takeover();
+  assert.equal(fs.existsSync(lock), false);
+});
+
+test("a stale cache lock left by a crashed writer is taken over", async () => {
+  const directory = tempDirectory();
+  const lock = path.join(directory, ".index.lock");
+  fs.writeFileSync(lock, "crashed-writer");
+  const abandoned = new Date(Date.now() - 60_000);
+  fs.utimesSync(lock, abandoned, abandoned);
+
+  const release = await acquireIndexLock(directory);
+  assert.equal(fs.existsSync(lock), true);
+  release();
+  assert.equal(fs.existsSync(lock), false);
 });
 
 test("concurrent reference audio writes keep every cached phrase", async () => {

@@ -94,27 +94,61 @@ function sleep(ms: number): Promise<void> {
   return promise;
 }
 
+/** The owner token tells a later waiter whether the lock file is still the one it took. */
+function readLockToken(filename: string): string {
+  try {
+    return fs.readFileSync(filename, "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Moves a stale lock aside. The rename is atomic, so exactly one waiter can take a stale
+ * lock; the inode check catches a lock that was released and re-created in between and
+ * puts the new owner's lock back.
+ */
+function breakStaleLock(file: string, observed: fs.Stats): void {
+  const aside = `${file}.${randomUUID()}.stale`;
+  try {
+    fs.renameSync(file, aside);
+  } catch {
+    return; // Another waiter took the lock first.
+  }
+  const moved = fs.statSync(aside, { throwIfNoEntry: false });
+  if (moved && moved.ino !== observed.ino) {
+    try {
+      fs.linkSync(aside, file);
+    } catch {
+      // Somebody else holds the lock now, so the moved lock cannot be put back.
+    }
+    fs.rmSync(aside, { force: true });
+    return;
+  }
+  fs.rmSync(aside, { force: true });
+}
+
 /** Serialises index updates so two writers cannot lose each other's entries. */
-async function acquireIndexLock(directory: string): Promise<() => void> {
-  const lockPath = path.join(directory, LOCK_FILE);
+export async function acquireIndexLock(directory: string): Promise<() => void> {
+  const file = path.join(directory, LOCK_FILE);
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
   for (;;) {
+    const token = randomUUID();
     try {
-      const handle = fs.openSync(lockPath, "wx");
+      const handle = fs.openSync(file, "wx");
+      fs.writeSync(handle, token);
+      fs.closeSync(handle);
       return () => {
-        fs.closeSync(handle);
-        fs.rmSync(lockPath, { force: true });
+        // Only the owner's own lock is removed, so a takeover cannot delete a fresh lock.
+        if (readLockToken(file) === token) fs.rmSync(file, { force: true });
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const stat = fs.statSync(lockPath, { throwIfNoEntry: false });
-      if (stat && Date.now() - stat.mtimeMs > LOCK_STALE_MS) {
-        fs.rmSync(lockPath, { force: true });
-        continue;
-      }
-      if (Date.now() > deadline) throw new Error("The reference audio cache is locked by another writer.");
-      await sleep(LOCK_WAIT_MS);
     }
+    const observed = fs.statSync(file, { throwIfNoEntry: false });
+    if (observed && Date.now() - observed.mtimeMs > LOCK_STALE_MS) breakStaleLock(file, observed);
+    if (Date.now() > deadline) throw new Error("The reference audio cache is locked by another writer.");
+    await sleep(LOCK_WAIT_MS);
   }
 }
 

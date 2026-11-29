@@ -218,6 +218,7 @@ type SaveDeps = {
   save: HTMLButtonElement;
   isLive: () => boolean;
   markNewer: () => void;
+  applySettings: (settings: PublicSettings, profile: CoachProfile) => void;
   setStatus: (message: string, error?: boolean) => void;
 };
 
@@ -229,7 +230,7 @@ async function saveCoachSettings(deps: SaveDeps, keys: { key: string; tonePerfec
   if (keys.key) deps.fields.key.input.value = "";
   if (keys.tonePerfectKey) deps.fields.tonePerfectKey.input.value = "";
   deps.markNewer();
-  applyPublicSettings(deps.fields, settings, profile);
+  deps.applySettings(settings, profile);
   deps.setStatus(keys.key ? "Saved. Clips are sent to Azure for pronunciation assessment." : "Saved.");
 }
 
@@ -299,6 +300,8 @@ export function mountLanguageCoachSettings(container: HTMLElement, ctx: Settings
   // Once the learner edits, saves or is notified, a late initial load must not overwrite what they see.
   let newerThanLoad = false;
   const markNewer = () => { newerThanLoad = true; };
+  // Counts the settings the view has applied, so a load that started earlier is known to be stale.
+  let appliedSettings = 0;
   const isLive = () => !disposed && !signal.aborted;
   const setStatus = (message: string, error = false) => {
     status.textContent = message;
@@ -316,6 +319,7 @@ export function mountLanguageCoachSettings(container: HTMLElement, ctx: Settings
     audio: recorderUi.audio,
   });
   const applySettings = (settings: PublicSettings, profile: CoachProfile) => {
+    appliedSettings++;
     applyPublicSettings(fields, settings, profile);
     player.setAvailable(settings);
   };
@@ -328,14 +332,15 @@ export function mountLanguageCoachSettings(container: HTMLElement, ctx: Settings
       fields.zhVoice.input,
       fields.target.input,
       fields.first.input,
-      recorderUi.reference,
     ],
     () => {
       markNewer();
       player.reset();
     },
   );
-  const onSubmit = createSubmitHandler({ ctx, fields, save, isLive, markNewer, setStatus });
+  // The reference text is not a setting, so typing it only clears the player's last result.
+  watchEdits([recorderUi.reference], () => { player.reset(); });
+  const onSubmit = createSubmitHandler({ ctx, fields, save, isLive, markNewer, applySettings, setStatus });
   const results = createResultView(document, recorderUi.details, setStatus);
 
   const flow = createRecordingFlow({
@@ -372,9 +377,13 @@ export function mountLanguageCoachSettings(container: HTMLElement, ctx: Settings
   signal.addEventListener("abort", dispose, { once: true });
 
   const initialise = async () => {
+    const applied = appliedSettings;
     try {
       const [settings, profile] = await loadSettings(ctx);
       if (!isLive()) return;
+      // Settings that arrived while the load was in flight are fresher than this snapshot,
+      // so the load must not overwrite what the learner already sees.
+      if (appliedSettings !== applied) return;
       // The saved settings decide whether Azure is usable, so the player learns them even when
       // the learner already typed something the late load must not overwrite.
       player.setAvailable(settings);

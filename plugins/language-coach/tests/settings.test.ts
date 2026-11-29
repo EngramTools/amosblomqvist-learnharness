@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import type { PluginCleanup, PluginFrontendContext, PluginSettingsRegistration } from "learnharness-plugin-api";
 import { activate } from "../src/main.ts";
+import { createReferenceAudioPlayer } from "../src/reference-audio-player.ts";
 import {
   readPublicSettings,
   SPEECH_KEY_DESCRIPTION,
@@ -676,6 +677,60 @@ test("playing reference audio loads the audio element and reports the source", a
   assert.match(container.textContent!, /Playing reference audio\./);
   assert.equal((button(container, "Play reference") as HTMLButtonElement).disabled, false);
   controller.abort();
+});
+
+test("a settings notification keeps the play button available when the initial load arrives late", async () => {
+  const hold = Promise.withResolvers<void>();
+  const { f, container, controller } = await mounted({ holdSettings: { until: hold.promise, region: "westus" } });
+  f.notify!({
+    topic: "settings-changed",
+    data: { configured: true, region: "westus", tonePerfectConfigured: false, targetLanguage: "en-US", firstLanguage: "en" },
+  });
+  await settle();
+  const play = button(container, "Play reference") as HTMLButtonElement;
+  assert.equal(play.disabled, false);
+
+  hold.resolve();
+  await settle();
+  assert.equal(play.disabled, false);
+  assert.doesNotMatch(container.textContent!, /Add an Azure Speech key/);
+  controller.abort();
+});
+
+test("typing the reference text does not skip the initial settings load", async () => {
+  const hold = Promise.withResolvers<void>();
+  const { f, container, controller } = await mounted({ holdSettings: { until: hold.promise, region: "northeurope" } });
+  const reference = container.querySelector('input[placeholder="Reference text to read aloud"]') as HTMLInputElement;
+  reference.value = "think";
+  fire(f.document, reference, "input");
+  hold.resolve();
+  await settle();
+  assert.equal(fieldValue(container, "lh-language-coach-region"), "northeurope");
+
+  fire(f.document, container.querySelector("form")!, "submit");
+  await settle();
+  const save = f.calls.find(call => call.operation === "save-settings");
+  const input = save?.input as Record<string, unknown> | undefined;
+  assert.equal(input?.region, "northeurope");
+  assert.equal(input?.enVoice, DEFAULT_EN_VOICE);
+  assert.equal(input?.zhVoice, DEFAULT_ZH_VOICE);
+  controller.abort();
+});
+
+test("a blocked playback leaves the play button usable", async () => {
+  const { document } = parseHTML("<html><body></body></html>");
+  const button = document.createElement("button");
+  const status = document.createElement("p");
+  const player = createReferenceAudioPlayer({
+    button, status, audio: document.createElement("audio"), isLive: () => true,
+    readInput: () => ({ text: "hello", locale: "en-US" }),
+    call: async () => ({ status: "ok", audioBase64: "YQ==", contentType: "audio/mpeg", voice: DEFAULT_EN_VOICE, cached: false }),
+    playAudio: async () => { throw new Error("play() was blocked"); },
+  });
+  player.setAvailable({ configured: true, region: "westus" });
+  await player.play();
+  assert.equal(button.disabled, false);
+  assert.match(status.textContent!, /could not be played/);
 });
 
 test("reset discards obsolete reference successes and failures", async () => {

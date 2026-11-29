@@ -53,10 +53,12 @@ plugins**).
 - **Azure Speech key** — stored in this plugin's data directory and never handed to the
   frontend; the UI row only shows whether a key is saved. Create a key in the
   [Azure Speech resource](https://portal.azure.com) for your subscription. Recorded clips
-  and reference audio in either target language need it.
+  need it for an `en-US` target, and for a `zh-CN` target only when no TonePerfect key is
+  saved. Reference audio always needs it, in either target language.
 - **Azure Speech region** — the Azure region hosting that resource (for example `westus` or
   `eastus`). Recorded clips are sent to Azure for assessment when the target is `en-US`, or
-  when the target is `zh-CN` and no TonePerfect key is saved.
+  when the target is `zh-CN` and no TonePerfect key is saved. Reference audio is always sent
+  to Azure, so it needs the region in either target language.
 - **TonePerfect key** — optional; stored like the Azure key. When it is set and the target
   language is `zh-CN`, Mandarin assessment uses TonePerfect instead of Azure. TonePerfect
   covers the assessment only: `zh-CN` reference audio is still synthesized by Azure, so the
@@ -77,14 +79,15 @@ plugins**).
   `plugins/language-coach/LICENSE`.
 - **Bundled lexicons (reference audio)** — en-US reference TTS uses
   [cmu-pronouncing-dictionary](https://github.com/wooorm/cmu-pronouncing-dictionary),
-  packaged under the ISC licence, carrying the CMU Pronouncing Dictionary data that
-  Carnegie Mellon University released into the public domain
-  ([cmusphinx/cmudict](https://github.com/cmusphinx/cmudict)). zh-CN reference TTS uses
+  packaged under the ISC licence, whose data comes from the CMU Pronouncing Dictionary
+  (CMUdict) under the BSD-style licence of
+  [cmusphinx/cmudict](https://github.com/cmusphinx/cmudict). zh-CN reference TTS uses
   [pinyin-pro](https://github.com/zh-lx/pinyin-pro) under the MIT licence. See
   [Reference audio](#reference-audio) for how they are used.
 
-The release zip ships this README as `language-coach/dist/README.md`, next to the bundles, so
-the third-party notices below travel with the bundled code.
+The plugin build copies this README to `language-coach/dist/README.md`, and the release zip
+packages the whole `dist/` tree, so the third-party notices below travel with the bundled
+code.
 
 ### Third-party notices
 
@@ -119,8 +122,37 @@ the third-party notices below travel with the bundled code.
   OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE
   USE OR PERFORMANCE OF THIS SOFTWARE.
 
-- **CMU Pronouncing Dictionary data** — public domain, created by Carnegie Mellon
-  University; see [cmusphinx/cmudict](https://github.com/cmusphinx/cmudict).
+- **CMU Pronouncing Dictionary data** — BSD-style licence, Copyright (C) 1993-2015 Carnegie
+  Mellon University, from [cmusphinx/cmudict](https://github.com/cmusphinx/cmudict):
+
+  Copyright (C) 1993-2015 Carnegie Mellon University. All rights reserved.
+
+  Redistribution and use in source and binary forms, with or without modification, are
+  permitted provided that the following conditions are met:
+
+  1. Redistributions of source code must retain the above copyright notice, this list of
+     conditions and the following disclaimer. The contents of this file are deemed to be
+     source code.
+
+  2. Redistributions in binary form must reproduce the above copyright notice, this list
+     of conditions and the following disclaimer in the documentation and/or other
+     materials provided with the distribution.
+
+  This work was supported in part by funding from the Defense Advanced Research Projects
+  Agency, the Office of Naval Research and the National Science Foundation of the United
+  States of America, and by member companies of the Carnegie Mellon Sphinx Speech
+  Consortium. We acknowledge the contributions of many volunteers to the expansion and
+  improvement of this dictionary.
+
+  THIS SOFTWARE IS PROVIDED BY CARNEGIE MELLON UNIVERSITY ``AS IS'' AND ANY EXPRESSED OR
+  IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+  MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL
+  CARNEGIE MELLON UNIVERSITY NOR ITS EMPLOYEES BE LIABLE FOR ANY DIRECT, INDIRECT,
+  INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+  PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+  INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+  LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+  OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Plugin recordings and assessment results stay in `<plugins-directory>/language-coach/data/`.
 They are not sent except to the speech providers you configure (Azure and/or TonePerfect).
@@ -155,7 +187,9 @@ node ../../scripts/package-language-coach.mjs --output /tmp
 app, so typecheck and the tests run against the current `learnharness-plugin-api`
 contract. It only needs re-running when that contract changes. The committed
 `plugins/language-coach/package-lock.json` pins the dependency versions that `npm ci`
-installs.
+installs — `cmu-pronouncing-dictionary` 3.0.0 and `pinyin-pro` 3.29.5 — so regenerate it
+with `npm install --package-lock-only` in `plugins/language-coach` whenever the
+dependencies change.
 
 ## Assessment
 
@@ -181,8 +215,9 @@ from bundled dictionary data:
 - en-US uses the CMU Pronouncing Dictionary (CMUdict). Every word becomes one
   `<phoneme alphabet="ipa">` element in the SSML request, carrying the Arpabet mapped to
   IPA.
-- zh-CN uses pinyin-pro. Every syllable becomes one `<phoneme alphabet="sapi">` element in
-  the SSML request, carrying the pinyin with its numeric tone attached to the syllable.
+- zh-CN uses pinyin-pro. Consecutive Chinese characters share one
+  `<phoneme alphabet="sapi">` element in the SSML request, whose `ph` lists the syllables
+  with their numeric tones attached (for example `ph="ni3 hao3"` for 你好).
 
 A reference word the en-US dictionary does not know, a missing Azure key or region, and a
 TTS failure all produce an `unavailable` result that names the cause in plain words. The
@@ -194,6 +229,4 @@ inserted entries and evicts the oldest insertion first. Playing a cached entry d
 refresh its age; different voices count as separate entries.
 
 The bundled packages and their licences are listed under
-[Data and licence attributions](#data-and-licence-attributions). The committed
-`plugins/language-coach/package-lock.json` pins the versions that `npm ci` installs, so
-regenerate it whenever the dependencies change.
+[Data and licence attributions](#data-and-licence-attributions).
