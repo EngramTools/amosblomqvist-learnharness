@@ -132,23 +132,40 @@ function createClaim(file: string, observed: fs.Stats, token: string): boolean {
   }
 }
 
+/** Hard-links the lock under a witness name so the path can be rechecked without going missing. */
+function witnessPath(file: string, observed: fs.Stats): string {
+  return `${file}.${observed.ino}.witness`;
+}
+
 /**
  * Replaces the observed lock with the claim in one atomic rename, so the lock is never
- * missing and a third waiter cannot take it. The inode recheck catches a lock that was
+ * missing and a third waiter cannot take it. The witness link catches a lock that was
  * released and re-created after it was observed.
  */
 function installClaim(file: string, observed: fs.Stats, token: string): (() => void) | undefined {
   const claim = claimFile(file, observed);
-  const current = fs.statSync(file, { throwIfNoEntry: false });
-  if (current?.ino !== observed.ino) {
+  const witness = witnessPath(file, observed);
+  fs.rmSync(witness, { force: true });
+  try {
+    fs.linkSync(file, witness);
+  } catch {
     fs.rmSync(claim, { force: true });
     return undefined;
   }
   try {
+    const linked = fs.statSync(witness, { throwIfNoEntry: false });
+    const current = fs.statSync(file, { throwIfNoEntry: false });
+    if (!linked || !current || linked.ino !== observed.ino || current.ino !== observed.ino) {
+      fs.rmSync(claim, { force: true });
+      return undefined;
+    }
     fs.renameSync(claim, file);
   } catch (error) {
+    fs.rmSync(claim, { force: true });
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     return undefined; // Another waiter adopted the claim first.
+  } finally {
+    fs.rmSync(witness, { force: true });
   }
   return () => releaseLock(file, token);
 }
@@ -158,7 +175,8 @@ function adoptStaleClaim(file: string, observed: fs.Stats): (() => void) | undef
   const claim = claimFile(file, observed);
   const claimed = fs.statSync(claim, { throwIfNoEntry: false });
   if (!claimed || Date.now() - claimed.mtimeMs <= LOCK_STALE_MS) return undefined;
-  if (!readLockToken(claim)) return undefined;
+  const token = readLockToken(claim);
+  if (!token) return undefined;
   const current = fs.statSync(file, { throwIfNoEntry: false });
   if (current?.ino !== observed.ino) return undefined;
   try {
@@ -167,7 +185,7 @@ function adoptStaleClaim(file: string, observed: fs.Stats): (() => void) | undef
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     return undefined;
   }
-  return () => releaseLock(file, readLockToken(file));
+  return () => releaseLock(file, token);
 }
 
 /** Creates the lock file exclusively; undefined means another writer holds it. */

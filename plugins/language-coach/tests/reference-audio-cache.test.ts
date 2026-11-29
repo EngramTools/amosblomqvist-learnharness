@@ -6,6 +6,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  acquireIndexLock,
   readCachedReferenceAudio,
   referenceAudioKey,
   writeCachedReferenceAudio,
@@ -128,6 +129,58 @@ test("audio cached for one identity is a miss for an identity differing only in 
   for (const changed of [{ voice: "zh-CN-XiaoxiaoNeural" }, { text: "你号" }, { pronunciation: "ni3 hao3" }]) {
     assert.equal(readCachedReferenceAudio(directory, referenceAudioKey({ ...BASE, ...changed })), undefined);
   }
+});
+
+test("adopted stale-claim release does not delete a lock taken over by another writer", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "language-coach-lock-adopt-"));
+  directories.push(directory);
+  const lock = path.join(directory, ".index.lock");
+  const abandoned = new Date(Date.now() - 60_000);
+
+  fs.writeFileSync(lock, "stale-holder");
+  fs.utimesSync(lock, abandoned, abandoned);
+  const observed = fs.statSync(lock);
+  const claim = `${lock}.${observed.ino}.takeover`;
+  fs.writeFileSync(claim, "adopter-token");
+  fs.utimesSync(claim, abandoned, abandoned);
+
+  const release = await acquireIndexLock(directory);
+  fs.writeFileSync(lock, "innocent-bystander");
+  release();
+  assert.equal(fs.existsSync(lock), true);
+  assert.equal(fs.readFileSync(lock, "utf8").trim(), "innocent-bystander");
+});
+
+test("installClaim does not clobber a fresh lock that replaced the stale inode", async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "language-coach-lock-install-"));
+  directories.push(directory);
+  const lock = path.join(directory, ".index.lock");
+  const abandoned = new Date(Date.now() - 60_000);
+  fs.writeFileSync(lock, "stale-holder");
+  fs.utimesSync(lock, abandoned, abandoned);
+
+  let witnessed = false;
+  const realLink = fs.linkSync.bind(fs);
+  t.mock.method(fs, "linkSync", (target: string, link: string) => {
+    realLink(target, link);
+    if (target === lock && String(link).includes(".witness")) {
+      witnessed = true;
+      fs.rmSync(lock, { force: true });
+      fs.writeFileSync(lock, "fresh-owner");
+    }
+  });
+
+  const acquirePromise = acquireIndexLock(directory);
+  for (let i = 0; i < 200 && !witnessed; i += 1) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(witnessed, true);
+  assert.equal(fs.readFileSync(lock, "utf8").trim(), "fresh-owner");
+
+  t.mock.restoreAll();
+  fs.rmSync(lock, { force: true });
+  const release = await acquirePromise;
+  release();
 });
 
 test("eight processes take over a dead-holder lock without mutual-exclusion violations", { timeout: 120_000 }, async () => {
