@@ -277,6 +277,53 @@ test("a lock whose inode is unchanged but whose mtime moved is not taken over", 
   (await acquirePromise)();
 });
 
+test("a holder whose lock went stale leaves it in place on release", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "language-coach-lock-stale-release-"));
+  directories.push(directory);
+  const lock = path.join(directory, ".index.lock");
+  const release = await acquireIndexLock(directory);
+  const abandoned = new Date(Date.now() - 60_000);
+  fs.utimesSync(lock, abandoned, abandoned);
+  release();
+  assert.equal(fs.existsSync(lock), true);
+});
+
+test("a stale holder releasing and a new writer acquiring between the witness check and the rename leave one holder", async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "language-coach-lock-release-window-"));
+  directories.push(directory);
+  const lock = path.join(directory, ".index.lock");
+  const releaseStaleHolder = await acquireIndexLock(directory);
+  const abandoned = new Date(Date.now() - 60_000);
+  fs.utimesSync(lock, abandoned, abandoned);
+
+  let staged = false;
+  let newWriterAcquired = false;
+  const realRename = fs.renameSync.bind(fs);
+  t.mock.method(fs, "renameSync", (from: string, to: string) => {
+    if (!staged && String(from).endsWith(".takeover") && to === lock) {
+      staged = true;
+      releaseStaleHolder();
+      try {
+        fs.writeFileSync(lock, "new-writer", { flag: "wx" });
+        newWriterAcquired = true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+    }
+    realRename(from, to);
+  });
+
+  const release = await acquireIndexLock(directory);
+  t.mock.restoreAll();
+  try {
+    assert.equal(staged, true);
+    assert.equal(newWriterAcquired, false, "the new writer must not hold the lock the takeover then replaces");
+    assert.notEqual(fs.readFileSync(lock, "utf8").trim(), "new-writer");
+  } finally {
+    release();
+  }
+});
+
 const KILLED_BREAKER_SOURCE = `
 import fs from "node:fs";
 import { acquireIndexLock } from ${JSON.stringify(CACHE_MODULE)};

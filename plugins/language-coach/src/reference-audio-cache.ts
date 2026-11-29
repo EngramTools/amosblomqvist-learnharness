@@ -108,8 +108,14 @@ function readLockToken(filename: string): string {
   }
 }
 
-/** Removes only the owner's own lock, so a takeover cannot delete a fresh lock. */
+/**
+ * Removes only the owner's own lock, so a takeover cannot delete a fresh lock. A lock that has
+ * gone stale is left in place: a waiter may be taking it over, and a holder that unlinks it
+ * between the takeover's witness check and its rename would let a new writer's lock be clobbered.
+ */
 function releaseLock(file: string, token: string): void {
+  const lock = fs.statSync(file, { throwIfNoEntry: false });
+  if (!lock || Date.now() - lock.mtimeMs > LOCK_STALE_MS) return;
   if (readLockToken(file) === token) fs.rmSync(file, { force: true });
 }
 
