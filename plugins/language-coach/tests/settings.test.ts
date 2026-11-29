@@ -30,24 +30,41 @@ async function settingsReply(hold: FixtureOptions["holdSettings"]): Promise<unkn
   return { configured: false, region: hold?.region ?? "", tonePerfectConfigured: false };
 }
 
-async function answer(options: FixtureOptions, operation: string, input?: unknown): Promise<unknown> {
-  if (operation === "get-settings") return settingsReply(options.holdSettings);
-  if (operation === "get-coach-profile") return { targetLanguage: options.targetLanguage ?? "en-US", firstLanguage: "en" };
-  if (operation === "get-reference-audio") return options.referenceAudio ?? { status: "unavailable", reason: "Reference audio is unavailable." };
-  if (options.failSave) {
-    throw new Error(options.rejectWithKey ? `Transport failed near ${options.rejectWithKey}` : "The settings could not be saved.");
-  }
-  if (operation === "assess-pronunciation") return nextAssessment(options);
+/** Operations that read stored state and never fail on a rejected save. */
+const READ_OPERATIONS: Record<string, (options: FixtureOptions) => unknown> = {
+  "get-settings": options => settingsReply(options.holdSettings),
+  "get-coach-profile": options => ({ targetLanguage: options.targetLanguage ?? "en-US", firstLanguage: "en" }),
+  "get-reference-audio": options => options.referenceAudio ?? { status: "unavailable", reason: "Reference audio is unavailable." },
+};
+
+function saveFailure(options: FixtureOptions): Error {
+  return new Error(options.rejectWithKey ? `Transport failed near ${options.rejectWithKey}` : "The settings could not be saved.");
+}
+
+function voiceFrom(fields: Record<string, unknown>, name: "enVoice" | "zhVoice", fallback: string): string {
+  const voice = fields[name];
+  return typeof voice === "string" ? voice : fallback;
+}
+
+function savedSettings(options: FixtureOptions, input: unknown): unknown {
   const fields = input !== null && typeof input === "object" ? input as Record<string, unknown> : {};
   return {
     configured: true,
     region: "westus",
     tonePerfectConfigured: true,
-    enVoice: typeof fields.enVoice === "string" ? fields.enVoice : DEFAULT_EN_VOICE,
-    zhVoice: typeof fields.zhVoice === "string" ? fields.zhVoice : DEFAULT_ZH_VOICE,
+    enVoice: voiceFrom(fields, "enVoice", DEFAULT_EN_VOICE),
+    zhVoice: voiceFrom(fields, "zhVoice", DEFAULT_ZH_VOICE),
     targetLanguage: options.targetLanguage ?? "en-US",
     firstLanguage: "en",
   };
+}
+
+async function answer(options: FixtureOptions, operation: string, input?: unknown): Promise<unknown> {
+  const read = READ_OPERATIONS[operation];
+  if (read) return read(options);
+  if (options.failSave) throw saveFailure(options);
+  if (operation === "assess-pronunciation") return nextAssessment(options);
+  return savedSettings(options, input);
 }
 
 type FixtureOptions = {

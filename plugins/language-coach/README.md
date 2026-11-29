@@ -216,8 +216,10 @@ from bundled dictionary data:
   `<phoneme alphabet="ipa">` element in the SSML request, carrying the Arpabet mapped to
   IPA.
 - zh-CN uses pinyin-pro. Consecutive Chinese characters share one
-  `<phoneme alphabet="sapi">` element in the SSML request, whose `ph` lists the syllables
-  with their numeric tones attached (for example `ph="ni3 hao3"` for 你好).
+  `<phoneme alphabet="sapi">` element in the SSML request, whose `ph` lists each syllable
+  followed by its tone as a separate token, in Azure's zh-CN phone set (for example
+  `ph="ni 3 hao 3"` for 你好). The neutral tone is written `5` and ü is written `v`
+  (`nv 3` for 女, `lue 4` for 略).
 
 A reference word the en-US dictionary does not know, a missing Azure key or region, and a
 TTS failure all produce an `unavailable` result that names the cause in plain words. The

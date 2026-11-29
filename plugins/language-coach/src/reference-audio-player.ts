@@ -28,27 +28,23 @@ function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function readOkReply(value: Record<string, unknown>): ReferenceAudioResult | undefined {
+  const { audioBase64, contentType, voice, cached } = value;
+  if (value.status !== "ok") return undefined;
+  if (typeof audioBase64 !== "string" || !audioBase64) return undefined;
+  if (typeof contentType !== "string" || typeof voice !== "string") return undefined;
+  if (typeof cached !== "boolean") return undefined;
+  return { status: "ok", audioBase64, contentType, voice, cached };
+}
+
 export function readReferenceAudio(value: unknown): ReferenceAudioResult {
   if (!record(value)) throw new Error(UNREADABLE);
   if (value.status === "unavailable" && typeof value.reason === "string") {
     return { status: "unavailable", reason: value.reason };
   }
-  if (
-    value.status === "ok"
-    && typeof value.audioBase64 === "string" && value.audioBase64
-    && typeof value.contentType === "string"
-    && typeof value.voice === "string"
-    && typeof value.cached === "boolean"
-  ) {
-    return {
-      status: "ok",
-      audioBase64: value.audioBase64,
-      contentType: value.contentType,
-      voice: value.voice,
-      cached: value.cached,
-    };
-  }
-  throw new Error(UNREADABLE);
+  const reply = readOkReply(value);
+  if (!reply) throw new Error(UNREADABLE);
+  return reply;
 }
 
 function playInBrowser(audio: HTMLAudioElement, source: string): Promise<void> {
@@ -107,6 +103,9 @@ export function createReferenceAudioPlayer(deps: ReferenceAudioPlayerDeps) {
     disable(reason);
   };
 
+  /** A reset or dispose supersedes a request; only the current one may report. */
+  const isCurrent = (current: number) => deps.isLive() && current === generation;
+
   const present = async (result: ReferenceAudioResult, current: number): Promise<void> => {
     if (result.status === "unavailable") {
       fail(result.reason);
@@ -119,10 +118,28 @@ export function createReferenceAudioPlayer(deps: ReferenceAudioPlayerDeps) {
     } catch {
       // The audio was synthesized and stays cached, so a blocked or failed playback is
       // reported without disabling Play until the next edit.
-      if (deps.isLive() && current === generation) show(PLAYBACK_FAILED, true);
+      if (isCurrent(current)) show(PLAYBACK_FAILED, true);
       return;
     }
-    if (deps.isLive() && current === generation) show(result.cached ? CACHED : PLAYING);
+    if (isCurrent(current)) show(result.cached ? CACHED : PLAYING);
+  };
+
+  /** The state is left to whoever superseded this request. */
+  const settle = (current: number) => {
+    if (current !== generation) return;
+    busy = false;
+    if (deps.isLive()) applyState();
+  };
+
+  const request = async (input: { text: string; locale: CoachLocale }, current: number) => {
+    try {
+      const result = readReferenceAudio(await deps.call("get-reference-audio", input));
+      if (isCurrent(current)) await present(result, current);
+    } catch (error) {
+      if (isCurrent(current)) fail(error instanceof Error ? error.message : UNREADABLE);
+    } finally {
+      settle(current);
+    }
   };
 
   const play = async () => {
@@ -137,17 +154,7 @@ export function createReferenceAudioPlayer(deps: ReferenceAudioPlayerDeps) {
     failureReason = "";
     button.disabled = true;
     show(LOADING);
-    try {
-      const result = readReferenceAudio(await deps.call("get-reference-audio", { text, locale }));
-      if (deps.isLive() && current === generation) await present(result, current);
-    } catch (error) {
-      if (deps.isLive() && current === generation) fail(error instanceof Error ? error.message : UNREADABLE);
-    } finally {
-      if (current === generation) {
-        busy = false;
-        if (deps.isLive()) applyState();
-      }
-    }
+    await request({ text, locale }, current);
   };
 
   const dispose = () => {

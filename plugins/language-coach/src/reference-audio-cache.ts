@@ -11,13 +11,18 @@ const LOCK_WAIT_MS = 20;
 const LOCK_TIMEOUT_MS = 5_000;
 const LOCK_STALE_MS = 30_000;
 
+/** The folder that holds the cached audio files and their index. */
+type CacheDirectory = string;
+/** The SHA-256 hex key of one cached reference audio. */
+type CacheKey = string;
+
 export type ReferenceAudioIdentity = { voice: string; text: string; pronunciation: string };
 export type CachedReferenceAudio = { audio: Uint8Array; contentType: string };
 
-type CacheEntry = { key: string; contentType: string };
+type CacheEntry = { key: CacheKey; contentType: string };
 type StoreReferenceAudio = {
-  directory: string;
-  key: string;
+  directory: CacheDirectory;
+  key: CacheKey;
   audio: Uint8Array;
   contentType: string;
   maxEntries?: number;
@@ -29,7 +34,7 @@ export function referenceAudioKey(identity: ReferenceAudioIdentity): string {
     .digest("hex");
 }
 
-function audioFile(directory: string, key: string): string {
+function audioFile(directory: CacheDirectory, key: CacheKey): string {
   return path.join(directory, `${key}.mp3`);
 }
 
@@ -44,7 +49,7 @@ function isEntry(value: unknown): value is CacheEntry {
 }
 
 /** A damaged index is treated as an empty cache; cached audio is always regenerable. */
-function readIndex(directory: string): CacheEntry[] {
+function readIndex(directory: CacheDirectory): CacheEntry[] {
   try {
     const value: unknown = JSON.parse(fs.readFileSync(path.join(directory, INDEX_FILE), "utf8"));
     return Array.isArray(value) ? value.filter(isEntry) : [];
@@ -53,7 +58,7 @@ function readIndex(directory: string): CacheEntry[] {
   }
 }
 
-function writeTemporary(directory: string, prefix: string, data: string | Uint8Array): string {
+function writeTemporary(directory: CacheDirectory, prefix: string, data: string | Uint8Array): string {
   const temporary = path.join(directory, `.${prefix}-${randomUUID()}.tmp`);
   try {
     fs.writeFileSync(temporary, data, { flag: "wx", mode: 0o600 });
@@ -64,7 +69,7 @@ function writeTemporary(directory: string, prefix: string, data: string | Uint8A
   }
 }
 
-function writeIndex(directory: string, entries: CacheEntry[]): void {
+function writeIndex(directory: CacheDirectory, entries: CacheEntry[]): void {
   const temporary = writeTemporary(directory, "index", JSON.stringify(entries) + "\n");
   try {
     fs.renameSync(temporary, path.join(directory, INDEX_FILE));
@@ -73,7 +78,7 @@ function writeIndex(directory: string, entries: CacheEntry[]): void {
   }
 }
 
-function writeAudio(directory: string, key: string, audio: Uint8Array): void {
+function writeAudio(directory: CacheDirectory, key: CacheKey, audio: Uint8Array): void {
   const temporary = writeTemporary(directory, key, audio);
   try {
     fs.renameSync(temporary, audioFile(directory, key));
@@ -128,39 +133,50 @@ function breakStaleLock(file: string, observed: fs.Stats): void {
   fs.rmSync(aside, { force: true });
 }
 
+/** Creates the lock file exclusively; undefined means another writer holds it. */
+function takeLock(file: string, token: string): (() => void) | undefined {
+  try {
+    const handle = fs.openSync(file, "wx");
+    fs.writeSync(handle, token);
+    fs.closeSync(handle);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    return undefined;
+  }
+  return () => {
+    // Only the owner's own lock is removed, so a takeover cannot delete a fresh lock.
+    if (readLockToken(file) === token) fs.rmSync(file, { force: true });
+  };
+}
+
+function breakLockIfStale(file: string): void {
+  const observed = fs.statSync(file, { throwIfNoEntry: false });
+  if (observed && Date.now() - observed.mtimeMs > LOCK_STALE_MS) breakStaleLock(file, observed);
+}
+
 /** Serialises index updates so two writers cannot lose each other's entries. */
-export async function acquireIndexLock(directory: string): Promise<() => void> {
+export async function acquireIndexLock(directory: CacheDirectory): Promise<() => void> {
   const file = path.join(directory, LOCK_FILE);
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
   for (;;) {
     const token = randomUUID();
-    try {
-      const handle = fs.openSync(file, "wx");
-      fs.writeSync(handle, token);
-      fs.closeSync(handle);
-      return () => {
-        // Only the owner's own lock is removed, so a takeover cannot delete a fresh lock.
-        if (readLockToken(file) === token) fs.rmSync(file, { force: true });
-      };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
-    const observed = fs.statSync(file, { throwIfNoEntry: false });
-    if (observed && Date.now() - observed.mtimeMs > LOCK_STALE_MS) breakStaleLock(file, observed);
+    const release = takeLock(file, token);
+    if (release) return release;
+    breakLockIfStale(file);
     if (Date.now() > deadline) throw new Error("The reference audio cache is locked by another writer.");
     await sleep(LOCK_WAIT_MS);
   }
 }
 
 /** Audio without an index entry is unreachable, so it is removed instead of lingering. */
-function pruneOrphanAudio(directory: string, entries: CacheEntry[]): void {
+function pruneOrphanAudio(directory: CacheDirectory, entries: CacheEntry[]): void {
   const known = new Set(entries.map(entry => `${entry.key}.mp3`));
   for (const name of fs.readdirSync(directory)) {
     if (name.endsWith(".mp3") && !known.has(name)) fs.rmSync(path.join(directory, name), { force: true });
   }
 }
 
-export function readCachedReferenceAudio(directory: string, key: string): CachedReferenceAudio | undefined {
+export function readCachedReferenceAudio(directory: CacheDirectory, key: CacheKey): CachedReferenceAudio | undefined {
   const entry = readIndex(directory).find(item => item.key === key);
   if (!entry) return undefined;
   try {

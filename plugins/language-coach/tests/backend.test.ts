@@ -320,7 +320,7 @@ test("zh-CN reference audio sends sapi pinyin SSML with the configured voice and
     assert.equal(requests[0]?.path, "/cognitiveservices/v1");
     assert.equal(requests[0]?.headers["ocp-apim-subscription-key"], "azure-key");
     const ssml = requests[0]?.body.toString("utf8") ?? "";
-    assert.match(ssml, /<phoneme alphabet="sapi" ph="ni3 hao3">/);
+    assert.match(ssml, /<phoneme alphabet="sapi" ph="ni 3 hao 3">你好<\/phoneme>/);
     assert.match(ssml, /<voice name="zh-CN-YunxiNeural">/);
 
     const second = await backend.call("get-reference-audio", input) as ReferenceReply;
@@ -328,6 +328,35 @@ test("zh-CN reference audio sends sapi pinyin SSML with the configured voice and
     assert.equal(second.cached, true);
     assert.deepEqual(Buffer.from(second.audioBase64 ?? "", "base64"), REFERENCE_AUDIO);
     assert.equal(requests.length, 1);
+  });
+});
+
+test("the reference audio cache distinguishes a changed voice and a changed text", async () => {
+  await withReferenceTts(async (backend, requests) => {
+    const reference = (text: string) => backend.call("get-reference-audio", { text, locale: "zh-CN" }) as Promise<ReferenceReply>;
+    await backend.call("save-settings", { key: "azure-key", region: "westus", targetLanguage: "zh-CN", zhVoice: "zh-CN-YunxiNeural" });
+    assert.equal((await reference("你好")).cached, false);
+    assert.equal((await reference("你好")).cached, true);
+    assert.equal(requests.length, 1);
+
+    // Only the voice changes: audio spoken by the other voice must not be served.
+    await backend.call("save-settings", { zhVoice: "zh-CN-XiaoxiaoNeural" });
+    const otherVoice = await reference("你好");
+    assert.equal(otherVoice.cached, false);
+    assert.equal(otherVoice.voice, "zh-CN-XiaoxiaoNeural");
+    assert.equal(requests.length, 2);
+    assert.match(requests[1]?.body.toString("utf8") ?? "", /<voice name="zh-CN-XiaoxiaoNeural">/);
+
+    // Only the text changes.
+    assert.equal((await reference("再见")).cached, false);
+    assert.equal(requests.length, 3);
+
+    // Each voice keeps its own entry, so returning to the first voice is a hit.
+    await backend.call("save-settings", { zhVoice: "zh-CN-YunxiNeural" });
+    const first = await reference("你好");
+    assert.equal(first.cached, true);
+    assert.equal(first.voice, "zh-CN-YunxiNeural");
+    assert.equal(requests.length, 3);
   });
 });
 
@@ -537,7 +566,7 @@ test("mixed reference text keeps the Chinese phonemes aligned with their charact
     const result = await backend.call("get-reference-audio", { text: "hello 你好", locale: "zh-CN" }) as ReferenceReply;
     assert.equal(result.status, "ok");
     const ssml = requests[0]?.body.toString("utf8") ?? "";
-    assert.match(ssml, /hello <phoneme alphabet="sapi" ph="ni3 hao3">你好<\/phoneme>/);
+    assert.match(ssml, /hello <phoneme alphabet="sapi" ph="ni 3 hao 3">你好<\/phoneme>/);
   });
 });
 
