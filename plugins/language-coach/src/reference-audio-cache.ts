@@ -155,7 +155,7 @@ function installClaim(file: string, observed: fs.Stats, token: string): (() => v
   try {
     const linked = fs.statSync(witness, { throwIfNoEntry: false });
     const current = fs.statSync(file, { throwIfNoEntry: false });
-    if (!linked || !current || linked.ino !== observed.ino || current.ino !== observed.ino) {
+    if (!linked || !current || linked.ino !== observed.ino || linked.mtimeMs !== observed.mtimeMs || current.ino !== observed.ino) {
       fs.rmSync(claim, { force: true });
       return undefined;
     }
@@ -166,28 +166,6 @@ function installClaim(file: string, observed: fs.Stats, token: string): (() => v
     return undefined; // Another waiter adopted the claim first.
   } finally {
     fs.rmSync(witness, { force: true });
-  }
-  return () => releaseLock(file, token);
-}
-
-/** A claim left by a crashed breaker can be renamed into place once it too is stale. */
-function adoptStaleClaim(file: string, observed: fs.Stats): (() => void) | undefined {
-  const claim = claimFile(file, observed);
-  const claimed = fs.statSync(claim, { throwIfNoEntry: false });
-  if (!claimed || Date.now() - claimed.mtimeMs <= LOCK_STALE_MS) return undefined;
-  const token = readLockToken(claim);
-  if (!token) return undefined;
-  const current = fs.statSync(file, { throwIfNoEntry: false });
-  if (current?.ino !== observed.ino) return undefined;
-  try {
-    // The claim is older than the stale threshold, so it is refreshed before it becomes
-    // the lock; otherwise the adopted lock looks stale and a waiter takes it at once.
-    const now = new Date();
-    fs.utimesSync(claim, now, now);
-    fs.renameSync(claim, file);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    return undefined;
   }
   return () => releaseLock(file, token);
 }
@@ -208,9 +186,11 @@ function takeLock(file: string, token: string): (() => void) | undefined {
 function breakLockIfStale(file: string, token: string): (() => void) | undefined {
   const observed = fs.statSync(file, { throwIfNoEntry: false });
   if (!observed || Date.now() - observed.mtimeMs <= LOCK_STALE_MS) return undefined;
-  return createClaim(file, observed, token)
-    ? installClaim(file, observed, token)
-    : adoptStaleClaim(file, observed);
+  if (createClaim(file, observed, token)) return installClaim(file, observed, token);
+  // A claim left by a crashed breaker is itself a stale lock: break it like one, which replaces
+  // it atomically with this waiter's own fresh claim, then install that over the observed lock
+  // with the same witness checks. Nothing is renamed over the lock unchecked.
+  return breakLockIfStale(claimFile(file, observed), token) ? installClaim(file, observed, token) : undefined;
 }
 
 /** Serialises index updates so two writers cannot lose each other's entries. */

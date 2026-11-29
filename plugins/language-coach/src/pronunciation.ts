@@ -54,10 +54,14 @@ function unavailable(reason: string): PronunciationUnavailable {
   return { status: "unavailable", reason };
 }
 
-/** A closing quote belongs to the sentence, not to the word handed to CMUdict. */
+/**
+ * A closing quote belongs to the sentence, not to the word handed to CMUdict, unless the
+ * dictionary has the apostrophe form itself (doin', ol', goin’), which stays whole.
+ */
 function splitClosingQuote(matched: Word): [Word, string] {
   const last = matched.at(-1);
-  return last === "'" || last === "’" ? [matched.slice(0, -1), last] : [matched, ""];
+  if ((last !== "'" && last !== "’") || ipaForWord(matched)) return [matched, ""];
+  return [matched.slice(0, -1), last];
 }
 
 function englishPronunciation(text: string): Pronunciation {

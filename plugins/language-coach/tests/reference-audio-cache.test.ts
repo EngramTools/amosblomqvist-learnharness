@@ -205,6 +205,129 @@ test("installClaim does not clobber a fresh lock that replaced the stale inode",
   release();
 });
 
+/** Runs `step` once, right before the adopter's last pre-rename step on the observed lock. */
+function interceptLockInstall(t: { mock: { method: (...args: never[]) => unknown } }, lock: string, step: () => void): () => boolean {
+  let fired = false;
+  const once = () => {
+    if (fired) return;
+    fired = true;
+    step();
+  };
+  const realLink = fs.linkSync.bind(fs);
+  const realUtimes = fs.utimesSync.bind(fs);
+  (t.mock.method as (object: unknown, name: string, impl: unknown) => unknown)(fs, "linkSync", (target: string, link: string) => {
+    if (target === lock && String(link).includes(".witness")) once();
+    realLink(target, link);
+  });
+  // Before the claim was installed through the witness checks, adoption refreshed the claim here.
+  (t.mock.method as (object: unknown, name: string, impl: unknown) => unknown)(fs, "utimesSync", (target: string, atime: Date, mtime: Date) => {
+    if (String(target).endsWith(".takeover")) once();
+    realUtimes(target, atime, mtime);
+  });
+  return () => fired;
+}
+
+async function staleLockWithStaleClaim(name: string): Promise<{ directory: string; lock: string }> {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), name));
+  directories.push(directory);
+  const lock = path.join(directory, ".index.lock");
+  const abandoned = new Date(Date.now() - 60_000);
+  fs.writeFileSync(lock, "stale-holder");
+  fs.utimesSync(lock, abandoned, abandoned);
+  const claim = `${lock}.${fs.statSync(lock).ino}.takeover`;
+  fs.writeFileSync(claim, "dead-breaker-token");
+  fs.utimesSync(claim, abandoned, abandoned);
+  return { directory, lock };
+}
+
+test("adopting a stale claim does not clobber a lock that a fresh owner took meanwhile", async (t) => {
+  const { directory, lock } = await staleLockWithStaleClaim("language-coach-lock-adopt-race-");
+  const fired = interceptLockInstall(t, lock, () => {
+    fs.rmSync(lock, { force: true });
+    fs.writeFileSync(lock, "fresh-owner");
+  });
+
+  const acquirePromise = acquireIndexLock(directory);
+  for (let i = 0; i < 200 && !fired(); i += 1) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(fired(), true);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(fs.readFileSync(lock, "utf8").trim(), "fresh-owner");
+
+  t.mock.restoreAll();
+  fs.rmSync(lock, { force: true });
+  (await acquirePromise)();
+});
+
+test("a lock whose inode is unchanged but whose mtime moved is not taken over", async (t) => {
+  const { directory, lock } = await staleLockWithStaleClaim("language-coach-lock-mtime-");
+  fs.rmSync(`${lock}.${fs.statSync(lock).ino}.takeover`, { force: true });
+  const fired = interceptLockInstall(t, lock, () => {
+    const now = new Date();
+    fs.utimesSync(lock, now, now);
+  });
+
+  const acquirePromise = acquireIndexLock(directory);
+  for (let i = 0; i < 200 && !fired(); i += 1) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(fired(), true);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(fs.readFileSync(lock, "utf8").trim(), "stale-holder");
+
+  t.mock.restoreAll();
+  fs.rmSync(lock, { force: true });
+  (await acquirePromise)();
+});
+
+const KILLED_BREAKER_SOURCE = `
+import fs from "node:fs";
+import { acquireIndexLock } from ${JSON.stringify(CACHE_MODULE)};
+
+const renameSync = fs.renameSync.bind(fs);
+fs.renameSync = (from, to) => {
+  if (String(from).endsWith(".takeover") && String(to).endsWith(".index.lock")) process.kill(process.pid, "SIGKILL");
+  return renameSync(from, to);
+};
+await acquireIndexLock(process.env.LOCK_DIRECTORY);
+`;
+
+test("a breaker SIGKILLed between its claim and the rename never lets two writers hold the lock", { timeout: 120_000 }, async () => {
+  const processes = 6;
+  const rounds = 12;
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "language-coach-lock-kill-"));
+  directories.push(directory);
+  fs.writeFileSync(path.join(directory, "contender.mjs"), CONTENDER_SOURCE);
+  fs.writeFileSync(path.join(directory, "breaker.mjs"), KILLED_BREAKER_SOURCE);
+  const contenders = Array.from({ length: processes }, () => spawnContender(directory));
+  try {
+    assert.deepEqual(
+      await Promise.all(contenders.map(contender => contender.next())),
+      Array.from({ length: processes }, () => "ready"),
+    );
+    const lock = path.join(directory, ".index.lock");
+    const abandoned = new Date(Date.now() - 60_000);
+    let violations = 0;
+    for (let round = 0; round < rounds; round += 1) {
+      markDeadLock(lock, round, abandoned);
+      const breaker = fork(path.join(directory, "breaker.mjs"), {
+        cwd: PLUGIN_ROOT,
+        env: { ...process.env, LOCK_DIRECTORY: directory },
+        execArgv: ["--import", "tsx"],
+      });
+      const { promise, resolve } = Promise.withResolvers<string | null>();
+      breaker.on("exit", (_code, signal) => resolve(signal));
+      assert.equal(await promise, "SIGKILL");
+      const claims = fs.readdirSync(directory).filter(name => name.endsWith(".takeover"));
+      assert.equal(claims.length, 1, "the killed breaker leaves its claim behind");
+      for (const claim of claims) fs.utimesSync(path.join(directory, claim), abandoned, abandoned);
+      for (const contender of contenders) contender.child.send({ round });
+      const counts = await Promise.all(contenders.map(contender => contender.next()));
+      violations += counts.reduce((sum, count) => sum + Number(count), 0);
+    }
+    assert.equal(violations, 0);
+  } finally {
+    for (const contender of contenders) contender.child.kill();
+  }
+});
+
 test("eight processes take over a dead-holder lock without mutual-exclusion violations", { timeout: 120_000 }, async () => {
   const processes = 8;
   const rounds = 120;

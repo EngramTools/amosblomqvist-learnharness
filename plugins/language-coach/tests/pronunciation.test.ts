@@ -100,3 +100,23 @@ test("an apostrophe inside a word is still part of the CMUdict lookup", () => {
     '<phoneme alphabet="ipa" ph="doʊnt">don&apos;t</phoneme>',
   );
 });
+
+test("a CMUdict word that ends in an apostrophe keeps it, straight or curly, while a quoted word still loses its closing quote", () => {
+  for (const [text, ipa, shown] of [
+    ["doin'", "duɪn", "doin&apos;"],
+    ["ol'", "oʊl", "ol&apos;"],
+    ["goin’", "ɡoʊən", "goin’"],
+  ] as const) {
+    const result = pronunciationFor(text, "en-US");
+    assert.equal(result.status, "ok", text);
+    assert.equal(result.status === "ok" ? result.value : "", ipa, text);
+    assert.equal(result.status === "ok" ? result.markup : "", `<phoneme alphabet="ipa" ph="${ipa}">${shown}</phoneme>`, text);
+  }
+  const quoted = pronunciationFor("‘think’ and 'go'", "en-US");
+  assert.equal(quoted.status, "ok");
+  assert.equal(
+    quoted.status === "ok" ? quoted.markup : "",
+    '‘<phoneme alphabet="ipa" ph="θɪŋk">think</phoneme>’ <phoneme alphabet="ipa" ph="ənd">and</phoneme> '
+      + '&apos;<phoneme alphabet="ipa" ph="ɡoʊ">go</phoneme>&apos;',
+  );
+});
