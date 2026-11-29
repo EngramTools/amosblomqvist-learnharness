@@ -73,3 +73,30 @@ test("English keeps its IPA elements, escaping text around the words", () => {
     '<phoneme alphabet="ipa" ph="θɪŋk">think</phoneme> &amp; <phoneme alphabet="ipa" ph="ɡoʊ">go</phoneme>',
   );
 });
+
+test("a closing quote stays outside the phoneme element instead of reaching CMUdict", () => {
+  const quoted = pronunciationFor("‘think’", "en-US");
+  assert.equal(quoted.status, "ok");
+  assert.equal(
+    quoted.status === "ok" ? quoted.markup : "",
+    '‘<phoneme alphabet="ipa" ph="θɪŋk">think</phoneme>’',
+  );
+
+  const sentence = pronunciationFor("He said ‘think’.", "en-US");
+  assert.equal(sentence.status, "ok");
+  assert.equal(
+    sentence.status === "ok" ? sentence.markup : "",
+    '<phoneme alphabet="ipa" ph="hi">He</phoneme> <phoneme alphabet="ipa" ph="sɛd">said</phoneme> '
+      + '‘<phoneme alphabet="ipa" ph="θɪŋk">think</phoneme>’.',
+  );
+});
+
+test("an apostrophe inside a word is still part of the CMUdict lookup", () => {
+  const result = pronunciationFor("don't", "en-US");
+  assert.equal(result.status, "ok");
+  assert.equal(result.status === "ok" ? result.value : "", "doʊnt");
+  assert.equal(
+    result.status === "ok" ? result.markup : "",
+    '<phoneme alphabet="ipa" ph="doʊnt">don&apos;t</phoneme>',
+  );
+});

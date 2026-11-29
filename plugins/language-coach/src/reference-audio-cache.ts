@@ -108,29 +108,66 @@ function readLockToken(filename: string): string {
   }
 }
 
-/**
- * Moves a stale lock aside. The rename is atomic, so exactly one waiter can take a stale
- * lock; the inode check catches a lock that was released and re-created in between and
- * puts the new owner's lock back.
- */
-function breakStaleLock(file: string, observed: fs.Stats): void {
-  const aside = `${file}.${randomUUID()}.stale`;
+/** Removes only the owner's own lock, so a takeover cannot delete a fresh lock. */
+function releaseLock(file: string, token: string): void {
+  if (readLockToken(file) === token) fs.rmSync(file, { force: true });
+}
+
+/** One claim name per observed lock, so exactly one breaker can link a fresh claim. */
+function claimFile(file: string, observed: fs.Stats): string {
+  return `${file}.${observed.ino}.takeover`;
+}
+
+/** Links a fresh candidate under the claim name; false means somebody else claimed it. */
+function createClaim(file: string, observed: fs.Stats, token: string): boolean {
+  const candidate = writeTemporary(path.dirname(file), "lock", token);
   try {
-    fs.renameSync(file, aside);
-  } catch {
-    return; // Another waiter took the lock first.
+    fs.linkSync(candidate, claimFile(file, observed));
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    return false;
+  } finally {
+    fs.rmSync(candidate, { force: true });
   }
-  const moved = fs.statSync(aside, { throwIfNoEntry: false });
-  if (moved && moved.ino !== observed.ino) {
-    try {
-      fs.linkSync(aside, file);
-    } catch {
-      // Somebody else holds the lock now, so the moved lock cannot be put back.
-    }
-    fs.rmSync(aside, { force: true });
-    return;
+}
+
+/**
+ * Replaces the observed lock with the claim in one atomic rename, so the lock is never
+ * missing and a third waiter cannot take it. The inode recheck catches a lock that was
+ * released and re-created after it was observed.
+ */
+function installClaim(file: string, observed: fs.Stats, token: string): (() => void) | undefined {
+  const claim = claimFile(file, observed);
+  const current = fs.statSync(file, { throwIfNoEntry: false });
+  if (current?.ino !== observed.ino) {
+    fs.rmSync(claim, { force: true });
+    return undefined;
   }
-  fs.rmSync(aside, { force: true });
+  try {
+    fs.renameSync(claim, file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return undefined; // Another waiter adopted the claim first.
+  }
+  return () => releaseLock(file, token);
+}
+
+/** A claim left by a crashed breaker can be renamed into place once it too is stale. */
+function adoptStaleClaim(file: string, observed: fs.Stats): (() => void) | undefined {
+  const claim = claimFile(file, observed);
+  const claimed = fs.statSync(claim, { throwIfNoEntry: false });
+  if (!claimed || Date.now() - claimed.mtimeMs <= LOCK_STALE_MS) return undefined;
+  if (!readLockToken(claim)) return undefined;
+  const current = fs.statSync(file, { throwIfNoEntry: false });
+  if (current?.ino !== observed.ino) return undefined;
+  try {
+    fs.renameSync(claim, file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return undefined;
+  }
+  return () => releaseLock(file, readLockToken(file));
 }
 
 /** Creates the lock file exclusively; undefined means another writer holds it. */
@@ -143,15 +180,15 @@ function takeLock(file: string, token: string): (() => void) | undefined {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     return undefined;
   }
-  return () => {
-    // Only the owner's own lock is removed, so a takeover cannot delete a fresh lock.
-    if (readLockToken(file) === token) fs.rmSync(file, { force: true });
-  };
+  return () => releaseLock(file, token);
 }
 
-function breakLockIfStale(file: string): void {
+function breakLockIfStale(file: string, token: string): (() => void) | undefined {
   const observed = fs.statSync(file, { throwIfNoEntry: false });
-  if (observed && Date.now() - observed.mtimeMs > LOCK_STALE_MS) breakStaleLock(file, observed);
+  if (!observed || Date.now() - observed.mtimeMs <= LOCK_STALE_MS) return undefined;
+  return createClaim(file, observed, token)
+    ? installClaim(file, observed, token)
+    : adoptStaleClaim(file, observed);
 }
 
 /** Serialises index updates so two writers cannot lose each other's entries. */
@@ -160,9 +197,8 @@ export async function acquireIndexLock(directory: CacheDirectory): Promise<() =>
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
   for (;;) {
     const token = randomUUID();
-    const release = takeLock(file, token);
+    const release = takeLock(file, token) ?? breakLockIfStale(file, token);
     if (release) return release;
-    breakLockIfStale(file);
     if (Date.now() > deadline) throw new Error("The reference audio cache is locked by another writer.");
     await sleep(LOCK_WAIT_MS);
   }
