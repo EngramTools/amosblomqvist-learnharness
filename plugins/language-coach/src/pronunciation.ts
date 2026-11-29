@@ -54,18 +54,28 @@ function unavailable(reason: string): PronunciationUnavailable {
   return { status: "unavailable", reason };
 }
 
+/**
+ * A closing quote belongs to the sentence, not to the word handed to CMUdict, unless the
+ * dictionary has the apostrophe form itself (doin', ol', goin’), which stays whole.
+ */
+function splitClosingQuote(matched: Word): [Word, string] {
+  const last = matched.at(-1);
+  if ((last !== "'" && last !== "’") || ipaForWord(matched)) return [matched, ""];
+  return [matched.slice(0, -1), last];
+}
+
 function englishPronunciation(text: string): Pronunciation {
   let cursor = 0;
   let markup = "";
   const values: string[] = [];
   for (const match of text.matchAll(EN_WORD)) {
     const index = match.index ?? cursor;
-    const word = match[0];
+    const [word, closingQuote] = splitClosingQuote(match[0]);
     const ipa = ipaForWord(word);
     if (!ipa) return unavailable(`No CMUdict pronunciation for "${word}".`);
-    markup += `${escapeXml(text.slice(cursor, index))}<phoneme alphabet="ipa" ph="${escapeXml(ipa)}">${escapeXml(word)}</phoneme>`;
+    markup += `${escapeXml(text.slice(cursor, index))}<phoneme alphabet="ipa" ph="${escapeXml(ipa)}">${escapeXml(word)}</phoneme>${escapeXml(closingQuote)}`;
     values.push(ipa);
-    cursor = index + word.length;
+    cursor = index + match[0].length;
   }
   markup += escapeXml(text.slice(cursor));
   return values.length ? { status: "ok", value: values.join(" "), markup } : unavailable("The reference text has no English words.");

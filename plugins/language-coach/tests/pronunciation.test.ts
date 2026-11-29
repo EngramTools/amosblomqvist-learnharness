@@ -73,3 +73,50 @@ test("English keeps its IPA elements, escaping text around the words", () => {
     '<phoneme alphabet="ipa" ph="θɪŋk">think</phoneme> &amp; <phoneme alphabet="ipa" ph="ɡoʊ">go</phoneme>',
   );
 });
+
+test("a closing quote stays outside the phoneme element instead of reaching CMUdict", () => {
+  const quoted = pronunciationFor("‘think’", "en-US");
+  assert.equal(quoted.status, "ok");
+  assert.equal(
+    quoted.status === "ok" ? quoted.markup : "",
+    '‘<phoneme alphabet="ipa" ph="θɪŋk">think</phoneme>’',
+  );
+
+  const sentence = pronunciationFor("He said ‘think’.", "en-US");
+  assert.equal(sentence.status, "ok");
+  assert.equal(
+    sentence.status === "ok" ? sentence.markup : "",
+    '<phoneme alphabet="ipa" ph="hi">He</phoneme> <phoneme alphabet="ipa" ph="sɛd">said</phoneme> '
+      + '‘<phoneme alphabet="ipa" ph="θɪŋk">think</phoneme>’.',
+  );
+});
+
+test("an apostrophe inside a word is still part of the CMUdict lookup", () => {
+  const result = pronunciationFor("don't", "en-US");
+  assert.equal(result.status, "ok");
+  assert.equal(result.status === "ok" ? result.value : "", "doʊnt");
+  assert.equal(
+    result.status === "ok" ? result.markup : "",
+    '<phoneme alphabet="ipa" ph="doʊnt">don&apos;t</phoneme>',
+  );
+});
+
+test("a CMUdict word that ends in an apostrophe keeps it, straight or curly, while a quoted word still loses its closing quote", () => {
+  for (const [text, ipa, shown] of [
+    ["doin'", "duɪn", "doin&apos;"],
+    ["ol'", "oʊl", "ol&apos;"],
+    ["goin’", "ɡoʊən", "goin’"],
+  ] as const) {
+    const result = pronunciationFor(text, "en-US");
+    assert.equal(result.status, "ok", text);
+    assert.equal(result.status === "ok" ? result.value : "", ipa, text);
+    assert.equal(result.status === "ok" ? result.markup : "", `<phoneme alphabet="ipa" ph="${ipa}">${shown}</phoneme>`, text);
+  }
+  const quoted = pronunciationFor("‘think’ and 'go'", "en-US");
+  assert.equal(quoted.status, "ok");
+  assert.equal(
+    quoted.status === "ok" ? quoted.markup : "",
+    '‘<phoneme alphabet="ipa" ph="θɪŋk">think</phoneme>’ <phoneme alphabet="ipa" ph="ənd">and</phoneme> '
+      + '&apos;<phoneme alphabet="ipa" ph="ɡoʊ">go</phoneme>&apos;',
+  );
+});
