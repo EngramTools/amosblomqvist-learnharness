@@ -112,6 +112,10 @@ function readLockToken(filename: string): string {
  * Removes only the owner's own lock, so a takeover cannot delete a fresh lock. A lock that has
  * gone stale is left in place: a waiter may be taking it over, and a holder that unlinks it
  * between the takeover's witness check and its rename would let a new writer's lock be clobbered.
+ *
+ * Remaining limit: the lock is an mtime lease, so it cannot fence a holder (or a breaker) that is
+ * paused past LOCK_STALE_MS, and releaseLock leaves a lock that has gone stale for the next
+ * waiter to break. Mutual exclusion holds for holders that finish within the lease.
  */
 function releaseLock(file: string, token: string): void {
   const lock = fs.statSync(file, { throwIfNoEntry: false });
@@ -166,6 +170,9 @@ function installClaim(file: string, observed: fs.Stats, token: string): (() => v
       return undefined;
     }
     fs.renameSync(claim, file);
+    // A breaker paused past LOCK_STALE_MS can resume and rename another waiter's claim over the
+    // live lock; it gives up unless the lock it installed carries its own token.
+    if (readLockToken(file) !== token) return undefined;
   } catch (error) {
     fs.rmSync(claim, { force: true });
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;

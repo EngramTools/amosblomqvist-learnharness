@@ -324,6 +324,43 @@ test("a stale holder releasing and a new writer acquiring between the witness ch
   }
 });
 
+test("a breaker resuming after another waiter installed and a third linked a claim does not become a second holder", async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "language-coach-lock-paused-breaker-"));
+  directories.push(directory);
+  const lock = path.join(directory, ".index.lock");
+  const abandoned = new Date(Date.now() - 60_000);
+  fs.writeFileSync(lock, "stale-holder");
+  fs.utimesSync(lock, abandoned, abandoned);
+
+  let staged = false;
+  const realRename = fs.renameSync.bind(fs);
+  t.mock.method(fs, "renameSync", (from: string, to: string) => {
+    if (!staged && String(from).endsWith(".takeover") && to === lock) {
+      // The breaker was paused past the stale threshold right here: a second waiter installed
+      // its own lock, then a third waiter linked a claim under the name the breaker renames.
+      staged = true;
+      fs.rmSync(lock, { force: true });
+      fs.writeFileSync(lock, "second-waiter");
+      fs.writeFileSync(from, "third-waiter-claim");
+    }
+    realRename(from, to);
+  });
+
+  let breakerHolds = false;
+  const acquirePromise = acquireIndexLock(directory).then(release => {
+    breakerHolds = true;
+    return release;
+  });
+  for (let i = 0; i < 200 && !staged; i += 1) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(staged, true);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(breakerHolds, false, "the resumed breaker must not hold a lock it did not install");
+
+  t.mock.restoreAll();
+  fs.rmSync(lock, { force: true });
+  (await acquirePromise)();
+});
+
 const KILLED_BREAKER_SOURCE = `
 import fs from "node:fs";
 import { acquireIndexLock } from ${JSON.stringify(CACHE_MODULE)};
