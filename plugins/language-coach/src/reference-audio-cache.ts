@@ -180,6 +180,10 @@ function adoptStaleClaim(file: string, observed: fs.Stats): (() => void) | undef
   const current = fs.statSync(file, { throwIfNoEntry: false });
   if (current?.ino !== observed.ino) return undefined;
   try {
+    // The claim is older than the stale threshold, so it is refreshed before it becomes
+    // the lock; otherwise the adopted lock looks stale and a waiter takes it at once.
+    const now = new Date();
+    fs.utimesSync(claim, now, now);
     fs.renameSync(claim, file);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;

@@ -151,6 +151,28 @@ test("adopted stale-claim release does not delete a lock taken over by another w
   assert.equal(fs.readFileSync(lock, "utf8").trim(), "innocent-bystander");
 });
 
+test("an adopted stale claim installs a fresh lock, so a waiter cannot take it over", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "language-coach-lock-fresh-"));
+  directories.push(directory);
+  const lock = path.join(directory, ".index.lock");
+  const abandoned = new Date(Date.now() - 60_000);
+
+  fs.writeFileSync(lock, "stale-holder");
+  fs.utimesSync(lock, abandoned, abandoned);
+  const observed = fs.statSync(lock);
+  const claim = `${lock}.${observed.ino}.takeover`;
+  fs.writeFileSync(claim, "adopter-token");
+  fs.utimesSync(claim, abandoned, abandoned);
+
+  const release = await acquireIndexLock(directory);
+  try {
+    assert.ok(Date.now() - fs.statSync(lock).mtimeMs < 30_000, "the adopted lock must not look stale");
+    await assert.rejects(() => acquireIndexLock(directory), /locked by another writer/);
+  } finally {
+    release();
+  }
+});
+
 test("installClaim does not clobber a fresh lock that replaced the stale inode", async (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "language-coach-lock-install-"));
   directories.push(directory);
