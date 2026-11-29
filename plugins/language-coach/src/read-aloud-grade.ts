@@ -1,5 +1,5 @@
 import type { AssessmentResult, CoachLocale, PhonemeAssessment, SyllableAssessment, WordAssessment } from "./judge-types.ts";
-import { expectedPronunciation } from "./pronunciations.ts";
+import { expectedPronunciation } from "./pronunciation.ts";
 import { RESULT_VERSION, type ReadAloudResult, type WordScore } from "./read-aloud-contract.ts";
 
 /** Learner-visible tokens: split on whitespace, keeping the written form for display. */

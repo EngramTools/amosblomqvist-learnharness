@@ -1,21 +1,166 @@
 # Language coach
 
-Community plugin scaffold for pronunciation coaching: Azure Speech settings, a short
-clip recorder, and scripted pronunciation assessment behind a provider-neutral judge
-interface. Azure is the only assessment provider wired up today; the judge interface
-keeps the assessment behind one seam, so a second provider can be added there — the
-settings UI still names Azure's key and region, so it would need provider settings of
-its own.
+Community plugin for pronunciation coaching: speech-provider settings, a short clip
+recorder, and scripted pronunciation assessment behind a provider-neutral judge interface.
+Azure assesses both target languages; when a TonePerfect key is saved it assesses Mandarin
+(`zh-CN`), adding per-syllable initial, final and tone decisions.
 
-## Settings
+## Install from a release zip (no Node toolchain)
 
-- Azure Speech key — stored in this plugin's data directory and never handed to the
-  frontend; the settings row only shows whether a key is saved.
-- Azure Speech region — editable in the settings row, stored next to the key.
-- Target language: `en-US` or `zh-CN`.
-- Learner first language — saved with the coach profile (`coachProfile()` in
-  `src/settings-store.ts`). Teacher prompts that use it are planned but not
-  implemented yet.
+Download `language-coach-<version>.zip` from this repository's GitHub Releases (fork
+releases use tags like `language-coach-v<version>`). The archive contains a ready-made
+`language-coach/dist/` tree — you do not build from source on the machine running
+LearnHarness.
+
+1. Open **Settings → Community plugins** and copy the plugins directory path shown there.
+2. Unzip the download. Move or merge the extracted `language-coach` folder so the installed
+   layout is:
+
+   ```text
+   <plugins-directory>/language-coach/dist/manifest.json
+   ```
+
+   If you already have `language-coach/data/` from an earlier install, leave that sibling
+   `data/` folder in place and replace only `dist/`.
+3. Return to **Settings → Community plugins**, click **Refresh**, then enable **Language
+   coach**.
+4. Restart LearnHarness if you updated a plugin that was already loaded.
+
+No `npm`, compiler, or LearnHarness source checkout is required on this machine.
+
+### macOS
+
+The plugins directory is `~/Library/Application Support/LearnHarness/data/plugins`; unzip
+the download in Finder.
+
+### Windows
+
+The plugins directory is `%APPDATA%\LearnHarness\data\plugins`; unzip the download in
+File Explorer.
+
+### Linux
+
+The plugins directory is `~/.config/LearnHarness/data/plugins`; unzip the download in your
+file manager.
+
+Copy the path from Settings in step 1 rather than typing it: that path is authoritative.
+
+## Azure and TonePerfect credentials
+
+Open **Language coach** settings (gear on the plugin's page or **Settings → Community
+plugins**).
+
+- **Azure Speech key** — stored in this plugin's data directory and never handed to the
+  frontend; the UI row only shows whether a key is saved. Create a key in the
+  [Azure Speech resource](https://portal.azure.com) for your subscription. Recorded clips
+  need it for an `en-US` target, and for a `zh-CN` target only when no TonePerfect key is
+  saved. Reference audio always needs it, in either target language.
+- **Azure Speech region** — the Azure region hosting that resource (for example `westus` or
+  `eastus`). Recorded clips are sent to Azure for assessment when the target is `en-US`, or
+  when the target is `zh-CN` and no TonePerfect key is saved. Reference audio is always sent
+  to Azure, so it needs the region in either target language.
+- **TonePerfect key** — optional; stored like the Azure key. When it is set and the target
+  language is `zh-CN`, Mandarin assessment uses TonePerfect instead of Azure. TonePerfect
+  covers the assessment only: `zh-CN` reference audio is still synthesized by Azure, so the
+  Azure Speech key and region stay required. A saved key can be replaced with a new one but
+  cannot be cleared from the settings row (remove it from `data/settings.json` if you need to
+  drop it entirely).
+- **English and Mandarin reference voices** — Azure neural voice names, defaulting to
+  `en-US-JennyNeural` and `zh-CN-XiaoxiaoNeural`. Saving a blank voice writes the default
+  voice name to settings.
+- **Target language** — `en-US` or `zh-CN`.
+- **Learner first language** — saved with the coach profile (`coachProfile()` in
+  `src/settings-store.ts`); teacher prompts that use it are planned but not implemented yet.
+
+## Data and licence attributions
+
+- **Plugin licence** — AGPL-3.0-only. The licence text ships inside the release zip at
+  `language-coach/dist/LICENSE`, next to the bundles, and in the source repository as
+  `plugins/language-coach/LICENSE`.
+- **Bundled lexicons (reference audio)** — en-US reference TTS uses
+  [cmu-pronouncing-dictionary](https://github.com/wooorm/cmu-pronouncing-dictionary),
+  packaged under the ISC licence, whose data comes from the CMU Pronouncing Dictionary
+  (CMUdict) under the BSD-style licence of
+  [cmusphinx/cmudict](https://github.com/cmusphinx/cmudict). zh-CN reference TTS uses
+  [pinyin-pro](https://github.com/zh-lx/pinyin-pro) under the MIT licence. See
+  [Reference audio](#reference-audio) for how they are used.
+
+The plugin build copies this README to `language-coach/dist/README.md`, and the release zip
+packages the whole `dist/` tree, so the third-party notices below travel with the bundled
+code.
+
+### Third-party notices
+
+- **pinyin-pro** — MIT License, Copyright (c) 2022-present zh-lx.
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy of this
+  software and associated documentation files (the "Software"), to deal in the Software
+  without restriction, including without limitation the rights to use, copy, modify, merge,
+  publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+  to whom the Software is furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all copies or
+  substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+  INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+  PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+  FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+  OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+  DEALINGS IN THE SOFTWARE.
+
+- **cmu-pronouncing-dictionary** — ISC License, Copyright (c) 2015 Zeke Sikelianos.
+
+  Permission to use, copy, modify, and/or distribute this software for any purpose with or
+  without fee is hereby granted, provided that the above copyright notice and this
+  permission notice appear in all copies.
+
+  THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO
+  THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT
+  SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR
+  ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
+  OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE
+  USE OR PERFORMANCE OF THIS SOFTWARE.
+
+- **CMU Pronouncing Dictionary data** — BSD-style licence, Copyright (C) 1993-2015 Carnegie
+  Mellon University, from [cmusphinx/cmudict](https://github.com/cmusphinx/cmudict):
+
+  Copyright (C) 1993-2015 Carnegie Mellon University. All rights reserved.
+
+  Redistribution and use in source and binary forms, with or without modification, are
+  permitted provided that the following conditions are met:
+
+  1. Redistributions of source code must retain the above copyright notice, this list of
+     conditions and the following disclaimer. The contents of this file are deemed to be
+     source code.
+
+  2. Redistributions in binary form must reproduce the above copyright notice, this list
+     of conditions and the following disclaimer in the documentation and/or other
+     materials provided with the distribution.
+
+  This work was supported in part by funding from the Defense Advanced Research Projects
+  Agency, the Office of Naval Research and the National Science Foundation of the United
+  States of America, and by member companies of the Carnegie Mellon Sphinx Speech
+  Consortium. We acknowledge the contributions of many volunteers to the expansion and
+  improvement of this dictionary.
+
+  THIS SOFTWARE IS PROVIDED BY CARNEGIE MELLON UNIVERSITY ``AS IS'' AND ANY EXPRESSED OR
+  IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+  MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL
+  CARNEGIE MELLON UNIVERSITY NOR ITS EMPLOYEES BE LIABLE FOR ANY DIRECT, INDIRECT,
+  INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+  PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+  INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+  LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+  OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Plugin recordings and assessment results stay in `<plugins-directory>/language-coach/data/`.
+They are not sent except to the speech providers you configure (Azure and/or TonePerfect).
+
+## Settings reference
+
+Every settings row is described under
+[Azure and TonePerfect credentials](#azure-and-toneperfect-credentials).
 
 ## Development
 
@@ -31,10 +176,20 @@ npm test
 npm run build
 ```
 
+To produce the same zip attached to fork releases from a checkout:
+
+```sh
+npm run plugins:setup
+node ../../scripts/package-language-coach.mjs --output /tmp
+```
+
 `npm run sdk` regenerates `.sdk/`, the plugin API type declarations taken from the host
 app, so typecheck and the tests run against the current `learnharness-plugin-api`
 contract. It only needs re-running when that contract changes. The committed
-`package-lock.json` pins the dependency versions that `npm ci` installs.
+`plugins/language-coach/package-lock.json` pins the dependency versions that `npm ci`
+installs — `cmu-pronouncing-dictionary` 3.0.0 and `pinyin-pro` 3.29.5 — so regenerate it
+with `npm install --package-lock-only` in `plugins/language-coach` whenever the
+dependencies change.
 
 ## Assessment
 
@@ -46,7 +201,37 @@ short-audio pronunciation endpoint with scripted grading:
   is listed separately in the International Phonetic Alphabet, with the alternative
   phonemes Azure heard for it.
 - *syllable-level scoring* (Mandarin) — every syllable of a word is scored separately
-  and reported with its pinyin spelling.
+  and reported with its pinyin spelling. With a TonePerfect key, each syllable also
+  carries its initial, final and tone rows with the expected and heard sound, score and
+  the provider's `review` / `uncertain` / `no_correction` decision; the decision, not
+  the raw score, is what consumers act on.
+
+## Reference audio
+
+The *Record a clip* section of the settings view has a *Play reference* button. It
+synthesizes the entered text with Azure neural text-to-speech and forces the pronunciation
+from bundled dictionary data:
+
+- en-US uses the CMU Pronouncing Dictionary (CMUdict). Every word becomes one
+  `<phoneme alphabet="ipa">` element in the SSML request, carrying the Arpabet mapped to
+  IPA.
+- zh-CN uses pinyin-pro. Consecutive Chinese characters share one
+  `<phoneme alphabet="sapi">` element in the SSML request, whose `ph` lists each syllable
+  followed by its tone as a separate token, in Azure's zh-CN phone set (for example
+  `ph="ni 3 hao 3"` for 你好). The neutral tone is written `5` and ü is written `v`
+  (`nv 3` for 女, `lue 4` for 略).
+
+A reference word the en-US dictionary does not know, a missing Azure key or region, and a
+TTS failure all produce an `unavailable` result that names the cause in plain words. The
+play button then shows that message and stays disabled; the recorder still works.
+
+Successful audio is cached under the plugin data directory (`reference-audio/`), keyed by a
+SHA-256 hash of the voice, text and pronunciation. The cache keeps the 64 most recently
+inserted entries and evicts the oldest insertion first. Playing a cached entry does not
+refresh its age; different voices count as separate entries.
+
+The bundled packages and their licences are listed under
+[Data and licence attributions](#data-and-licence-attributions).
 
 ## Read-aloud drills
 

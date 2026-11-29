@@ -1,0 +1,106 @@
+name: Language coach plugin release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["language-coach-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: language-coach-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  package:
+    name: Package language-coach
+    if: github.repository != 'amosblomqvist/learnharness'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # The build never needs write access; the token stays read-only for every
+    # install script that runs here.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+      - run: npm ci
+      - run: npm run plugins:setup
+      - run: node scripts/package-language-coach.mjs --output dist
+      - name: Upload the release package
+        uses: actions/upload-artifact@v7
+        with:
+          name: language-coach-package
+          if-no-files-found: error
+          path: |
+            dist/language-coach-*.zip
+            plugins/language-coach/dist/manifest.json
+
+  publish:
+    name: Publish GitHub release asset
+    needs: package
+    if: github.repository != 'amosblomqvist/learnharness'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Only this job publishes; it never installs dependencies or runs builds.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: language-coach-package
+      - name: Publish GitHub release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node --input-type=module -e 'import fs from "node:fs"; console.log(JSON.parse(fs.readFileSync("plugins/language-coach/dist/manifest.json","utf8")).version)')
+          ARCHIVE="dist/language-coach-${VERSION}.zip"
+          test -f "$ARCHIVE"
+          if [[ "${GITHUB_REF_TYPE:-}" == tag ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="language-coach-v${VERSION}"
+          fi
+          if [[ "$TAG" != "language-coach-v${VERSION}" ]]; then
+            echo "::error::Tag $TAG must equal language-coach-v${VERSION}"
+            exit 1
+          fi
+          if [[ ! "$TAG" =~ ^language-coach-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag $TAG is not a numeric language-coach release tag"
+            exit 1
+          fi
+          # The tag is looked up as an exact ref and followed through annotated tag
+          # objects, so a lightweight and an annotated tag are judged by their commit.
+          BUILT="${GITHUB_SHA:?GITHUB_SHA is required}"
+          TAG_TARGET=$(gh api "repos/${GH_REPO}/git/matching-refs/tags/${TAG}" --jq ".[] | select(.ref == \"refs/tags/${TAG}\") | .object.type + \" \" + .object.sha")
+          if [[ -n "$TAG_TARGET" ]]; then
+            read -r KIND OBJECT <<<"$TAG_TARGET"
+            while [[ "$KIND" == tag ]]; do
+              NEXT=$(gh api "repos/${GH_REPO}/git/tags/${OBJECT}" --jq '.object.type + " " + .object.sha')
+              read -r KIND OBJECT <<<"$NEXT"
+            done
+            if [[ "$KIND" != commit || "$OBJECT" != "$BUILT" ]]; then
+              echo "::error::Tag $TAG resolves to $KIND $OBJECT, not the built commit $BUILT"
+              exit 1
+            fi
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [[ -z "$TAG_TARGET" ]]; then
+              echo "::error::Release $TAG exists but its tag does not, so its commit is unknown"
+              exit 1
+            fi
+          else
+            gh release create "$TAG" --target "$BUILT" --title "Language coach ${VERSION}" --notes "Prebuilt language-coach plugin for stock LearnHarness installs (no Node toolchain required). See plugins/language-coach/README.md for installation."
+          fi
+          gh release upload "$TAG" "$ARCHIVE" --clobber
