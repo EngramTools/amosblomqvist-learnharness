@@ -45,7 +45,7 @@ function fixture(judged: AssessmentResult) {
     signal: new AbortController().signal,
     events: { emit() {} },
     handle() { return () => {}; },
-    registerQuestionType(value: typeof definition) {
+    registerQuestionType(value: PluginQuestionTypeDefinition) {
       if (value.id === "read-aloud") definition = value;
       return () => { if (value.id === "read-aloud") definition = undefined; };
     },
