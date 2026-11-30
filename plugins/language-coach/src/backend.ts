@@ -4,9 +4,9 @@ import type { AssessmentResult, CoachLocale, PronunciationJudge } from "./judge-
 import { assess, createAzureJudge, type AzureJudgeRuntime } from "./azure-judge.ts";
 import { createTonePerfectJudge, type TonePerfectJudgeRuntime } from "./toneperfect-judge.ts";
 import { RECORDING_LIMIT_MS } from "./recorder.ts";
-import { definition as readAloudDefinition, type ReadAloudAnswer, type ReadAloudPayload } from "./read-aloud-contract.ts";
+import { definition as readAloudDefinition, type ReadAloudAnswer, type ReadAloudPayload, readAloudInstructions } from "./read-aloud-contract.ts";
+import { definition as pronunciationLessonDefinition, pronunciationLessonInstructions } from "./pronunciation-lesson-contract.ts";
 import { gradeReadAloud, splitWords } from "./read-aloud-grade.ts";
-import { readAloudInstructions } from "./read-aloud-contract.ts";
 import {
   synthesizeReference,
   type ReferenceAudioResult,
@@ -184,14 +184,17 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
     });
   });
 
-  let registeredQuestion: () => void;
+  const teacherInstructions = `${readAloudInstructions} ${pronunciationLessonInstructions}`;
+  let unregisterQuestions: () => void;
   let registeredInstructions: (() => void) | undefined;
   try {
-    registeredInstructions = ctx.registerInstructions({ agents: ["teacher"], text: readAloudInstructions });
-    const unregisterQuestion = ctx.registerQuestionType(readAloudQuestionType(options, () => settings));
-    registeredQuestion = () => {
+    registeredInstructions = ctx.registerInstructions({ agents: ["teacher"], text: teacherInstructions });
+    const unregisterReadAloud = ctx.registerQuestionType(readAloudQuestionType(options, () => settings));
+    const unregisterLesson = ctx.registerQuestionType(pronunciationLessonDefinition);
+    unregisterQuestions = () => {
       registeredInstructions!();
-      unregisterQuestion();
+      unregisterReadAloud();
+      unregisterLesson();
     };
   } catch (error) {
     registeredInstructions?.();
@@ -211,7 +214,7 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
     save();
     assessClip();
     getReferenceAudio();
-    registeredQuestion();
+    unregisterQuestions();
   };
 }
 
