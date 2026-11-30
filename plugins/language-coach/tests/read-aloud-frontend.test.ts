@@ -27,7 +27,7 @@ function fixture() {
   const { document } = parseHTML("<!doctype html><html><body></body></html>");
   let renderer: Renderer | undefined;
   const cleanup = activate({
-    ui: { mountMarkdown() { return { update() {}, dispose() {} }; } },
+    ui: { mountMarkdown(element: HTMLElement, content: { text: string }) { element.textContent = content.text; return { update() {}, dispose() {} }; } },
     call: async () => ({ configured: false, region: "", targetLanguage: "en-US", firstLanguage: "en" }),
     onNotification() {
       return () => {};
@@ -396,4 +396,41 @@ test("a recording adopted on mount shows the ready status and Record again", () 
   assert.equal(buttonLabelled(f.container, "Stop").disabled, true);
   f.controller.abort();
   f.handle.dispose();
+});
+
+// --- read-aloud question presentation ---
+
+for (const payload of [
+  { text: "Think about the weather.", language: "en-US" },
+  { text: "你好，我是学生。", language: "zh-CN" },
+] satisfies ReadAloudPayload[]) {
+  test(`the question card shows the ${payload.language} drill text with the teacher's prompt`, () => {
+    const f = fixture();
+    assert.equal(typeof f.renderer.mountQuestion, "function", "the plugin registers its own question presentation");
+    const container = f.document.createElement("div");
+    f.document.body.append(container);
+    const controller = new AbortController();
+    const dispose = f.renderer.mountQuestion!(container, mountContext(controller.signal, payload));
+    const target = container.querySelector(".lh-coach-read-aloud-question__text");
+    assert.equal(target?.textContent, payload.text);
+    assert.equal(target?.getAttribute("lang"), payload.language);
+    assert.match(container.textContent ?? "", /Read this aloud/);
+    assert.match(container.textContent ?? "", /Read this aloud\./, "the teacher's prompt is shown too");
+    controller.abort();
+    assert.equal(container.querySelector(".lh-coach-read-aloud-question") === null, true, "abort removes the card");
+    if (typeof dispose === "function") dispose();
+    f.cleanup();
+  });
+}
+
+test("the drill text is set as text, never parsed as markup", () => {
+  const f = fixture();
+  const container = f.document.createElement("div");
+  f.document.body.append(container);
+  const controller = new AbortController();
+  f.renderer.mountQuestion!(container, mountContext(controller.signal, { text: "<b>think</b>", language: "en-US" }));
+  assert.equal(container.querySelector(".lh-coach-read-aloud-question__text b"), null);
+  assert.equal(container.querySelector(".lh-coach-read-aloud-question__text")?.textContent, "<b>think</b>");
+  controller.abort();
+  f.cleanup();
 });

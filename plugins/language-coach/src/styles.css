@@ -64,6 +64,23 @@
   opacity: 0.75;
 }
 
+.lh-coach-read-aloud-question {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.lh-coach-read-aloud-question__text {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  background: var(--muted, rgba(127, 127, 127, 0.12));
+  font-size: 1.35rem;
+  line-height: 1.5;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
 .lh-coach-read-aloud__word-list {
   margin: 0;
   padding: 0;
