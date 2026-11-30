@@ -115,10 +115,12 @@ export function openReadAloudDrillSurface(deps: OpenDrillDeps): PluginWidgetHand
     onClose: () => lifetime.abort(),
   }, { signal: lifetime.signal });
 
-  deps.signal.addEventListener("abort", () => {
+  const onParentAbort = () => {
     lifetime.abort();
     handle.dispose();
-  }, { once: true });
+  };
+  deps.signal.addEventListener("abort", onParentAbort, { once: true });
+  lifetime.signal.addEventListener("abort", () => deps.signal.removeEventListener("abort", onParentAbort), { once: true });
 
   return handle;
 }

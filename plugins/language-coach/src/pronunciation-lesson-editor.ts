@@ -20,13 +20,14 @@ export function mountPronunciationLessonEditor(
 
   let disposed = false;
   let active = props.active;
+  let answer = props.answer;
   const publish = (state: PluginQuestionAnswerState) => {
     if (!disposed && active) props.onChange(state);
   };
 
   const sync = () => {
     button.disabled = !active;
-    if (props.answer.status === "ready") status.textContent = "Ready to submit.";
+    if (answer.status === "ready") status.textContent = "Ready to submit.";
     else status.textContent = active ? "Review the pairs, then continue." : "";
   };
 
@@ -40,7 +41,8 @@ export function mountPronunciationLessonEditor(
 
   const onDone = () => {
     if (!active) return;
-    publish({ status: "ready", value: { done: true } });
+    answer = { status: "ready", value: { done: true } };
+    publish(answer);
     status.textContent = "Ready to submit.";
   };
 
@@ -52,7 +54,7 @@ export function mountPronunciationLessonEditor(
     update(next) {
       if (disposed) return;
       active = next.active;
-      if (next.answer) props.onChange(next.answer);
+      if (next.answer) answer = next.answer;
       sync();
     },
     focus() {

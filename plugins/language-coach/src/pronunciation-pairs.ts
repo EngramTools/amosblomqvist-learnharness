@@ -130,7 +130,7 @@ export function toneSyllablePairs(lexicon: string, toneA: number, toneB: number)
     if (!numeric) continue;
     const match = /^([a-züv]+)([0-5])$/.exec(numeric);
     if (!match?.[1] || !match[2]) continue;
-    const tone = Number(match[2]);
+    const tone = Number(match[2]) % 5; // pinyin-pro numbers the neutral tone 5; contrasts use 0
     const base = match[1];
     if (!byBase.has(base)) byBase.set(base, []);
     byBase.get(base)!.push({

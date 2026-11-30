@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import type { PluginFrontendContext, PluginQuestionMountContext, PluginQuestionRenderer } from "learnharness-plugin-api";
 import { activate } from "../src/main.ts";
+import { mountPronunciationLessonEditor } from "../src/pronunciation-lesson-editor.ts";
 import type { PronunciationLessonPayload } from "../src/pronunciation-lesson-contract.ts";
 
 type LessonRenderer = PluginQuestionRenderer<PronunciationLessonPayload, { done: true }>;
@@ -94,4 +95,23 @@ test("fewer-than-four pairs show the notice without inventing more", () => {
   assert.match(container.textContent ?? "", /Practice pairs/);
   controller.abort();
   f.cleanup();
+});
+test("the editor Done reviewing action publishes ready only while active", () => {
+  const { document } = parseHTML("<!doctype html><html><body></body></html>");
+  const container = document.createElement("div");
+  const published: unknown[] = [];
+  const controller = new AbortController();
+  const handle = mountPronunciationLessonEditor(container as unknown as HTMLElement, {
+    answer: { status: "empty" },
+    active: true,
+    onChange: (state: unknown) => { published.push(state); },
+    signal: controller.signal,
+  } as never);
+  const button = container.querySelector("button") as HTMLButtonElement;
+  button.click();
+  assert.deepEqual(published, [{ status: "ready", value: { done: true } }]);
+  handle.update({ active: false, answer: { status: "ready", value: { done: true } } } as never);
+  button.click();
+  assert.equal(published.length, 1);
+  controller.abort();
 });
