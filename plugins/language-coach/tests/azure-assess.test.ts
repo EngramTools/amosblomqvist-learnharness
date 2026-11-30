@@ -81,7 +81,7 @@ function restBody(parts: { best?: Entry; word?: Entry; phoneme?: Entry } = {}): 
         Phonemes: [{
           Phoneme: "θ",
           AccuracyScore: 42,
-          NBestPhonemes: [{ Phoneme: "s" }, { Phoneme: "θ" }],
+          NBestPhonemes: [{ Phoneme: "s", Score: 71 }, { Phoneme: "θ", Score: 42 }],
           ...parts.phoneme,
         }],
       }],
@@ -110,7 +110,10 @@ test("assess sends 16 kHz mono PCM WAV with scripted pronunciation headers for e
     sendJson(response, 200, readFixture("azure-en-us.json"));
   }, { referenceText: "think" });
   const ok = assertOk(result);
-  assert.deepEqual(ok.words, [{ word: "think", score: 70 }]);
+  assert.deepEqual(ok.words, [{ word: "think", score: 70, phonemes: [
+    { phoneme: "θ", score: 42, heard: ["s", "θ", "f", "t", "ð"] },
+    { phoneme: "ɪ", score: 90, heard: ["ɪ", "i", "ə", "e", "ɑ"] },
+  ] }]);
   assert.equal(ok.phonemes?.length, 2);
   assert.deepEqual(ok.phonemes?.[0], { phoneme: "θ", score: 42, heard: ["s", "θ", "f", "t", "ð"] });
   assert.equal(ok.scores.accuracy, 88);
@@ -191,7 +194,7 @@ test("the REST response shape maps the scores Azure returns on the best entry an
   assert.equal(ok.scores.fluency, 90);
   assert.equal(ok.scores.completeness, 95);
   assert.equal(ok.scores.prosody, 72);
-  assert.deepEqual(ok.words, [{ word: "think", score: 70 }]);
+  assert.deepEqual(ok.words, [{ word: "think", score: 70, phonemes: [{ phoneme: "θ", score: 42, heard: ["s", "θ"] }] }]);
   assert.deepEqual(ok.phonemes?.[0], { phoneme: "θ", score: 42, heard: ["s", "θ"] });
 });
 
@@ -239,5 +242,34 @@ test("a zh-CN response with a syllable that has no score is unavailable instead 
 test("an explicit zero score is a real score", async () => {
   const ok = assertOk(await assessVia(respondJson(restBody({ best: { AccuracyScore: 0 }, word: { AccuracyScore: 0 } }))));
   assert.equal(ok.scores.accuracy, 0);
-  assert.deepEqual(ok.words, [{ word: "think", score: 0 }]);
+  assert.deepEqual(ok.words, [{ word: "think", score: 0, phonemes: [{ phoneme: "θ", score: 42, heard: ["s", "θ"] }] }]);
+});
+
+// Azure's documented detailed JSON nests NBestPhonemes under the phoneme's PronunciationAssessment.
+test("the documented nested NBestPhonemes shape maps heard best first", async () => {
+  const ok = assertOk(await assessVia(respondJson(readFixture("azure-en-us.json"))));
+  assert.deepEqual(ok.phonemes?.[0], { phoneme: "θ", score: 42, heard: ["s", "θ", "f", "t", "ð"] });
+});
+
+test("heard is ordered by Score, not by the order Azure listed the alternatives", async () => {
+  const body = restBody({ phoneme: { NBestPhonemes: [{ Phoneme: "θ", Score: 42 }, { Phoneme: "s", Score: 71 }, { Phoneme: "f", Score: 12 }] } });
+  const ok = assertOk(await assessVia(respondJson(body)));
+  assert.deepEqual(ok.phonemes?.[0]?.heard, ["s", "θ", "f"]);
+});
+
+test("an alternative without a Score cannot be ranked and is not reported as heard", async () => {
+  const body = restBody({ phoneme: { NBestPhonemes: [{ Phoneme: "s" }, { Phoneme: "θ", Score: 42 }] } });
+  const ok = assertOk(await assessVia(respondJson(body)));
+  assert.deepEqual(ok.phonemes?.[0]?.heard, ["θ"]);
+  const bare = assertOk(await assessVia(respondJson(restBody({ phoneme: { NBestPhonemes: undefined } }))));
+  assert.deepEqual(bare.phonemes?.[0]?.heard, []);
+});
+
+test("an Omission word is reported as omitted, with no score and no sounds", async () => {
+  const body = restBody({ word: { ErrorType: "Omission", AccuracyScore: 0 } });
+  const ok = assertOk(await assessVia(respondJson(body)));
+  assert.deepEqual(ok.words, [{ word: "think", omitted: true }]);
+  assert.deepEqual(ok.phonemes, []);
+  const nested = restBody({ word: { AccuracyScore: undefined, PronunciationAssessment: { ErrorType: "Omission" } } });
+  assert.deepEqual(assertOk(await assessVia(respondJson(nested))).words, [{ word: "think", omitted: true }]);
 });

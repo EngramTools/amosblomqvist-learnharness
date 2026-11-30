@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pronunciationFor } from "../src/pronunciation.ts";
+import { expectedPronunciation, pronunciationFor } from "../src/pronunciation.ts";
 
 /**
  * Expected strings are the `sapi` examples of Azure's zh-CN phone set
@@ -119,4 +119,36 @@ test("a CMUdict word that ends in an apostrophe keeps it, straight or curly, whi
     '‘<phoneme alphabet="ipa" ph="θɪŋk">think</phoneme>’ <phoneme alphabet="ipa" ph="ənd">and</phoneme> '
       + '&apos;<phoneme alphabet="ipa" ph="ɡoʊ">go</phoneme>&apos;',
   );
+});
+
+test("CMUdict gives IPA phonemes for a known English word", () => {
+  assert.deepEqual(expectedPronunciation("think", "en-US"), { kind: "phonemes", ipa: ["θ", "ɪ", "ŋ", "k"] });
+});
+
+test("an English word missing from CMUdict says no dictionary pronunciation", () => {
+  assert.deepEqual(expectedPronunciation("qqzzvv", "en-US"), { kind: "missing" });
+});
+
+test("a drill token is looked up without its case or surrounding punctuation", () => {
+  assert.deepEqual(expectedPronunciation("Think,", "en-US"), expectedPronunciation("think", "en-US"));
+  assert.deepEqual(expectedPronunciation("“Don’t”", "en-US"), expectedPronunciation("don't", "en-US"));
+  assert.equal(expectedPronunciation("don't", "en-US").kind, "phonemes");
+});
+
+test("pinyin-pro gives tone-marked pinyin syllables for Mandarin words", () => {
+  assert.deepEqual(expectedPronunciation("你好", "zh-CN"), { kind: "syllables", pinyin: ["nǐ", "hǎo"] });
+});
+
+test("a token with no letters has no dictionary pronunciation", () => {
+  assert.deepEqual(expectedPronunciation("...", "en-US"), { kind: "missing" });
+  assert.deepEqual(expectedPronunciation("...", "zh-CN"), { kind: "missing" });
+});
+
+test("the drill expectation is a pure dictionary read", () => {
+  assert.deepEqual(expectedPronunciation("think", "en-US"), expectedPronunciation("think", "en-US"));
+});
+
+test("the drill expects the base tone the reference audio speaks, not the sandhi-changed one", () => {
+  assert.deepEqual(expectedPronunciation("不是", "zh-CN"), { kind: "syllables", pinyin: ["bù", "shì"] });
+  assert.equal(pronunciationFor("不是", "zh-CN").status === "ok" && (pronunciationFor("不是", "zh-CN") as { value: string }).value, "bu 4 shi 4");
 });

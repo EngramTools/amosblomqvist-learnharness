@@ -11,29 +11,65 @@
       "Words": [
         {
           "Word": "think",
-          "PronunciationAssessment": { "AccuracyScore": 70 },
+          "PronunciationAssessment": {
+            "AccuracyScore": 70
+          },
           "Phonemes": [
             {
               "Phoneme": "θ",
-              "PronunciationAssessment": { "AccuracyScore": 42 },
-              "NBestPhonemes": [
-                { "Phoneme": "s", "Score": 71 },
-                { "Phoneme": "θ", "Score": 42 },
-                { "Phoneme": "f", "Score": 12 },
-                { "Phoneme": "t", "Score": 8 },
-                { "Phoneme": "ð", "Score": 3 }
-              ]
+              "PronunciationAssessment": {
+                "AccuracyScore": 42,
+                "NBestPhonemes": [
+                  {
+                    "Phoneme": "s",
+                    "Score": 71
+                  },
+                  {
+                    "Phoneme": "θ",
+                    "Score": 42
+                  },
+                  {
+                    "Phoneme": "f",
+                    "Score": 12
+                  },
+                  {
+                    "Phoneme": "t",
+                    "Score": 8
+                  },
+                  {
+                    "Phoneme": "ð",
+                    "Score": 3
+                  }
+                ]
+              }
             },
             {
               "Phoneme": "ɪ",
-              "PronunciationAssessment": { "AccuracyScore": 90 },
-              "NBestPhonemes": [
-                { "Phoneme": "ɪ", "Score": 90 },
-                { "Phoneme": "i", "Score": 8 },
-                { "Phoneme": "ə", "Score": 1 },
-                { "Phoneme": "e", "Score": 1 },
-                { "Phoneme": "ɑ", "Score": 0 }
-              ]
+              "PronunciationAssessment": {
+                "AccuracyScore": 90,
+                "NBestPhonemes": [
+                  {
+                    "Phoneme": "ɪ",
+                    "Score": 90
+                  },
+                  {
+                    "Phoneme": "i",
+                    "Score": 8
+                  },
+                  {
+                    "Phoneme": "ə",
+                    "Score": 1
+                  },
+                  {
+                    "Phoneme": "e",
+                    "Score": 1
+                  },
+                  {
+                    "Phoneme": "ɑ",
+                    "Score": 0
+                  }
+                ]
+              }
             }
           ]
         }

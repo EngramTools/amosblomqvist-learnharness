@@ -14,9 +14,15 @@ function readText(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+/** An omitted word was never spoken, and a score the provider left out is not a zero. */
+function scoreText(entry: Entry): string {
+  if (entry.omitted === true) return "omitted";
+  return String(readNumber(entry.score) ?? "no score");
+}
+
 function lines(values: unknown, label: (entry: Entry) => string, extra: (entry: Entry) => string = () => ""): string[] {
   if (!Array.isArray(values)) return [];
-  return values.filter(record).map(entry => `${label(entry)} — ${readNumber(entry.score) ?? 0}${extra(entry)}`);
+  return values.filter(record).map(entry => `${label(entry)} — ${scoreText(entry)}${extra(entry)}`);
 }
 
 function heardSuffix(entry: Entry): string {

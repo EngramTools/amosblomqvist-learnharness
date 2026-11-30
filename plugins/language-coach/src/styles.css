@@ -51,3 +51,71 @@
   margin: 0;
   font-size: 1rem;
 }
+.lh-coach-read-aloud,
+.lh-coach-read-aloud-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.lh-coach-read-aloud__label,
+.lh-coach-read-aloud-editor__status {
+  font-size: 0.85rem;
+  opacity: 0.75;
+}
+
+.lh-coach-read-aloud-question {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.lh-coach-read-aloud-question__text {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  background: var(--muted, rgba(127, 127, 127, 0.12));
+  font-size: 1.35rem;
+  line-height: 1.5;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.lh-coach-read-aloud__word-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.lh-coach-read-aloud__word {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.lh-coach-read-aloud__word-name {
+  font-weight: 600;
+}
+
+.lh-coach-read-aloud__word-score {
+  font-variant-numeric: tabular-nums;
+}
+
+.lh-coach-read-aloud__sounds {
+  font-size: 0.85rem;
+  opacity: 0.85;
+}
+
+.lh-coach-read-aloud__sounds[data-low="true"] {
+  color: var(--destructive, #e57373);
+}
+
+.lh-coach-read-aloud-editor__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}

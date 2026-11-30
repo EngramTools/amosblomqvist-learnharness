@@ -32,12 +32,14 @@ export function createAzureJudge(options: AzureJudgeOptions): PronunciationJudge
   const timeoutMs = options.timeoutMs ?? AZURE_ASSESS_TIMEOUT_MS;
   const http = options.fetch ?? fetch;
   return {
-    async assess(clip, referenceText, locale) {
+    async assess(clip, referenceText, locale, signal) {
       const key = options.subscriptionKey.trim();
       const region = options.region.trim();
       if (!key) return unavailable("Add an Azure Speech key in Language coach settings.");
       if (!region) return unavailable("Add an Azure Speech region in Language coach settings.");
       const controller = new AbortController();
+      // A caller that stops grading aborts the request immediately, not only at the timeout.
+      const requestSignal = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
       let timedOut = false;
       const timer = setTimeout(() => {
         timedOut = true;
@@ -53,7 +55,7 @@ export function createAzureJudge(options: AzureJudgeOptions): PronunciationJudge
             "Pronunciation-Assessment": buildPronunciationAssessmentHeader(referenceText, locale),
           },
           body: new Blob([Uint8Array.from(clip)]),
-          signal: controller.signal,
+          signal: requestSignal,
         }).catch(() => null);
         if (!response) {
           return unavailable(timedOut ? "Azure pronunciation assessment timed out." : "Azure pronunciation assessment could not be reached.");

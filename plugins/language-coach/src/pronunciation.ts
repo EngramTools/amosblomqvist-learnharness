@@ -45,9 +45,13 @@ function dictionaryPhones(word: Word): string | undefined {
   return [key, `${key}(2)`].map(entry => (Object.hasOwn(dictionary, entry) ? dictionary[entry] : undefined)).find(Boolean);
 }
 
-function ipaForWord(word: Word): string | undefined {
+function ipaPhonesForWord(word: Word): string[] | undefined {
   const ipa = dictionaryPhones(word)?.split(" ").map(ipaPhone);
-  return ipa?.every(phone => phone !== undefined) ? ipa.join("") : undefined;
+  return ipa?.every(phone => phone !== undefined) ? (ipa as string[]) : undefined;
+}
+
+function ipaForWord(word: Word): string | undefined {
+  return ipaPhonesForWord(word)?.join("");
 }
 
 function unavailable(reason: string): PronunciationUnavailable {
@@ -134,4 +138,31 @@ function mandarinPronunciation(text: string): Pronunciation {
 /** Dictionary pronunciation for the SSML and the cache key, never a model-supplied guess. */
 export function pronunciationFor(text: string, locale: CoachLocale): Pronunciation {
   return locale === "zh-CN" ? mandarinPronunciation(text) : englishPronunciation(text);
+}
+
+/** What a read-aloud drill expects for one learner-visible token, from the dictionaries only. */
+export type ExpectedPronunciation =
+  | { kind: "phonemes"; ipa: string[] }
+  | { kind: "syllables"; pinyin: string[] }
+  | { kind: "missing" };
+
+/** A drill token without its surrounding punctuation; apostrophes and hyphens are part of the word. */
+function dictionaryKey(token: string): string {
+  return token.toLowerCase().replace(/[^\p{L}'’-]/gu, "");
+}
+
+/**
+ * Per-word expectation for read-aloud grading: IPA phonemes from CMUdict for en-US, tone-marked
+ * pinyin-pro syllables for zh-CN. A word CMUdict lacks is `missing`, never guessed.
+ */
+export function expectedPronunciation(word: Word, locale: CoachLocale): ExpectedPronunciation {
+  const key = dictionaryKey(word);
+  if (!key) return { kind: "missing" };
+  if (locale === "zh-CN") {
+    // Base tones, like the reference audio: the drill shows "bù shì" because the audio says it.
+    const syllables = pinyin(key, { type: "array", toneType: "symbol", toneSandhi: false });
+    return syllables.length ? { kind: "syllables", pinyin: syllables } : { kind: "missing" };
+  }
+  const ipa = ipaPhonesForWord(splitClosingQuote(key)[0]);
+  return ipa ? { kind: "phonemes", ipa } : { kind: "missing" };
 }

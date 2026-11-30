@@ -47,6 +47,12 @@ function backendFixture(dataDirectory: string, hosts: BackendHosts = {}) {
       handlers.set(name, handler);
       return () => handlers.delete(name);
     },
+    registerQuestionType() {
+      return () => {};
+    },
+    registerInstructions() {
+      return () => {};
+    },
   } as unknown as PluginBackendContext;
   const runtime: LanguageCoachBackendOptions = {};
   if (hosts.azure) runtime.judge = { endpointBase: hosts.azure };

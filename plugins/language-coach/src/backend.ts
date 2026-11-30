@@ -1,9 +1,12 @@
 import path from "node:path";
-import type { PluginBackendContext } from "learnharness-plugin-api";
+import type { PluginBackendContext, PluginQuestionGradingContext, PluginQuestionTypeDefinition } from "learnharness-plugin-api";
 import type { AssessmentResult, CoachLocale, PronunciationJudge } from "./judge-types.ts";
 import { assess, createAzureJudge, type AzureJudgeRuntime } from "./azure-judge.ts";
 import { createTonePerfectJudge, type TonePerfectJudgeRuntime } from "./toneperfect-judge.ts";
 import { RECORDING_LIMIT_MS } from "./recorder.ts";
+import { definition as readAloudDefinition, type ReadAloudAnswer, type ReadAloudPayload } from "./read-aloud-contract.ts";
+import { gradeReadAloud, splitWords } from "./read-aloud-grade.ts";
+import { readAloudInstructions } from "./read-aloud-contract.ts";
 import {
   synthesizeReference,
   type ReferenceAudioResult,
@@ -72,6 +75,33 @@ function readText(input: unknown, field: "referenceText" | "text"): string {
 function readLocale(input: unknown, settings: StoredSettings): CoachLocale {
   if (record(input) && input.locale !== undefined) return normalizeTargetLanguage(input.locale);
   return settings.targetLanguage ?? "en-US";
+}
+
+/** Decode and bound a saved read-aloud recording exactly like an assess-pronunciation clip. */
+function readRecording(answer: unknown): Uint8Array {
+  if (!record(answer) || typeof answer.recording !== "string") throw new Error("Expected a recorded WAV clip.");
+  const bytes = Buffer.from(answer.recording.trim(), "base64");
+  if (!bytes.length) throw new Error(CLIP_EMPTY);
+  if (bytes.length > MAX_REQUEST_CLIP_BYTES) throw new Error(CLIP_TOO_LONG);
+  return new Uint8Array(bytes);
+}
+
+/** The registered read-aloud question: gradeAnswer runs the pronunciation judge
+ *  on the saved recording and merges per-sound results with dictionary expectations. */
+export function readAloudQuestionType(options: LanguageCoachBackendOptions, settings: () => StoredSettings): PluginQuestionTypeDefinition {
+  return {
+    ...readAloudDefinition,
+    gradeAnswer: async (context: PluginQuestionGradingContext<unknown, unknown>) => {
+      const gradingContext = context as unknown as PluginQuestionGradingContext<ReadAloudPayload, ReadAloudAnswer>;
+      gradingContext.signal.throwIfAborted();
+      const locale = normalizeTargetLanguage(gradingContext.input.payload.language);
+      const text = splitWords(gradingContext.input.payload.text).join(" ");
+      if (!text) throw new Error("The drill text must contain at least one word.");
+      const clip = readRecording(gradingContext.answer);
+      const judged = await judgeFor(settings(), locale, options).assess(clip, text, locale, gradingContext.signal);
+      return gradeReadAloud(text, locale, judged);
+    },
+  };
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -154,6 +184,25 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
     });
   });
 
+  let registeredQuestion: () => void;
+  let registeredInstructions: (() => void) | undefined;
+  try {
+    registeredInstructions = ctx.registerInstructions({ agents: ["teacher"], text: readAloudInstructions });
+    const unregisterQuestion = ctx.registerQuestionType(readAloudQuestionType(options, () => settings));
+    registeredQuestion = () => {
+      registeredInstructions!();
+      unregisterQuestion();
+    };
+  } catch (error) {
+    registeredInstructions?.();
+    get();
+    getProfile();
+    save();
+    assessClip();
+    getReferenceAudio();
+    throw error;
+  }
+
   return () => {
     if (disposed) return;
     disposed = true;
@@ -162,6 +211,7 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
     save();
     assessClip();
     getReferenceAudio();
+    registeredQuestion();
   };
 }
 
