@@ -17,9 +17,12 @@ export function mountReadAloudEditor(container: HTMLElement, props: PluginQuesti
   });
   return {
     update(next) {
-      if (next.answer.status === "empty") handle.update({ recording: null, active: next.active });
-      else if (next.answer.status === "ready") handle.update({ recording: recordingOf(next.answer) ?? null, active: next.active });
-      else handle.update({ active: next.active });
+      if (next.answer.status === "empty") {
+        handle.update({ recording: null, active: next.active });
+        return;
+      }
+      const recording = recordingOf(next.answer);
+      handle.update(recording === undefined ? { active: next.active } : { recording, active: next.active });
     },
     focus() {
       handle.focus();

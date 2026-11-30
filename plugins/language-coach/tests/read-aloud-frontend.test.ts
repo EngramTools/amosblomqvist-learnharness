@@ -170,6 +170,15 @@ test("the editor adopts a retained recording and publishes it ready on mount", (
   f.handle.dispose();
 });
 
+test("a ready answer without a recording keeps the adopted clip", () => {
+  const f = editorFixture({ status: "ready", value: { recording: "Zm9v" } });
+  f.handle.update({ answer: { status: "ready", value: {} }, active: true });
+  assert.equal(f.button.textContent, "Record again", "the ready answer did not clear the existing clip");
+  assert.match(f.container.textContent ?? "", /The recording is ready/);
+  f.controller.abort();
+  f.handle.dispose();
+});
+
 test("an inactive editor cannot start recording", () => {
   const mic = stubMicrophone(() => new Promise(() => {}));
   const f = editorFixture({ status: "empty" }, false);

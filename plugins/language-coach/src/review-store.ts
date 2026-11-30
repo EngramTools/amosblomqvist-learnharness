@@ -15,6 +15,17 @@ import { reviewKey, type ReviewKind, type WeakObservation } from "./weak-sounds.
 const STORE_FILE = "review-items.json";
 const STORE_VERSION = 1;
 const STORE_UNREADABLE = "The weak-sound review store could not be read.";
+/** Long enough for any dictionary word, short enough that one word cannot become a paragraph. */
+const REVIEW_TEXT_MAX_LENGTH = 80;
+
+/** Bound externally sourced drill text to one short line before it is stored or shown to a model. */
+function safeReviewText(text: string): string {
+  return text
+    .replace(/[\p{Cc}\p{Cf}]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, REVIEW_TEXT_MAX_LENGTH);
+}
 
 /** One stored weak sound: a candidate before its second weak drill, a review item after it. */
 export type StoredReview = {
@@ -67,7 +78,9 @@ function readEntry(value: unknown): StoredReview | undefined {
   const { id, language, kind, sound, example, weakDrills, createdAt, updatedAt, schedule: rawSchedule } = value;
   if (typeof id !== "string" || !id) return undefined;
   if (typeof sound !== "string" || !sound) return undefined;
-  if (typeof example !== "string" || !example) return undefined;
+  if (typeof example !== "string") return undefined;
+  const safeExample = safeReviewText(example);
+  if (!safeExample) return undefined;
   if (language !== "en-US" && language !== "zh-CN") return undefined;
   if (kind !== "phoneme" && kind !== "syllable") return undefined;
   if (!isFiniteNumber(weakDrills) || !isFiniteNumber(createdAt) || !isFiniteNumber(updatedAt)) return undefined;
@@ -78,7 +91,7 @@ function readEntry(value: unknown): StoredReview | undefined {
     language,
     kind,
     sound,
-    example,
+    example: safeExample,
     weakDrills,
     createdAt,
     updatedAt,
@@ -128,7 +141,7 @@ function writeStoredFile(directory: string, entries: StoredReview[]): void {
  * becomes a due review item after the second; later weak drills leave the item alone.
  */
 export class ReviewStore {
-  private readonly entries: StoredReview[];
+  private entries: StoredReview[];
 
   private constructor(private readonly directory: string, entries: StoredReview[]) {
     this.entries = entries;
@@ -140,11 +153,14 @@ export class ReviewStore {
 
   /** Record one drill's weak sounds, creating review items whose second weak drill has arrived. */
   observe(observations: WeakObservation[], now: number): ReviewItem[] {
+    const next = this.entries.map(entry => ({ ...entry }));
     const created: ReviewItem[] = [];
     let changed = false;
     for (const observation of observations) {
+      const example = safeReviewText(observation.example);
+      if (!example) continue;
       const id = reviewKey(observation.language, observation.kind, observation.sound);
-      const existing = this.entries.find(entry => entry.id === id);
+      const existing = next.find(entry => entry.id === id);
       if (existing) {
         if (hasSchedule(existing)) continue;
         existing.schedule = initialWeakSchedule(now);
@@ -154,19 +170,22 @@ export class ReviewStore {
         changed = true;
         continue;
       }
-      this.entries.push({
+      next.push({
         id,
         language: observation.language,
         kind: observation.kind,
         sound: observation.sound,
-        example: observation.example,
+        example,
         weakDrills: 1,
         createdAt: now,
         updatedAt: now,
       });
       changed = true;
     }
-    if (changed) writeStoredFile(this.directory, this.entries);
+    if (changed) {
+      writeStoredFile(this.directory, next);
+      this.entries = next;
+    }
     return created;
   }
 
@@ -190,12 +209,18 @@ export class ReviewStore {
   }
 
   rate(item: ReviewItem, rating: Grade, now: number): ReviewItem {
-    const stored = this.entries.find(entry => entry.id === item.id);
+    const index = this.entries.findIndex(entry => entry.id === item.id);
+    const stored = index < 0 ? undefined : this.entries[index];
     if (!stored?.schedule) throw new Error("The spoken review is no longer stored.");
-    const schedule = rateReviewSchedule(stored.schedule, rating, now);
-    stored.schedule = schedule;
-    stored.updatedAt = now;
-    writeStoredFile(this.directory, this.entries);
-    return { ...stored, schedule };
+    const updated: ReviewItem = {
+      ...stored,
+      schedule: rateReviewSchedule(stored.schedule, rating, now),
+      updatedAt: now,
+    };
+    const next = this.entries.slice();
+    next[index] = updated;
+    writeStoredFile(this.directory, next);
+    this.entries = next;
+    return updated;
   }
 }

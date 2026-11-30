@@ -18,9 +18,12 @@ export type SpokenReviewProblemDeps = {
   now: () => number;
 };
 
+const TEXT_MISMATCH = "The drill text does not match the stored weak item.";
+
 function validateDueItem(payload: SpokenReviewPayload, deps: SpokenReviewProblemDeps): string[] | undefined {
   const item = deps.store.find(payload.language, payload.kind, payload.sound);
   if (!item) return ["That sound is not a stored weak item."];
+  if (payload.text !== item.example) return [TEXT_MISMATCH];
   if (!isReviewDue(item.schedule, deps.now())) return ["That spoken review is not due yet."];
   return undefined;
 }
@@ -36,6 +39,7 @@ async function processSpokenReview(
   const payload = readSpokenReviewPayload(context.input.payload);
   const item = deps.store.find(payload.language, payload.kind, payload.sound);
   if (!item) throw new Error("The spoken review is no longer stored.");
+  if (payload.text !== item.example) throw new Error(TEXT_MISMATCH);
   const judged = await deps.judge(payload.language).assess(readRecording(context.submission), payload.text, payload.language, context.signal);
   const result = gradeReadAloud(payload.text, payload.language, judged);
   const score = scoreForReview(result, payload.kind, payload.sound);
