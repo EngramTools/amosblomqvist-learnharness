@@ -119,7 +119,12 @@ function scoreSyllableWord(word: string, judged: WordAssessment | undefined, run
   const own = judgedSyllablesOf(judged);
   // Per-syllable detail only when the judge scored every syllable; a count mismatch cannot be paired.
   const judgedSyllables = own.length === expected.pinyin.length ? own : run;
-  if (!judgedSyllables) return withScore(word, judged?.score);
+  if (!judgedSyllables) {
+    const scored = withScore(word, judged?.score);
+    return own.length === 0 && judged?.score !== undefined && expected.pinyin.length > 1
+      ? { ...scored, noSyllableDetail: true }
+      : scored;
+  }
   // A per-character provider gives no word score; the word's score is then the mean of its characters'.
   const score = judged?.score ?? judgedSyllables.reduce((sum, syllable) => sum + syllable.score, 0) / judgedSyllables.length;
   return {

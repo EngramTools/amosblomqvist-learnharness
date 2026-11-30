@@ -9,10 +9,16 @@ import type { AssessmentResult } from "../src/judge-types.ts";
 import type { StoredSettings } from "../src/settings-store.ts";
 import { gradeReadAloud } from "../src/read-aloud-grade.ts";
 import { mapTonePerfectResponse } from "../src/toneperfect-judge.ts";
-import { mountReadAloudResult } from "../src/read-aloud-result-view.ts";
 import { parseHTML } from "linkedom";
 import type { ReadAloudAnswer, ReadAloudPayload, ReadAloudResult } from "../src/read-aloud-contract.ts";
 import { encodeWav16kMono } from "../src/wav-encoder.ts";
+import { mountReadAloudResult } from "../src/read-aloud-result-view.ts";
+import { sapiPhonemeFromCompact } from "../src/sapi-syllable.ts";
+
+const fixtureRoot = import.meta.dirname;
+function readAzureFixture(name: string): unknown {
+  return JSON.parse(fs.readFileSync(path.join(fixtureRoot, "fixtures", name), "utf8"));
+}
 
 const temporaryDirectories: string[] = [];
 after(() => { for (const directory of temporaryDirectories) fs.rmSync(directory, { recursive: true, force: true }); });
@@ -68,20 +74,19 @@ function fixture(judged: AssessmentResult) {
             CompletenessScore: judged.scores.completeness,
             Words: judged.words.map(word => ({
               Word: word.word,
-              PronunciationAssessment: { AccuracyScore: word.score },
-              Phonemes: (word.phonemes ?? []).map(phoneme => ({
-                Phoneme: phoneme.phoneme,
-                // The documented shape: the ranked alternatives sit under the phoneme's PronunciationAssessment.
-                PronunciationAssessment: {
+              AccuracyScore: word.score,
+              ErrorType: word.omitted ? "Omission" : "None",
+              Phonemes: [
+                ...(word.phonemes ?? []).map(phoneme => ({
+                  Phoneme: phoneme.phoneme,
                   AccuracyScore: phoneme.score,
                   NBestPhonemes: phoneme.heard.map((heard, rank) => ({ Phoneme: heard, Score: 100 - rank * 10 })),
-                },
-              })),
-              Syllables: (word.syllables ?? []).map(syllable => ({
-                Syllable: syllable.syllable,
-                Pinyin: syllable.pinyin,
-                PronunciationAssessment: { AccuracyScore: syllable.score },
-              })),
+                })),
+                ...(word.syllables ?? []).map(syllable => ({
+                  Phoneme: sapiPhonemeFromCompact(syllable.syllable),
+                  AccuracyScore: syllable.score,
+                })),
+              ],
             })),
           }],
         };
@@ -159,7 +164,7 @@ test("judge unavailability saves as a reason with no score", async () => {
 test("Mandarin grading reports per-syllable pinyin with tone marks", async () => {
   const f = fixture({
     status: "ok",
-    words: [{ word: "你好", score: 70, syllables: [{ syllable: "1", pinyin: "nǐ", score: 85 }, { syllable: "2", pinyin: "hǎo", score: 60 }] }],
+    words: [{ word: "你好", score: 70, syllables: [{ syllable: "ni3", pinyin: "nǐ", score: 85 }, { syllable: "hao3", pinyin: "hǎo", score: 60 }] }],
     scores: { accuracy: 70, fluency: 80, completeness: 100 },
   });
   const grade = f.definition.gradeAnswer as unknown as Grade;
@@ -210,7 +215,7 @@ test("a Mandarin judged word that does not split like the drill text keeps only 
   const judged: AssessmentResult = {
     status: "ok",
     words: [
-      { word: "你好", score: 70, syllables: [{ syllable: "1", pinyin: "nǐ", score: 85 }] },
+      { word: "你好", score: 70, syllables: [{ syllable: "ni3", pinyin: "nǐ", score: 85 }] },
       { word: "吗", score: 90 },
     ],
     scores: { accuracy: 70, fluency: 80, completeness: 100 },
@@ -482,6 +487,38 @@ test("an omitted lone character stays omitted instead of becoming a score", () =
   };
   const result = gradeReadAloud("你 好", "zh-CN", judged);
   assert.deepEqual(result.status === "ok" ? result.words : [], [{ word: "你", score: 70 }, { word: "好", omitted: true }]);
+});
+
+test("Azure's recorded 你好 SAPI payload grades per-syllable pinyin through gradeAnswer", async () => {
+  const grade = backendGrade(respondWith(readAzureFixture("azure-zh-cn.json")), {});
+  const result = await grade(gradingContext({ text: "你好", language: "zh-CN" }, recordingBase64()));
+  const word = result.status === "ok" ? result.words[0] : undefined;
+  assert.equal(word?.word, "你好");
+  assert.deepEqual(word?.syllables?.map(syllable => [syllable.pinyin, syllable.score]), [["nǐ", 90], ["hǎo", 92]]);
+});
+
+test("Azure's repeated 妈妈 妈 SAPI payload binds three ma1 syllables in drill order", async () => {
+  const grade = backendGrade(respondWith(readAzureFixture("azure-zh-cn-repeat.json")), {});
+  const result = await grade(gradingContext({ text: "妈妈 妈", language: "zh-CN" }, recordingBase64()));
+  const words = result.status === "ok" ? result.words : [];
+  assert.deepEqual(words.map(word => word.word), ["妈妈", "妈"]);
+  assert.deepEqual(words.map(word => word.syllables?.map(syllable => [syllable.pinyin, syllable.score])), [
+    [["mā", 100], ["ma", 100]],
+    [["mā", 100]],
+  ]);
+});
+
+test("an IPA-shaped Azure zh-CN payload saves no syllable detail and the result view says so", async () => {
+  const grade = backendGrade(respondWith(readAzureFixture("azure-zh-cn-ipa.json")), {});
+  const result = await grade(gradingContext({ text: "你好", language: "zh-CN" }, recordingBase64()));
+  const word = result.status === "ok" ? result.words[0] : undefined;
+  assert.equal(word?.syllables, undefined);
+  assert.equal(word?.noSyllableDetail, true);
+  assert.equal(word?.score, 95);
+  const { document } = parseHTML("<!doctype html><html><body></body></html>");
+  const container = document.createElement("div");
+  mountReadAloudResult(container as unknown as HTMLElement, { result: result as never });
+  assert.match(container.textContent ?? "", /no syllable detail/);
 });
 
 test("a repeated English word takes the judged entries in the order they were spoken", () => {

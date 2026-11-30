@@ -1,0 +1,85 @@
+{
+  "RecognitionStatus": "Success",
+  "Offset": 600000,
+  "Duration": 12100000,
+  "DisplayText": "妈妈妈。",
+  "SNR": 42.784557,
+  "NBest": [
+    {
+      "Confidence": 0.9260099,
+      "Lexical": "妈妈 妈",
+      "ITN": "妈妈 妈",
+      "MaskedITN": "妈妈妈",
+      "Display": "妈妈妈。",
+      "AccuracyScore": 100.0,
+      "FluencyScore": 98.0,
+      "CompletenessScore": 100.0,
+      "PronScore": 98.8,
+      "Words": [
+        {
+          "Word": "妈妈",
+          "Offset": 600000,
+          "Duration": 6800000,
+          "Confidence": 0.0,
+          "AccuracyScore": 100.0,
+          "ErrorType": "None",
+          "Syllables": [
+            {
+              "Syllable": "",
+              "Grapheme": "妈",
+              "Offset": 600000,
+              "Duration": 2600000,
+              "AccuracyScore": 100.0
+            },
+            {
+              "Syllable": "",
+              "Grapheme": "妈",
+              "Offset": 3300000,
+              "Duration": 4100000,
+              "AccuracyScore": 100.0
+            }
+          ],
+          "Phonemes": [
+            {
+              "Phoneme": "ma 1",
+              "Offset": 600000,
+              "Duration": 2600000,
+              "AccuracyScore": 100.0
+            },
+            {
+              "Phoneme": "ma 1",
+              "Offset": 3300000,
+              "Duration": 4100000,
+              "AccuracyScore": 100.0
+            }
+          ]
+        },
+        {
+          "Word": "妈",
+          "Offset": 7800000,
+          "Duration": 4900000,
+          "Confidence": 0.0,
+          "AccuracyScore": 100.0,
+          "ErrorType": "None",
+          "Syllables": [
+            {
+              "Syllable": "",
+              "Grapheme": "妈",
+              "Offset": 7800000,
+              "Duration": 4900000,
+              "AccuracyScore": 100.0
+            }
+          ],
+          "Phonemes": [
+            {
+              "Phoneme": "ma 1",
+              "Offset": 7800000,
+              "Duration": 4900000,
+              "AccuracyScore": 100.0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
