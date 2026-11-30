@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "cmu-pronouncing-dictionary": "3.0.0",
-    "pinyin-pro": "3.29.5"
+    "pinyin-pro": "3.29.5",
+    "ts-fsrs": "5.2.3"
   }
 }

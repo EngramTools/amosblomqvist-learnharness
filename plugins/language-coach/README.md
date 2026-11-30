@@ -91,6 +91,10 @@ code.
 
 ### Third-party notices
 
+- **ts-fsrs** — MIT License, Copyright (c) 2025 Open Spaced Repetition. The plugin uses
+  `ts-fsrs@5.2.3` for FSRS-6 review scheduling. The full MIT text ships in
+  `language-coach/dist/FSRS-LICENSE.txt`.
+
 - **pinyin-pro** — MIT License, Copyright (c) 2022-present zh-lx.
 
   Permission is hereby granted, free of charge, to any person obtaining a copy of this
@@ -250,3 +254,23 @@ the result shows the provider's reason — for example that Azure pronunciation 
 could not be reached or timed out — with no score. The base64 recording is part of the
 saved answer: it stays in the chat record and is sent to the configured LLM provider when
 the conversation continues, in addition to the speech provider that scores it.
+
+## Weak-sound review
+
+Every graded read-aloud drill contributes each English phoneme or Mandarin syllable that
+scores below the weakness threshold of 60. When the same sound is weak in two graded
+drills (consecutive or not), the plugin creates one review item; a third weak drill does
+not duplicate it or move its due date. The item keeps one example word from the drill as
+the spoken-review prompt.
+
+Items are scheduled with FSRS-6 through [ts-fsrs](https://github.com/open-spaced-repetition/ts-fsrs)
+5.2.3 (MIT), using the reference 90% retention and learning/relearning steps. A new item's
+first due date is the Again outcome of its second weak drill. Weak items are stored per
+target language in `data/review-items.json` and survive app restarts.
+
+In Practice mode the practice agent can call `spoken_review_queue` to read due items for
+the configured target language, then pose one with the `spoken_review` problem type. The
+learner records the example word; the plugin grades it with the same pronunciation judge
+as a read-aloud drill. The target sound's weakest score in that result maps to an FSRS
+rating: below 60 is Again, 60–84 is Good, and 85 or more is Easy. The resulting next due
+date is saved on the item.

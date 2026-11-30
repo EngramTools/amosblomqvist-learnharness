@@ -13,6 +13,7 @@ import { mountReadAloudResult } from "../src/read-aloud-result-view.ts";
 import { parseHTML } from "linkedom";
 import type { ReadAloudAnswer, ReadAloudPayload, ReadAloudResult } from "../src/read-aloud-contract.ts";
 import { encodeWav16kMono } from "../src/wav-encoder.ts";
+import { azureAssessmentPayload } from "./support/azure-assessment.ts";
 
 const temporaryDirectories: string[] = [];
 after(() => { for (const directory of temporaryDirectories) fs.rmSync(directory, { recursive: true, force: true }); });
@@ -49,8 +50,14 @@ function fixture(judged: AssessmentResult) {
       definition = value;
       return () => { definition = undefined; };
     },
+    registerProblemType() {
+      return () => {};
+    },
     registerInstructions(contribution: { agents: string[]; text: string }) {
       instructions.push(contribution);
+      return () => {};
+    },
+    registerTools() {
       return () => {};
     },
   } as unknown as PluginBackendContext, {
@@ -59,33 +66,7 @@ function fixture(judged: AssessmentResult) {
       region: "westus",
       fetch: async () => {
         // The stubbed judge seam: answer the short-audio request with the fixed assessment, or a failed status.
-        const unavailable = judged.status !== "ok";
-        const stub: unknown = unavailable ? { RecognitionStatus: "Mispronunciations" } : {
-          RecognitionStatus: "Success",
-          NBest: [{
-            AccuracyScore: judged.scores.accuracy,
-            FluencyScore: judged.scores.fluency,
-            CompletenessScore: judged.scores.completeness,
-            Words: judged.words.map(word => ({
-              Word: word.word,
-              PronunciationAssessment: { AccuracyScore: word.score },
-              Phonemes: (word.phonemes ?? []).map(phoneme => ({
-                Phoneme: phoneme.phoneme,
-                // The documented shape: the ranked alternatives sit under the phoneme's PronunciationAssessment.
-                PronunciationAssessment: {
-                  AccuracyScore: phoneme.score,
-                  NBestPhonemes: phoneme.heard.map((heard, rank) => ({ Phoneme: heard, Score: 100 - rank * 10 })),
-                },
-              })),
-              Syllables: (word.syllables ?? []).map(syllable => ({
-                Syllable: syllable.syllable,
-                Pinyin: syllable.pinyin,
-                PronunciationAssessment: { AccuracyScore: syllable.score },
-              })),
-            })),
-          }],
-        };
-        return new Response(JSON.stringify(stub), { status: 200 });
+        return new Response(JSON.stringify(azureAssessmentPayload(judged)), { status: 200 });
       },
     } as never,
   });
@@ -114,9 +95,10 @@ test("activation registers the read-aloud question and the teacher instructions"
   assert.equal(f.definition.id, "read-aloud");
   assert.equal(f.definition.contractVersion, 1);
   assert.ok(f.definition.teach, "the teacher can pose the drill");
-  assert.equal(f.instructions.length, 1);
-  assert.match(f.instructions[0]!.text, /read.?aloud/i);
-  assert.match(f.instructions[0]!.text, /bundled dictionar/i);
+  const teacher = f.instructions.find(instruction => instruction.agents.includes("teacher"));
+  assert.match(teacher?.text ?? "", /read.?aloud/i);
+  assert.match(teacher?.text ?? "", /bundled dictionar/i);
+  assert.ok(f.instructions.some(instruction => instruction.agents.includes("practice")), "practice gets spoken-review instructions");
   f.cleanup();
 });
 

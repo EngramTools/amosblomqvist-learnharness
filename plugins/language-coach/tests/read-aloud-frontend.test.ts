@@ -36,6 +36,9 @@ function fixture() {
       renderer = value;
       return () => { renderer = undefined; };
     },
+    registerProblemRenderer() {
+      return () => {};
+    },
     registerSettings() {
       return () => {};
     },

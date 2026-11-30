@@ -98,6 +98,9 @@ function fixture(options: FixtureOptions = {}) {
     registerQuestionRenderer() {
       return () => {};
     },
+    registerProblemRenderer() {
+      return () => {};
+    },
     registerSettings(registration: PluginSettingsRegistration) {
       if (typeof registration === "function") mount = registration;
       else if (registration && typeof registration === "object" && "mount" in registration) mount = registration.mount as Mount;

@@ -50,7 +50,13 @@ function backendFixture(dataDirectory: string, hosts: BackendHosts = {}) {
     registerQuestionType() {
       return () => {};
     },
+    registerProblemType() {
+      return () => {};
+    },
     registerInstructions() {
+      return () => {};
+    },
+    registerTools() {
       return () => {};
     },
   } as unknown as PluginBackendContext;

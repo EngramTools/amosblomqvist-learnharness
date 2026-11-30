@@ -4,6 +4,7 @@ import { mountReadAloudQuestion } from "./read-aloud-question-view.ts";
 import { mountReadAloudResult } from "./read-aloud-result-view.ts";
 import { QUESTION_TYPE_ID, type ReadAloudAnswer, type ReadAloudPayload } from "./read-aloud-contract.ts";
 import { mountLanguageCoachSettings } from "./settings-view.ts";
+import { spokenReviewRenderer } from "./spoken-review-renderer.ts";
 
 export function activate(ctx: PluginFrontendContext): () => void {
   const cleanups = [
@@ -31,6 +32,7 @@ export function activate(ctx: PluginFrontendContext): () => void {
     ctx.registerSettings((container, signal) => {
       return mountLanguageCoachSettings(container, ctx, signal);
     }),
+    ctx.registerProblemRenderer(spokenReviewRenderer),
   ];
   return () => {
     for (const cleanup of cleanups.splice(0).reverse()) cleanup();
