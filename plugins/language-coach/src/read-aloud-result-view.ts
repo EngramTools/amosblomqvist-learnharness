@@ -1,5 +1,5 @@
 import type { PluginQuestionGradingOutcome } from "learnharness-plugin-api";
-import type { ReadAloudResult, WordScore } from "./read-aloud-contract.ts";
+import type { PhonemeScore, ReadAloudResult, WordScore } from "./read-aloud-contract.ts";
 
 /** The answered card: one row per word, with per-sound (en-US) or per-syllable (zh-CN) detail. */
 
@@ -29,23 +29,30 @@ function mountUnavailable(document: Document, container: HTMLElement, reason: st
 }
 
 /** One detail chip per sound: IPA with what was heard, or pinyin. */
-function soundLabel(phoneme: { phoneme: string; score: number; heard: string }): string {
-  return phoneme.heard === phoneme.phoneme
+function soundLabel(phoneme: PhonemeScore): string {
+  return phoneme.heard === undefined || phoneme.heard === phoneme.phoneme
     ? `${phoneme.phoneme} ${Math.round(phoneme.score)}`
     : `${phoneme.phoneme} ${Math.round(phoneme.score)} (heard ${phoneme.heard})`;
+}
+
+/** A missing score is shown as unavailable, never as a zero. */
+function wordScoreText(word: WordScore): string {
+  if (word.omitted) return "omitted";
+  if (word.noDictionaryPronunciation) return "no dictionary pronunciation";
+  return word.score === undefined ? "score unavailable" : `${Math.round(word.score)}`;
 }
 
 function mountWord(document: Document, list: HTMLElement, word: WordScore): void {
   const item = document.createElement("li");
   item.className = "lh-coach-read-aloud__word";
   item.dataset.word = word.word;
-  item.dataset.score = String(Math.round(word.score));
+  if (word.score !== undefined) item.dataset.score = String(Math.round(word.score));
   const name = document.createElement("span");
   name.className = "lh-coach-read-aloud__word-name";
   name.textContent = word.word;
   const score = document.createElement("span");
   score.className = "lh-coach-read-aloud__word-score";
-  score.textContent = word.noDictionaryPronunciation ? "no dictionary pronunciation" : `${Math.round(word.score)}`;
+  score.textContent = wordScoreText(word);
   item.append(name, score);
   const phonemes = word.phonemes ?? [];
   if (phonemes.length > 0) {

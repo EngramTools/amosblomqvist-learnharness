@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { parseHTML } from "linkedom";
 import type { JsonValue, PluginFrontendContext, PluginQuestionMountContext, PluginQuestionRenderer } from "learnharness-plugin-api";
 import { activate } from "../src/main.ts";
@@ -206,6 +206,194 @@ test("starting a re-record unpublishes the previous clip", () => {
   assert.equal(f.changes.at(-1)?.status, "ready");
   f.button.click();
   assert.equal(f.changes.at(-1)?.status, "empty", "the stale clip is no longer the answer during capture");
+  f.controller.abort();
+  f.handle.dispose();
+});
+
+// --- read-aloud editor: a real recording lifecycle over a fake Web Audio graph ---
+
+type FakeProcessor = { onaudioprocess: ((event: unknown) => void) | null; connect(): void; disconnect(): void };
+
+async function settle(): Promise<void> {
+  for (let round = 0; round < 3; round++) {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    setImmediate(resolve);
+    await promise;
+  }
+}
+
+/** A microphone and audio graph that record what the editor does to them. */
+function installCapture(options: { getUserMedia?: () => Promise<MediaStream>; sourceFails?: boolean } = {}) {
+  const trackStops: string[] = [];
+  const contexts: { closed: boolean }[] = [];
+  const processors: FakeProcessor[] = [];
+  let permissionRequests = 0;
+  const stream = { getTracks: () => [{ stop: () => trackStops.push("track") }] } as unknown as MediaStream;
+  class FakeAudioContext {
+    sampleRate = 16_000;
+    state = "running";
+    destination = {};
+    closed = false;
+    constructor() { contexts.push(this); }
+    resume() { return Promise.resolve(); }
+    createMediaStreamSource() {
+      if (options.sourceFails) throw new Error("The microphone source could not be created.");
+      return { connect() {}, disconnect() {} };
+    }
+    createScriptProcessor() {
+      const processor: FakeProcessor = { onaudioprocess: null, connect() {}, disconnect() {} };
+      processors.push(processor);
+      return processor;
+    }
+    createGain() { return { gain: { value: 1 }, connect() {}, disconnect() {} }; }
+    close() { this.closed = true; return Promise.resolve(); }
+  }
+  const audioContext = Object.getOwnPropertyDescriptor(globalThis, "AudioContext");
+  Object.defineProperty(globalThis, "AudioContext", { value: FakeAudioContext, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { mediaDevices: { getUserMedia: () => { permissionRequests += 1; return options.getUserMedia ? options.getUserMedia() : Promise.resolve(stream); } } },
+  });
+  return {
+    trackStops: () => trackStops.length,
+    contexts,
+    permissionRequests: () => permissionRequests,
+    /** Deliver one captured audio block, as the browser would while recording. */
+    speak(samples: number) {
+      const block = new Float32Array(samples).fill(0.25);
+      processors.at(-1)!.onaudioprocess!({ inputBuffer: { getChannelData: () => block } });
+    },
+    restore() {
+      Object.defineProperty(globalThis, "AudioContext", audioContext ?? { value: undefined, configurable: true, writable: true });
+    },
+  };
+}
+
+function buttonLabelled(container: HTMLElement, label: string): HTMLButtonElement {
+  const found = Array.from(container.querySelectorAll("button")).find(item => item.textContent === label);
+  assert.ok(found, `the ${label} button is rendered`);
+  return found as HTMLButtonElement;
+}
+
+function wavSamples(base64: string): number {
+  const bytes = Buffer.from(base64, "base64");
+  assert.equal(bytes.subarray(0, 4).toString("ascii"), "RIFF");
+  return (bytes.length - 44) / 2;
+}
+
+test("record, speak, stop: the clip has samples and is published ready", async () => {
+  const capture = installCapture();
+  try {
+    const f = editorFixture({ status: "empty" });
+    buttonLabelled(f.container, "Record").click();
+    await settle();
+    assert.equal(buttonLabelled(f.container, "Stop").disabled, false, "Stop is enabled while recording");
+    assert.equal(buttonLabelled(f.container, "Record").disabled, true);
+    assert.match(f.container.textContent ?? "", /Recording/);
+    assert.equal(f.changes.filter(change => change.status === "ready").length, 0, "nothing is published before stop");
+    capture.speak(800);
+    buttonLabelled(f.container, "Stop").click();
+    await settle();
+    const last = f.changes.at(-1);
+    assert.equal(last?.status, "ready");
+    const recording = (last?.value as { recording: string }).recording;
+    assert.equal(wavSamples(recording), 800, "the clip holds the captured samples");
+    assert.equal(capture.trackStops() > 0, true, "the microphone is released");
+    assert.equal(capture.contexts[0]?.closed, true);
+    assert.equal(buttonLabelled(f.container, "Record again").disabled, false);
+    assert.equal(buttonLabelled(f.container, "Stop").disabled, true);
+    assert.match(f.container.textContent ?? "", /recording is ready/);
+    f.controller.abort();
+    f.handle.dispose();
+  } finally {
+    capture.restore();
+  }
+});
+
+test("the 30 second limit finishes the clip without pressing Stop", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const capture = installCapture();
+  try {
+    const f = editorFixture({ status: "empty" });
+    buttonLabelled(f.container, "Record").click();
+    await settle();
+    capture.speak(400);
+    mock.timers.tick(30_000);
+    await settle();
+    const last = f.changes.at(-1);
+    assert.equal(last?.status, "ready");
+    assert.equal(wavSamples((last?.value as { recording: string }).recording), 400);
+    f.controller.abort();
+    f.handle.dispose();
+  } finally {
+    mock.timers.reset();
+    capture.restore();
+  }
+});
+
+test("a second click while microphone permission is pending asks for the microphone once", async () => {
+  const gate = Promise.withResolvers<MediaStream>();
+  const capture = installCapture({ getUserMedia: () => gate.promise });
+  try {
+    const f = editorFixture({ status: "empty" });
+    const record = buttonLabelled(f.container, "Record");
+    record.click();
+    assert.equal(record.disabled, true, "Record is disabled while permission is pending");
+    record.click();
+    f.handle.update({ answer: { status: "empty" }, active: true });
+    assert.equal(record.disabled, true, "an update from the host does not re-enable it");
+    record.click();
+    assert.equal(capture.permissionRequests(), 1);
+    gate.resolve({ getTracks: () => [{ stop() {} }] } as unknown as MediaStream);
+    await settle();
+    f.controller.abort();
+    f.handle.dispose();
+  } finally {
+    capture.restore();
+  }
+});
+
+test("disposing while recording stops the recorder, the tracks and the audio context", async () => {
+  const capture = installCapture();
+  try {
+    const f = editorFixture({ status: "empty" });
+    buttonLabelled(f.container, "Record").click();
+    await settle();
+    capture.speak(100);
+    f.controller.abort();
+    f.handle.dispose();
+    await settle();
+    assert.equal(capture.trackStops() > 0, true, "the tracks are stopped");
+    assert.equal(capture.contexts[0]?.closed, true, "the audio context is closed");
+    assert.equal(f.changes.filter(change => change.status === "ready").length, 0, "a disposed editor publishes nothing");
+  } finally {
+    capture.restore();
+  }
+});
+
+test("a capture that fails after the microphone opened stops the tracks and reports it", async () => {
+  const capture = installCapture({ sourceFails: true });
+  try {
+    const f = editorFixture({ status: "empty" });
+    buttonLabelled(f.container, "Record").click();
+    await settle();
+    assert.equal(capture.trackStops(), 1, "the failed capture released the microphone");
+    assert.match(f.container.textContent ?? "", /microphone source could not be created/);
+    assert.equal(buttonLabelled(f.container, "Record").disabled, false, "the learner can try again");
+    assert.equal(f.changes.filter(change => change.status === "ready").length, 0);
+    f.controller.abort();
+    f.handle.dispose();
+  } finally {
+    capture.restore();
+  }
+});
+
+test("a recording adopted on mount shows the ready status and Record again", () => {
+  const f = editorFixture({ status: "ready", value: { recording: "Zm9v" } });
+  assert.match(f.container.textContent ?? "", /recording is ready/);
+  assert.equal(f.container.textContent?.includes("Record yourself"), false);
+  assert.equal(buttonLabelled(f.container, "Record again").disabled, false);
+  assert.equal(buttonLabelled(f.container, "Stop").disabled, true);
   f.controller.abort();
   f.handle.dispose();
 });

@@ -4,10 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import type { PluginBackendContext, PluginQuestionGradingContext, PluginQuestionTypeDefinition } from "learnharness-plugin-api";
-import { activate, readAloudQuestionType } from "../src/backend.ts";
+import { activate, readAloudQuestionType, type LanguageCoachBackendOptions } from "../src/backend.ts";
 import type { AssessmentResult } from "../src/judge-types.ts";
 import type { StoredSettings } from "../src/settings-store.ts";
 import { gradeReadAloud } from "../src/read-aloud-grade.ts";
+import { mountReadAloudResult } from "../src/read-aloud-result-view.ts";
+import { parseHTML } from "linkedom";
 import type { ReadAloudAnswer, ReadAloudPayload, ReadAloudResult } from "../src/read-aloud-contract.ts";
 import { encodeWav16kMono } from "../src/wav-encoder.ts";
 
@@ -68,8 +70,11 @@ function fixture(judged: AssessmentResult) {
               PronunciationAssessment: { AccuracyScore: word.score },
               Phonemes: (word.phonemes ?? []).map(phoneme => ({
                 Phoneme: phoneme.phoneme,
-                PronunciationAssessment: { AccuracyScore: phoneme.score },
-                NBestPhonemes: phoneme.heard.map(heard => ({ Phoneme: heard })),
+                // The documented shape: the ranked alternatives sit under the phoneme's PronunciationAssessment.
+                PronunciationAssessment: {
+                  AccuracyScore: phoneme.score,
+                  NBestPhonemes: phoneme.heard.map((heard, rank) => ({ Phoneme: heard, Score: 100 - rank * 10 })),
+                },
               })),
               Syllables: (word.syllables ?? []).map(syllable => ({
                 Syllable: syllable.syllable,
@@ -243,4 +248,143 @@ test("stopping grading aborts the judge request", { timeout: 2_000 }, async () =
   controller.abort();
   const result = await pending;
   assert.equal(result.status, "unavailable");
+});
+
+/** Azure's documented detailed JSON for "think": nested scores, NBestPhonemes under PronunciationAssessment. */
+function documentedThink(overrides: { phonemes?: unknown[]; wordErrorType?: string } = {}) {
+  const phoneme = (symbol: string, accuracy: number, nbest?: [string, number][]) => ({
+    Phoneme: symbol,
+    PronunciationAssessment: {
+      AccuracyScore: accuracy,
+      ...(nbest ? { NBestPhonemes: nbest.map(([sound, score]) => ({ Phoneme: sound, Score: score })) } : {}),
+    },
+  });
+  return {
+    RecognitionStatus: "Success",
+    NBest: [{
+      PronunciationAssessment: { AccuracyScore: 55, FluencyScore: 80, CompletenessScore: 100 },
+      Words: [{
+        Word: "think",
+        PronunciationAssessment: { AccuracyScore: 55, ErrorType: overrides.wordErrorType ?? "Mispronunciation" },
+        Phonemes: overrides.phonemes ?? [
+          phoneme("θ", 20, [["θ", 20], ["s", 70], ["f", 9]]),
+          phoneme("ɪ", 90, [["ɪ", 90], ["i", 8]]),
+          phoneme("ŋ", 90, [["ŋ", 90]]),
+          phoneme("k", 90, [["k", 90]]),
+        ],
+      }],
+    }],
+  };
+}
+
+function backendGrade(options: LanguageCoachBackendOptions, settings: Partial<StoredSettings>): Grade {
+  const definition = readAloudQuestionType(options, () => ({ azureSpeechKey: "k", azureRegion: "westus", ...settings }) as StoredSettings);
+  return definition.gradeAnswer as unknown as Grade;
+}
+
+function respondWith(body: unknown): LanguageCoachBackendOptions {
+  return { judge: { fetch: async () => new Response(JSON.stringify(body), { status: 200 }) } as never };
+}
+
+test("the real grader on Azure's documented en-US payload renders θ 20 (heard s)", async () => {
+  const grade = backendGrade(respondWith(documentedThink()), {});
+  const result = await grade(gradingContext({ text: "think", language: "en-US" }, recordingBase64()));
+  const word = result.status === "ok" ? result.words[0] : undefined;
+  assert.deepEqual(word?.phonemes?.[0], { phoneme: "θ", score: 20, heard: "s" });
+  const { document } = parseHTML("<!doctype html><html><body></body></html>");
+  const container = document.createElement("div");
+  mountReadAloudResult(container as unknown as HTMLElement, { result: result as never });
+  assert.match(container.querySelector(".lh-coach-read-aloud__sounds")?.textContent ?? "", /θ 20 \(heard s\)/);
+});
+
+test("a phoneme Azure reported no alternatives for shows no heard sound, never the expected one", () => {
+  const judged: AssessmentResult = {
+    status: "ok",
+    words: [{ word: "think", score: 70, phonemes: [
+      { phoneme: "θ", score: 42, heard: [] },
+      { phoneme: "ɪ", score: 90, heard: ["ɪ"] },
+      { phoneme: "ŋ", score: 90, heard: [] },
+      { phoneme: "k", score: 90, heard: ["k"] },
+    ] }],
+    scores: { accuracy: 70 },
+  };
+  const word = gradeReadAloud("think", "en-US", judged);
+  const phonemes = word.status === "ok" ? word.words[0]?.phonemes : undefined;
+  assert.deepEqual(phonemes?.[0], { phoneme: "θ", score: 42 });
+  assert.equal(phonemes?.[0] !== undefined && "heard" in phonemes[0], false);
+  assert.deepEqual(phonemes?.[1], { phoneme: "ɪ", score: 90, heard: "ɪ" });
+});
+
+test("a drill word the judge never returned has no score instead of a zero", () => {
+  const judged: AssessmentResult = { status: "ok", words: [{ word: "hello", score: 60 }], scores: { accuracy: 60 } };
+  const result = gradeReadAloud("hello world qqzzvv", "en-US", judged);
+  const words = result.status === "ok" ? result.words : [];
+  assert.deepEqual(words[0], { word: "hello", score: 60 });
+  assert.deepEqual(words[1], { word: "world" });
+  assert.deepEqual(words[2], { word: "qqzzvv", noDictionaryPronunciation: true });
+  const { document } = parseHTML("<!doctype html><html><body></body></html>");
+  const container = document.createElement("div");
+  mountReadAloudResult(container as unknown as HTMLElement, { result: result as never });
+  const row = container.querySelector('[data-word="world"]');
+  assert.equal(row?.getAttribute("data-score"), null);
+  assert.match(row?.textContent ?? "", /score unavailable/);
+});
+
+test("a judged word that carries no score keeps no score", () => {
+  const judged: AssessmentResult = {
+    status: "ok",
+    words: [{ word: "think", phonemes: [
+      { phoneme: "θ", score: 20, heard: ["s"] }, { phoneme: "ɪ", score: 90, heard: [] },
+      { phoneme: "ŋ", score: 90, heard: [] }, { phoneme: "k", score: 90, heard: [] },
+    ] }, { word: "qqzzvv" }],
+    scores: { accuracy: 60 },
+  };
+  const words = gradeReadAloud("think qqzzvv", "en-US", judged);
+  const rows = words.status === "ok" ? words.words : [];
+  assert.equal(rows[0] !== undefined && "score" in rows[0], false);
+  assert.equal(rows[1] !== undefined && "score" in rows[1], false);
+});
+
+test("an Omission word renders as omitted, not as a score of 0", async () => {
+  const grade = backendGrade(respondWith(documentedThink({ wordErrorType: "Omission" })), {});
+  const result = await grade(gradingContext({ text: "think", language: "en-US" }, recordingBase64()));
+  const word = result.status === "ok" ? result.words[0] : undefined;
+  assert.deepEqual(word, { word: "think", omitted: true });
+  const { document } = parseHTML("<!doctype html><html><body></body></html>");
+  const container = document.createElement("div");
+  mountReadAloudResult(container as unknown as HTMLElement, { result: result as never });
+  const row = container.querySelector('[data-word="think"]');
+  assert.match(row?.textContent ?? "", /omitted/);
+  assert.equal(row?.getAttribute("data-score"), null);
+});
+
+function tonePerfectGrade(): Grade {
+  const fixturePath = path.join(import.meta.dirname, "fixtures", "toneperfect-zh-cn.json");
+  const body = fs.readFileSync(fixturePath, "utf8");
+  return backendGrade({ tonePerfectJudge: { fetch: async () => new Response(body, { status: 200 }) } as never }, { tonePerfectKey: "tp-key" });
+}
+
+test("TonePerfect's per-character 你好 result grades both characters", async () => {
+  const result = await tonePerfectGrade()(gradingContext({ text: "你好", language: "zh-CN" }, recordingBase64()));
+  const word = result.status === "ok" ? result.words[0] : undefined;
+  assert.equal(word?.word, "你好");
+  assert.deepEqual(word?.syllables?.map(syllable => syllable.pinyin), ["nǐ", "hǎo"]);
+  assert.deepEqual(word?.syllables?.map(syllable => syllable.score), [65.6, 83]);
+  // The provider scores per character, so the word's score is the mean of its characters', not 你's alone.
+  assert.equal(word?.score, (65.6 + 83) / 2);
+});
+
+test("TonePerfect's per-character words grade a drill written as separate characters", async () => {
+  const result = await tonePerfectGrade()(gradingContext({ text: "你 好", language: "zh-CN" }, recordingBase64()));
+  const words = result.status === "ok" ? result.words : [];
+  assert.deepEqual(words.map(word => [word.word, word.score, word.syllables?.map(syllable => syllable.pinyin)]), [
+    ["你", 65.6, ["nǐ"]],
+    ["好", 83, ["hǎo"]],
+  ]);
+});
+
+test("a Mandarin drill the per-character judge result does not cover gets no wrong word score", async () => {
+  const result = await tonePerfectGrade()(gradingContext({ text: "你好吗", language: "zh-CN" }, recordingBase64()));
+  const word = result.status === "ok" ? result.words[0] : undefined;
+  assert.deepEqual(word, { word: "你好吗" });
 });

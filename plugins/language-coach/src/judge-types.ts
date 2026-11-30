@@ -11,6 +11,7 @@ export type AssessmentScores = {
 export type PhonemeAssessment = {
   phoneme: string;
   score: number;
+  /** What the provider heard instead, best match first; empty when it reported no ranked alternatives. */
   heard: string[];
 };
 
@@ -34,7 +35,10 @@ export type SyllableAssessment = {
 
 export type WordAssessment = {
   word: string;
-  score: number;
+  /** Absent for an omitted word: nothing was spoken, so there is nothing to score. */
+  score?: number;
+  /** The provider reports the word as missing from the recording. */
+  omitted?: true;
   /** Per-phoneme scores for this word, on ok en-US results. */
   phonemes?: PhonemeAssessment[];
   /** Per-syllable scores for this word, on ok zh-CN results. */

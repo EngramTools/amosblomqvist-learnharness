@@ -75,13 +75,25 @@ function text(value: unknown, fallback = ""): string {
   return typeof value === "string" ? value : fallback;
 }
 
-function mapHeard(nbest: unknown): string[] {
-  return records(nbest).flatMap(entry => typeof entry.Phoneme === "string" ? [entry.Phoneme] : []);
+/**
+ * The sounds Azure heard, best first. Azure documents NBestPhonemes under the phoneme's
+ * PronunciationAssessment; the flat location is read too. An alternative without a score cannot be ranked, so it is left out.
+ */
+function mapHeard(phoneme: Entry): string[] {
+  const nbest = phoneme.NBestPhonemes ?? scoreSource(phoneme).NBestPhonemes;
+  return records(nbest)
+    .flatMap(entry => typeof entry.Phoneme === "string" && readNumber(entry.Score) !== undefined ? [{ sound: entry.Phoneme, score: readNumber(entry.Score)! }] : [])
+    .sort((left, right) => right.score - left.score)
+    .map(entry => entry.sound);
+}
+
+function isOmitted(word: Entry): boolean {
+  return (word.ErrorType ?? scoreSource(word).ErrorType) === "Omission";
 }
 
 function mapPhonemes(words: unknown): PhonemeAssessment[] {
   return records(words).flatMap(word => records(word.Phonemes)).flatMap(phoneme => typeof phoneme.Phoneme === "string"
-    ? [{ phoneme: phoneme.Phoneme, score: readScore(phoneme), heard: mapHeard(phoneme.NBestPhonemes) }]
+    ? [{ phoneme: phoneme.Phoneme, score: readScore(phoneme), heard: mapHeard(phoneme) }]
     : []);
 }
 
@@ -96,13 +108,15 @@ function mapSyllables(words: unknown): SyllableAssessment[] {
 
 function mapWords(words: unknown): WordAssessment[] {
   return records(words).map(word => {
+    // An omitted word was never spoken: Azure's zero for it is not a measured score.
+    if (isOmitted(word)) return { word: text(word.Word), omitted: true };
     const entry: WordAssessment = { word: text(word.Word), score: readScore(word) };
     const wordPhonemes = records(word.Phonemes);
     if (wordPhonemes.length > 0) {
       entry.phonemes = wordPhonemes.map(phoneme => ({
         phoneme: typeof phoneme.Phoneme === "string" ? phoneme.Phoneme : "",
         score: readScore(phoneme),
-        heard: mapHeard(phoneme.NBestPhonemes),
+        heard: mapHeard(phoneme),
       }));
     }
     const wordSyllables = records(word.Syllables);
@@ -129,8 +143,9 @@ function mapBody(body: unknown, locale: CoachLocale): AssessmentResult {
   if (reason) return { status: "unavailable", reason };
   const best = bestEntry(body);
   const result: AssessmentOk = { status: "ok", words: mapWords(best.Words), scores: mapScores(best) };
-  if (locale === "en-US") result.phonemes = mapPhonemes(best.Words);
-  else result.syllables = mapSyllables(best.Words);
+  const spoken = records(best.Words).filter(word => !isOmitted(word));
+  if (locale === "en-US") result.phonemes = mapPhonemes(spoken);
+  else result.syllables = mapSyllables(spoken);
   return result;
 }
 

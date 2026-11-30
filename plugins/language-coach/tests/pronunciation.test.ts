@@ -147,3 +147,8 @@ test("a token with no letters has no dictionary pronunciation", () => {
 test("the drill expectation is a pure dictionary read", () => {
   assert.deepEqual(expectedPronunciation("think", "en-US"), expectedPronunciation("think", "en-US"));
 });
+
+test("the drill expects the base tone the reference audio speaks, not the sandhi-changed one", () => {
+  assert.deepEqual(expectedPronunciation("不是", "zh-CN"), { kind: "syllables", pinyin: ["bù", "shì"] });
+  assert.equal(pronunciationFor("不是", "zh-CN").status === "ok" && (pronunciationFor("不是", "zh-CN") as { value: string }).value, "bu 4 shi 4");
+});

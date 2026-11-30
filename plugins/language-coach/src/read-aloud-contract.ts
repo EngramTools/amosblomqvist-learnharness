@@ -16,13 +16,16 @@ export type ReadAloudAnswer = {
   recording: string;
 };
 
-/** One scored phoneme: the expected IPA sound, how well it matched, and what was heard instead. */
-export type PhonemeScore = { phoneme: string; score: number; heard: string };
+/** One scored phoneme: the expected IPA sound, how well it matched, and what was heard instead when the judge said. */
+export type PhonemeScore = { phoneme: string; score: number; heard?: string };
 export type SyllableScore = { syllable: string; pinyin: string; score: number };
 
 export type WordScore = {
   word: string;
-  score: number;
+  /** Absent when the judge gave this word no score (unavailable, not zero). */
+  score?: number;
+  /** Set when the judge reports the word was not spoken. */
+  omitted?: true;
   /** en-US: per-phoneme scores with the sounds actually heard. */
   phonemes?: PhonemeScore[];
   /** zh-CN: per-syllable pinyin scores. */

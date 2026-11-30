@@ -97,6 +97,8 @@
   color: var(--destructive, #e57373);
 }
 
-.lh-coach-read-aloud-editor__record {
-  align-self: flex-start;
+.lh-coach-read-aloud-editor__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }

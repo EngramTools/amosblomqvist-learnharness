@@ -159,7 +159,8 @@ export function expectedPronunciation(word: Word, locale: CoachLocale): Expected
   const key = dictionaryKey(word);
   if (!key) return { kind: "missing" };
   if (locale === "zh-CN") {
-    const syllables = pinyin(key, { type: "array", toneType: "symbol" });
+    // Base tones, like the reference audio: the drill shows "bù shì" because the audio says it.
+    const syllables = pinyin(key, { type: "array", toneType: "symbol", toneSandhi: false });
     return syllables.length ? { kind: "syllables", pinyin: syllables } : { kind: "missing" };
   }
   const ipa = ipaPhonesForWord(splitClosingQuote(key)[0]);

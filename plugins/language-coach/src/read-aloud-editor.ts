@@ -1,10 +1,13 @@
 import type { PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginQuestionEditorProps } from "learnharness-plugin-api";
-import { recordFromUserMedia, stopTracks } from "./recorder.ts";
+import { RECORDING_LIMIT_MS, startRecorder, stopTracks, type RecorderHandle } from "./recorder.ts";
 
-type BytesToBase64 = (bytes: Uint8Array) => string;
+type Phase = "idle" | "starting" | "recording" | "stopping";
 
 const READY = "The recording is ready. Submit to see your pronunciation results.";
-const RECORDING = "Recording…";
+const OPENING = "Waiting for the microphone…";
+const RECORDING = `Recording… press Stop when you finish; it stops by itself after ${RECORDING_LIMIT_MS / 1000} seconds.`;
+const ENCODING = "Encoding the recording…";
+const MIC_FAILED = "The microphone could not be opened.";
 const NEEDS_RECORDING = "Record yourself reading the text before submitting.";
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -22,79 +25,121 @@ function recordingOf(answer: PluginQuestionAnswerState): string | undefined {
   return value !== null && typeof value === "object" && typeof value.recording === "string" ? value.recording : undefined;
 }
 
-/** The read-aloud answer editor: one Record button, a status line, controlled publishing. */
+/** The read-aloud answer editor: Record and Stop buttons, a status line, controlled publishing. */
 export function mountReadAloudEditor(container: HTMLElement, props: PluginQuestionEditorProps): PluginQuestionEditorHandle {
   const document = container.ownerDocument;
   const root = document.createElement("div");
   root.className = "lh-coach-read-aloud-editor";
   container.append(root);
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "lh-coach-read-aloud-editor__record";
-  button.textContent = "Record";
+  const record = document.createElement("button");
+  record.type = "button";
+  record.className = "lh-coach-read-aloud-editor__record";
+  const stop = document.createElement("button");
+  stop.type = "button";
+  stop.className = "lh-coach-read-aloud-editor__stop";
+  stop.textContent = "Stop";
   const status = document.createElement("div");
   status.className = "lh-coach-read-aloud-editor__status";
   status.setAttribute("role", "status");
-  status.textContent = NEEDS_RECORDING;
-  root.append(button, status);
+  const actions = document.createElement("div");
+  actions.className = "lh-coach-read-aloud-editor__actions";
+  actions.append(record, stop);
+  root.append(actions, status);
 
   let recording = recordingOf(props.answer);
   let live = true;
   let active = props.active;
-  button.disabled = !active;
-  let capturing: Promise<Uint8Array> | undefined;
+  let phase: Phase = "idle";
+  let failure: string | undefined;
+  let recorder: RecorderHandle | undefined;
   let stream: MediaStream | undefined;
 
-  const publish = (state: "empty" | "ready") => {
-    props.onChange(state === "ready" && recording !== undefined
+  const statusText = (): string => {
+    if (phase === "starting") return OPENING;
+    if (phase === "recording") return RECORDING;
+    if (phase === "stopping") return ENCODING;
+    if (failure !== undefined) return failure;
+    return recording === undefined ? NEEDS_RECORDING : READY;
+  };
+
+  const render = () => {
+    record.disabled = !active || phase !== "idle";
+    record.textContent = recording === undefined ? "Record" : "Record again";
+    stop.disabled = phase !== "recording";
+    status.textContent = statusText();
+  };
+
+  const publish = () => {
+    props.onChange(recording !== undefined
       ? { status: "ready", value: { recording } }
       : { status: "empty" });
   };
 
-  const stopTracksIfOpen = () => {
+  const releaseStream = () => {
     if (stream) stopTracks(stream);
     stream = undefined;
   };
 
-  const capture = async () => {
-    button.disabled = true;
-    status.textContent = RECORDING;
+  const fail = (error: unknown) => {
+    recorder = undefined;
+    releaseStream();
+    phase = "idle";
+    failure = error instanceof Error ? error.message : MIC_FAILED;
+    if (live) render();
+  };
+
+  const finish = async () => {
+    const current = recorder;
+    if (!current || phase !== "recording") return;
+    phase = "stopping";
+    render();
+    try {
+      const wav = await current.stop();
+      recorder = undefined;
+      stream = undefined;
+      phase = "idle";
+      if (!live) return;
+      recording = bytesToBase64(wav);
+      render();
+      publish();
+    } catch (error) {
+      fail(error);
+    }
+  };
+
+  const begin = async () => {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 }, video: false });
     // Disposal may land while permission is pending: release the mic and never start recording.
     if (!live) {
-      stopTracks(stream);
+      releaseStream();
+      return;
+    }
+    const handle = await startRecorder({ stream, onLimit: () => { void finish(); } });
+    if (!live) {
+      await handle.stop().catch(() => {});
       stream = undefined;
       return;
     }
-    capturing = recordFromUserMedia(() => Promise.resolve(stream!));
-    const wav = await capturing;
-    capturing = undefined;
-    stopTracksIfOpen();
-    if (!live) return;
-    recording = bytesToBase64(wav);
-    button.disabled = false;
-    button.textContent = "Record again";
-    status.textContent = READY;
-    publish("ready");
+    recorder = handle;
+    phase = "recording";
+    render();
   };
 
-  const fail = (error: unknown) => {
-    capturing = undefined;
-    stopTracksIfOpen();
-    button.disabled = !active;
-    if (!live) return;
-    status.textContent = error instanceof Error ? error.message : "The microphone could not be opened.";
-  };
-
-  button.addEventListener("click", () => {
-    if (capturing || !active) return;
+  record.addEventListener("click", () => {
+    // `phase` also covers a second click while microphone permission is pending.
+    if (phase !== "idle" || !active || !live) return;
+    phase = "starting";
+    failure = undefined;
     // During a re-record the previous clip is no longer the answer.
     recording = undefined;
-    publish("empty");
-    capture().catch(fail);
+    publish();
+    render();
+    begin().catch(fail);
   });
+  stop.addEventListener("click", () => { void finish(); });
 
-  publish(recording === undefined ? "empty" : "ready");
+  render();
+  publish();
 
   return {
     update(next: { answer: PluginQuestionAnswerState; active: boolean }) {
@@ -102,14 +147,15 @@ export function mountReadAloudEditor(container: HTMLElement, props: PluginQuesti
       if (adopted !== undefined) recording = adopted;
       else if (next.answer.status === "empty") recording = undefined;
       active = next.active;
-      if (!capturing) button.disabled = !active;
+      render();
     },
     focus() {
-      button.focus();
+      record.focus();
     },
     dispose() {
       live = false;
-      stopTracksIfOpen();
+      void recorder?.stop().catch(() => {});
+      releaseStream();
       root.remove();
     },
   };
