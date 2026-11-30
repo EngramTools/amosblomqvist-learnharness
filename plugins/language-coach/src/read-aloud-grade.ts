@@ -31,21 +31,57 @@ function sameLength(left: string, right: string): boolean {
  * Align the judge's words with the expected words: by written form first, then in order.
  * Mandarin providers may score per character, so an in-order Mandarin match must be as long as the token.
  */
+/** Match each token to a judged word with the same written form, taking the first unused match. */
+function matchByWrittenForm(expected: string[], remaining: WordAssessment[]): (WordAssessment | undefined)[] {
+  return expected.map(word => {
+    const key = spokenKey(word);
+    if (!key) return undefined;
+    const match = remaining.findIndex(entry => spokenKey(entry.word) === key);
+    return match >= 0 ? remaining.splice(match, 1)[0] : undefined;
+  });
+}
+
+/** Fill unmatched tokens in order; a Mandarin match must be as long as the token (providers score per character). */
+function matchInOrder(expected: string[], remaining: WordAssessment[], locale: CoachLocale): (WordAssessment | undefined)[] {
+  return expected.map(word => {
+    const next = remaining.findIndex(entry => locale !== "zh-CN" || sameLength(entry.word, word));
+    return next >= 0 ? remaining.splice(next, 1)[0] : undefined;
+  });
+}
+
+/**
+ * Align the judge's words with the expected words: by written form first, then in order.
+ * Mandarin providers may score per character, so an in-order Mandarin match must be as long as the token.
+ */
 function alignJudgeWords(expected: string[], judged: WordAssessment[], locale: CoachLocale): (WordAssessment | undefined)[] {
   const remaining = [...judged];
-  const slots: (WordAssessment | undefined)[] = new Array(expected.length);
-  for (let index = 0; index < expected.length; index += 1) {
-    const key = spokenKey(expected[index]!);
-    if (!key) continue;
-    const match = remaining.findIndex(entry => spokenKey(entry.word) === key);
-    if (match >= 0) slots[index] = remaining.splice(match, 1)[0];
-  }
-  for (let index = 0; index < expected.length; index += 1) {
-    if (slots[index]) continue;
-    const next = remaining.findIndex(entry => locale !== "zh-CN" || sameLength(entry.word, expected[index]!));
-    if (next >= 0) slots[index] = remaining.splice(next, 1)[0];
-  }
-  return slots;
+  const byForm = matchByWrittenForm(expected, remaining);
+  const inOrder = matchInOrder(expected, remaining, locale);
+  return byForm.map((slot, index) => slot ?? inOrder[index]);
+}
+
+/** The mean of the judged entries' scores; no scored entry means no score: unavailable is not zero. */
+function meanWordEntry(group: WordAssessment[]): WordAssessment | undefined {
+  if (group.length === 0) return undefined;
+  const scores = group.map(entry => entry.score).filter(score => score !== undefined);
+  const word = group.map(entry => entry.word).join("");
+  return scores.length === 0 ? { word } : { word, score: scores.reduce((sum, score) => sum + score, 0) / scores.length };
+}
+
+/**
+ * Per-character Mandarin providers give one judged word entry per syllable, so a token's entries
+ * are the slice at its own spoken positions. Only applies when every judged entry is accounted
+ * for; any other shape falls back to the written-form pass.
+ */
+function alignBySpokenPosition(expected: ExpectedPronunciation[], judged: WordAssessment[]): (WordAssessment | undefined)[] {
+  const counts = expected.map(entry => entry.kind === "syllables" ? entry.pinyin.length : 0);
+  if (counts.reduce((sum, count) => sum + count, 0) !== judged.length) return expected.map(() => undefined);
+  let offset = 0;
+  return counts.map(count => {
+    const group = meanWordEntry(judged.slice(offset, offset + count));
+    offset += count;
+    return group;
+  });
 }
 
 /**
@@ -69,31 +105,26 @@ function withScore(word: string, score: number | undefined): WordScore {
   return score === undefined ? { word } : { word, score };
 }
 
-/** Score one expected word against the judge's word entry and syllable run, when they aligned to it. */
-function scoreWord(word: string, locale: CoachLocale, judged: WordAssessment | undefined, run: SyllableAssessment[] | undefined): WordScore {
-  if (judged?.omitted) return { word, omitted: true };
-  const expected = expectedPronunciation(word, locale);
-  if (expected.kind === "missing") {
-    return judged
-      ? { ...withScore(judged.word, judged.score), noDictionaryPronunciation: true }
-      : { word, noDictionaryPronunciation: true };
-  }
-  if (expected.kind === "syllables") {
-    const own = judgedSyllablesOf(judged);
-    // Per-syllable detail only when the judge scored every syllable; a count mismatch cannot be paired.
-    const judgedSyllables = own.length === expected.pinyin.length ? own : run;
-    if (!judgedSyllables) return withScore(word, judged?.score);
-    // A per-character provider gives no word score; the word's score is then the mean of its characters'.
-    const score = judged?.score ?? judgedSyllables.reduce((sum, syllable) => sum + syllable.score, 0) / judgedSyllables.length;
-    return {
-      ...withScore(word, score),
-      syllables: judgedSyllables.map((syllable, index) => ({
-        syllable: String(index + 1),
-        pinyin: expected.pinyin[index]!,
-        score: syllable.score,
-      })),
-    };
-  }
+/** Score a token the dictionary gives pinyin for: per-syllable detail, or the run the judge aligned to it. */
+function scoreSyllableWord(word: string, judged: WordAssessment | undefined, run: SyllableAssessment[] | undefined, expected: ExpectedPronunciation & { kind: "syllables" }): WordScore {
+  const own = judgedSyllablesOf(judged);
+  // Per-syllable detail only when the judge scored every syllable; a count mismatch cannot be paired.
+  const judgedSyllables = own.length === expected.pinyin.length ? own : run;
+  if (!judgedSyllables) return withScore(word, judged?.score);
+  // A per-character provider gives no word score; the word's score is then the mean of its characters'.
+  const score = judged?.score ?? judgedSyllables.reduce((sum, syllable) => sum + syllable.score, 0) / judgedSyllables.length;
+  return {
+    ...withScore(word, score),
+    syllables: judgedSyllables.map((syllable, index) => ({
+      syllable: String(index + 1),
+      pinyin: expected.pinyin[index]!,
+      score: syllable.score,
+    })),
+  };
+}
+
+/** Score a token the dictionary gives IPA for: per-phoneme detail only when the judge scored every phoneme. */
+function scorePhonemeWord(word: string, judged: WordAssessment | undefined, expected: ExpectedPronunciation & { kind: "phonemes" }): WordScore {
   const judgedPhonemes = judgedPhonemesOf(judged);
   // Per-phoneme detail only when the judge scored every phoneme; a count mismatch cannot be paired.
   if (judgedPhonemes.length !== expected.ipa.length) return withScore(word, judged?.score);
@@ -109,14 +140,32 @@ function scoreWord(word: string, locale: CoachLocale, judged: WordAssessment | u
   };
 }
 
+/** Score one expected word against the judge's word entry and syllable run, when they aligned to it. */
+function scoreWord(word: string, locale: CoachLocale, judged: WordAssessment | undefined, run: SyllableAssessment[] | undefined): WordScore {
+  if (judged?.omitted) return { word, omitted: true };
+  const expected = expectedPronunciation(word, locale);
+  if (expected.kind === "missing") {
+    return judged
+      ? { ...withScore(judged.word, judged.score), noDictionaryPronunciation: true }
+      : { word, noDictionaryPronunciation: true };
+  }
+  if (expected.kind === "syllables") return scoreSyllableWord(word, judged, run, expected);
+  return scorePhonemeWord(word, judged, expected);
+}
+
 /** Grade one recorded clip: align the judge's words with the dictionary's
  *  expected pronunciations. Never consults a model. */
 export function gradeReadAloud(text: string, locale: CoachLocale, judge: AssessmentResult): ReadAloudResult {
   if (judge.status === "unavailable") return judge;
   const words = splitWords(text);
-  const aligned = alignJudgeWords(words, judge.words, locale);
+  const expected = words.map(word => expectedPronunciation(word, locale));
+  // Per-character Mandarin providers line up with the drill's syllables; only then bind positionally.
+  const positional = locale === "zh-CN" ? alignBySpokenPosition(expected, judge.words) : [];
+  const aligned = positional.every(slot => slot === undefined)
+    ? alignJudgeWords(words, judge.words, locale)
+    : positional;
   const runs = locale === "zh-CN"
-    ? sliceSyllables(words.map(word => expectedPronunciation(word, locale)), judge.syllables ?? [])
+    ? sliceSyllables(expected, judge.syllables ?? [])
     : [];
   return {
     status: "ok",
