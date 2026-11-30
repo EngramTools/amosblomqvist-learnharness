@@ -401,41 +401,95 @@ test("a Mandarin drill the per-character judge result does not cover gets no wro
   assert.deepEqual(word, { word: "你好吗" });
 });
 
-/** TonePerfect's per-character shape for 妈妈 with a distinct score per spoken position. */
-function repeatedCharacterBody(scores: number[]) {
-  return {
+/** TonePerfect's per-character shape: one judged word per spoken character, each with its own score. */
+function perCharacterJudge(characters: string, scores: number[]): AssessmentResult {
+  return mapTonePerfectResponse({
     assessable: true,
     scores: { overall: scores[0] },
-    words: scores.map((score, index) => ({
-      word: "妈",
-      pinyin: index === 0 ? "ma1" : "ma",
-      score,
-      phones: [{ dimension: "tone", expected: index === 0 ? "1" : "5", heard: index === 0 ? "1" : "5", score, decision: "correct" }],
+    words: Array.from(characters).map((character, index) => ({
+      word: character,
+      pinyin: "ma1",
+      score: scores[index],
+      phones: [{ dimension: "tone", expected: "1", heard: "1", score: scores[index], decision: "correct" }],
     })),
-  };
+  }, "zh-CN");
 }
 
-test("repeated 妈 characters bind word scores to their own spoken positions", () => {
-  const judged = mapTonePerfectResponse(repeatedCharacterBody([60, 80, 95]), "zh-CN");
-  const result = gradeReadAloud("妈 … 妈妈", "zh-CN", judged);
-  const words = (result.status === "ok" ? result.words : []).filter(word => word.word !== "…");
-  assert.deepEqual(words.map(word => [word.word, word.score, word.syllables?.map(syllable => syllable.score)]), [
-    ["妈", 60, [60]],
-    ["妈妈", 87.5, [80, 95]],
+/** Every drill token in drill order: word, word score, syllable scores, no-dictionary flag. */
+function rows(text: string, judged: AssessmentResult) {
+  const result = gradeReadAloud(text, "zh-CN", judged);
+  return (result.status === "ok" ? result.words : []).map(word => [word.word, word.score, word.syllables?.map(syllable => syllable.score), word.noDictionaryPronunciation]);
+}
+
+test("a repeated character in a longer token before it binds each score to its own spoken position", () => {
+  assert.deepEqual(rows("妈妈 妈", perCharacterJudge("妈妈妈", [60, 80, 95])), [
+    ["妈妈", 70, [60, 80], undefined],
+    ["妈", 95, [95], undefined],
   ]);
-  for (const word of words) {
-    const syllables = word.syllables ?? [];
-    assert.ok(syllables.length > 0);
-    assert.equal(word.score, syllables.reduce((sum, syllable) => sum + syllable.score, 0) / syllables.length);
-  }
 });
 
-test("repeated 妈 characters with equal scores grade the same as before the positional binding", () => {
-  const judged = mapTonePerfectResponse(repeatedCharacterBody([70, 70, 70]), "zh-CN");
-  const result = gradeReadAloud("妈 … 妈妈", "zh-CN", judged);
-  const words = (result.status === "ok" ? result.words : []).filter(word => word.word !== "…");
-  assert.deepEqual(words.map(word => [word.word, word.score, word.syllables?.map(syllable => syllable.score)]), [
-    ["妈", 70, [70]],
-    ["妈妈", 70, [70, 70]],
+test("a repeated character keeps its own score after a token with no dictionary pronunciation", () => {
+  assert.deepEqual(rows("妈妈 … 妈", perCharacterJudge("妈妈妈", [60, 80, 95])), [
+    ["妈妈", 70, [60, 80], undefined],
+    ["…", undefined, undefined, true],
+    ["妈", 95, [95], undefined],
   ]);
+  assert.deepEqual(rows("妈 … 妈妈", perCharacterJudge("妈妈妈", [60, 80, 95])), [
+    ["妈", 60, [60], undefined],
+    ["…", undefined, undefined, true],
+    ["妈妈", 87.5, [80, 95], undefined],
+  ]);
+});
+
+test("a repeated 你 after 你好 takes the last spoken score, not the first", () => {
+  assert.deepEqual(rows("你好 你", perCharacterJudge("你好你", [65.6, 83, 40])), [
+    ["你好", (65.6 + 83) / 2, [65.6, 83], undefined],
+    ["你", 40, [40], undefined],
+  ]);
+});
+
+test("a repeated 看 after 看看 takes the last spoken score, not the first", () => {
+  assert.deepEqual(rows("看看 看", perCharacterJudge("看看看", [95, 20, 60])), [
+    ["看看", 57.5, [95, 20], undefined],
+    ["看", 60, [60], undefined],
+  ]);
+});
+
+test("equal scores on a repeated character grade the same either way", () => {
+  assert.deepEqual(rows("妈 … 妈妈", perCharacterJudge("妈妈妈", [70, 70, 70])), [
+    ["妈", 70, [70], undefined],
+    ["…", undefined, undefined, true],
+    ["妈妈", 70, [70, 70], undefined],
+  ]);
+});
+
+test("a token with an omitted or unscored character gets no mean score", () => {
+  const withMember = (member: { word: string; score?: number; omitted?: true }): AssessmentResult => ({
+    status: "ok",
+    words: [{ word: "你", score: 70 }, member],
+    scores: { accuracy: 70 },
+  });
+  assert.deepEqual(rows("你好", withMember({ word: "好", omitted: true })), [["你好", undefined, undefined, undefined]]);
+  assert.deepEqual(rows("你好", withMember({ word: "好" })), [["你好", undefined, undefined, undefined]]);
+  assert.deepEqual(rows("你好", withMember({ word: "好", score: 90 })), [["你好", 80, undefined, undefined]]);
+});
+
+test("an omitted lone character stays omitted instead of becoming a score", () => {
+  const judged: AssessmentResult = {
+    status: "ok",
+    words: [{ word: "你", score: 70 }, { word: "好", omitted: true }],
+    scores: { accuracy: 70 },
+  };
+  const result = gradeReadAloud("你 好", "zh-CN", judged);
+  assert.deepEqual(result.status === "ok" ? result.words : [], [{ word: "你", score: 70 }, { word: "好", omitted: true }]);
+});
+
+test("a repeated English word takes the judged entries in the order they were spoken", () => {
+  const judged: AssessmentResult = {
+    status: "ok",
+    words: [{ word: "hello", score: 60 }, { word: "hello", score: 90 }],
+    scores: { accuracy: 75 },
+  };
+  const result = gradeReadAloud("hello hello", "en-US", judged);
+  assert.deepEqual((result.status === "ok" ? result.words : []).map(word => word.score), [60, 90]);
 });

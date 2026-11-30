@@ -27,10 +27,6 @@ function sameLength(left: string, right: string): boolean {
   return Array.from(spokenKey(left)).length === Array.from(spokenKey(right)).length;
 }
 
-/**
- * Align the judge's words with the expected words: by written form first, then in order.
- * Mandarin providers may score per character, so an in-order Mandarin match must be as long as the token.
- */
 /** Match each token to a judged word with the same written form, taking the first unused match. */
 function matchByWrittenForm(expected: string[], remaining: WordAssessment[]): (WordAssessment | undefined)[] {
   return expected.map(word => {
@@ -66,12 +62,19 @@ function alignJudgeWords(expected: string[], judged: WordAssessment[], locale: C
   return byForm.map((slot, index) => slot ?? inOrder[index]);
 }
 
-/** The mean of the judged entries' scores; no scored entry means no score: unavailable is not zero. */
-function meanWordEntry(group: WordAssessment[]): WordAssessment | undefined {
-  if (group.length === 0) return undefined;
-  const scores = group.map(entry => entry.score).filter(score => score !== undefined);
-  const word = group.map(entry => entry.word).join("");
-  return scores.length === 0 ? { word } : { word, score: scores.reduce((sum, score) => sum + score, 0) / scores.length };
+/**
+ * One token's judged entries as a single entry. A lone entry is used as it is, so an omitted word stays
+ * omitted. For several, the score is their mean, but only when every one was spoken and scored: an
+ * omitted or unscored member leaves the token with no entry, never a mean that hides it.
+ */
+function groupEntry(word: string, group: WordAssessment[]): WordAssessment | undefined {
+  if (group.length === 1) return group[0];
+  const scores: number[] = [];
+  for (const entry of group) {
+    if (entry.omitted || entry.score === undefined) return undefined;
+    scores.push(entry.score);
+  }
+  return scores.length === 0 ? undefined : { word, score: scores.reduce((sum, score) => sum + score, 0) / scores.length };
 }
 
 /**
@@ -79,12 +82,12 @@ function meanWordEntry(group: WordAssessment[]): WordAssessment | undefined {
  * are the slice at its own spoken positions. Only applies when every judged entry is accounted
  * for; any other shape falls back to the written-form pass.
  */
-function alignBySpokenPosition(expected: ExpectedPronunciation[], judged: WordAssessment[]): (WordAssessment | undefined)[] {
+function alignBySpokenPosition(words: string[], expected: ExpectedPronunciation[], judged: WordAssessment[]): (WordAssessment | undefined)[] {
   const counts = expected.map(entry => entry.kind === "syllables" ? entry.pinyin.length : 0);
   if (counts.reduce((sum, count) => sum + count, 0) !== judged.length) return expected.map(() => undefined);
   let offset = 0;
-  return counts.map(count => {
-    const group = meanWordEntry(judged.slice(offset, offset + count));
+  return counts.map((count, index) => {
+    const group = groupEntry(words[index]!, judged.slice(offset, offset + count));
     offset += count;
     return group;
   });
@@ -166,7 +169,7 @@ export function gradeReadAloud(text: string, locale: CoachLocale, judge: Assessm
   const words = splitWords(text);
   const expected = words.map(word => expectedPronunciation(word, locale));
   // Per-character Mandarin providers line up with the drill's syllables; only then bind positionally.
-  const positional = locale === "zh-CN" ? alignBySpokenPosition(expected, judge.words) : [];
+  const positional = locale === "zh-CN" ? alignBySpokenPosition(words, expected, judge.words) : [];
   const aligned = positional.every(slot => slot === undefined)
     ? alignJudgeWords(words, judge.words, locale)
     : positional;
