@@ -140,7 +140,7 @@ test("a word missing from CMUdict reports no dictionary pronunciation", async ()
   const f = fixture({ ...THINK_MISHEARD, words: [{ word: "qqzzvv", score: 60 }] });
   const grade = f.definition.gradeAnswer as unknown as Grade;
   const result = await grade(gradingContext({ text: "think qqzzvv", language: "en-US" }, recordingBase64()));
-  const words = (result.status === "ok" ? result.words : []).filter(word => word.word !== "…");
+  const words = result.status === "ok" ? result.words : [];
   assert.equal(words[0]?.word, "think");
   assert.equal(words[1]?.word, "qqzzvv");
   assert.equal(words[1]?.noDictionaryPronunciation, true);
@@ -178,9 +178,20 @@ test("judged words align by written form, not by index", () => {
   };
   const result = gradeReadAloud("hello world", "en-US", judged);
   assert.equal(result.status, "ok");
-  const words = (result.status === "ok" ? result.words : []).filter(word => word.word !== "…");
+  const words = result.status === "ok" ? result.words : [];
   assert.deepEqual(words.map(word => word.word), ["hello", "world"]);
   assert.deepEqual(words.map(word => word.score), [60, 80]);
+});
+
+test("in-order alignment leaves judged entries for tokens not yet matched by written form", () => {
+  const judged: AssessmentResult = {
+    status: "ok",
+    words: [{ word: "hello", score: 60 }, { word: "misheard", score: 55 }],
+    scores: { accuracy: 60 },
+  };
+  const result = gradeReadAloud("hello world", "en-US", judged);
+  const words = result.status === "ok" ? result.words : [];
+  assert.deepEqual(words.map(word => [word.word, word.score]), [["hello", 60], ["world", 55]]);
 });
 
 test("a judge phoneme count mismatch drops the per-phoneme detail instead of fabricating zeros", () => {
@@ -205,7 +216,7 @@ test("a Mandarin judged word that does not split like the drill text keeps only 
     scores: { accuracy: 70, fluency: 80, completeness: 100 },
   };
   const result = gradeReadAloud("你好 吗", "zh-CN", judged);
-  const words = (result.status === "ok" ? result.words : []).filter(word => word.word !== "…");
+  const words = result.status === "ok" ? result.words : [];
   assert.deepEqual(words.map(word => word.word), ["你好", "吗"]);
   assert.deepEqual(words.map(word => word.score), [70, 90]);
   assert.equal(words[0]?.syllables, undefined);
@@ -319,7 +330,7 @@ test("a phoneme Azure reported no alternatives for shows no heard sound, never t
 test("a drill word the judge never returned has no score instead of a zero", () => {
   const judged: AssessmentResult = { status: "ok", words: [{ word: "hello", score: 60 }], scores: { accuracy: 60 } };
   const result = gradeReadAloud("hello world qqzzvv", "en-US", judged);
-  const words = (result.status === "ok" ? result.words : []).filter(word => word.word !== "…");
+  const words = result.status === "ok" ? result.words : [];
   assert.deepEqual(words[0], { word: "hello", score: 60 });
   assert.deepEqual(words[1], { word: "world" });
   assert.deepEqual(words[2], { word: "qqzzvv", noDictionaryPronunciation: true });
@@ -377,7 +388,7 @@ test("TonePerfect's per-character 你好 result grades both characters", async (
 
 test("TonePerfect's per-character words grade a drill written as separate characters", async () => {
   const result = await tonePerfectGrade()(gradingContext({ text: "你 好", language: "zh-CN" }, recordingBase64()));
-  const words = (result.status === "ok" ? result.words : []).filter(word => word.word !== "…");
+  const words = result.status === "ok" ? result.words : [];
   assert.deepEqual(words.map(word => [word.word, word.score, word.syllables?.map(syllable => syllable.pinyin)]), [
     ["你", 65.6, ["nǐ"]],
     ["好", 83, ["hǎo"]],

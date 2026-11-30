@@ -42,8 +42,14 @@ function matchByWrittenForm(expected: string[], remaining: WordAssessment[]): (W
 }
 
 /** Fill unmatched tokens in order; a Mandarin match must be as long as the token (providers score per character). */
-function matchInOrder(expected: string[], remaining: WordAssessment[], locale: CoachLocale): (WordAssessment | undefined)[] {
-  return expected.map(word => {
+function matchInOrder(
+  expected: string[],
+  remaining: WordAssessment[],
+  locale: CoachLocale,
+  filled: (WordAssessment | undefined)[],
+): (WordAssessment | undefined)[] {
+  return expected.map((word, index) => {
+    if (filled[index]) return undefined;
     const next = remaining.findIndex(entry => locale !== "zh-CN" || sameLength(entry.word, word));
     return next >= 0 ? remaining.splice(next, 1)[0] : undefined;
   });
@@ -56,7 +62,7 @@ function matchInOrder(expected: string[], remaining: WordAssessment[], locale: C
 function alignJudgeWords(expected: string[], judged: WordAssessment[], locale: CoachLocale): (WordAssessment | undefined)[] {
   const remaining = [...judged];
   const byForm = matchByWrittenForm(expected, remaining);
-  const inOrder = matchInOrder(expected, remaining, locale);
+  const inOrder = matchInOrder(expected, remaining, locale, byForm);
   return byForm.map((slot, index) => slot ?? inOrder[index]);
 }
 
