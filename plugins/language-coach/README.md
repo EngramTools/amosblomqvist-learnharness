@@ -237,8 +237,14 @@ The bundled packages and their licences are listed under
 
 The plugin registers a `read-aloud` question type (tool `read_aloud`). The teacher poses
 a word, phrase or sentence plus the target language; the learner records themselves
-reading it and sees one row per word. Expected pronunciations come from the bundled
-dictionaries only — CMUdict (Arpabet mapped to IPA) for en-US, pinyin-pro for zh-CN —
-never from a model. A word missing from CMUdict is reported as "no dictionary
-pronunciation" instead of being guessed. When the judge returns `unavailable`, the
-answer and recording are saved and the result shows the reason with no score.
+reading it and sees one row per word. Expected pronunciations come from the
+[bundled dictionaries](#data-and-licence-attributions) only — CMUdict (Arpabet mapped to
+IPA) for en-US, pinyin-pro for zh-CN — never from a model. A word missing from CMUdict
+(en-US) is reported as "no dictionary pronunciation" instead of being guessed; zh-CN
+syllables always come from pinyin-pro, and drill text without a Chinese character is
+reported as unavailable. When the pronunciation assessment (the same provider call the
+recorded-clip flow uses) returns `unavailable`, the answer and recording are saved and
+the result shows the provider's reason — for example that Azure pronunciation assessment
+could not be reached or timed out — with no score. The base64 recording is part of the
+saved answer: it stays in the chat record and is sent to the configured LLM provider when
+the conversation continues, in addition to the speech provider that scores it.

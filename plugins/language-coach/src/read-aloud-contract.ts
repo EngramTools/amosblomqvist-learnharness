@@ -32,7 +32,7 @@ export type WordScore = {
 };
 
 export type ReadAloudResult =
-  | { status: "ok"; words: WordScore[] }
+  | { status: "ok"; version: number; words: WordScore[] }
   | { status: "unavailable"; reason: string };
 
 export const readAloudInstructions = [

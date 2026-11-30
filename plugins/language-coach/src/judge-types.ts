@@ -57,5 +57,5 @@ export type AssessmentUnavailable = {
 export type AssessmentResult = AssessmentOk | AssessmentUnavailable;
 
 export interface PronunciationJudge {
-  assess(clip: Uint8Array, referenceText: string, locale: CoachLocale): Promise<AssessmentResult>;
+  assess(clip: Uint8Array, referenceText: string, locale: CoachLocale, signal?: AbortSignal): Promise<AssessmentResult>;
 }

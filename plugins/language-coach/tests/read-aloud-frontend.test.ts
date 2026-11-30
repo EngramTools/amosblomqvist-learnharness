@@ -10,6 +10,7 @@ type Renderer = PluginQuestionRenderer<ReadAloudPayload, ReadAloudAnswer>;
 /** The exact result the backend grading test saved for "think" with θ heard as s. */
 const GRADED_THINK: ReadAloudResult = {
   status: "ok",
+  version: 1,
   words: [{
     word: "think",
     score: 55,
@@ -117,4 +118,94 @@ test("Mandarin results show tone-marked pinyin per syllable", () => {
   assert.match(row?.textContent ?? "", /nǐ 85 · hǎo 60/);
   controller.abort();
   f.cleanup();
+});
+
+// --- read-aloud editor ---
+
+import { mountReadAloudEditor } from "../src/read-aloud-editor.ts";
+import type { PluginQuestionAnswerState, PluginQuestionEditorProps } from "learnharness-plugin-api";
+
+type EditorChanges = { status: string; value?: unknown }[];
+
+function stubMicrophone(getUserMedia: () => Promise<MediaStream>) {
+  const stopped: string[] = [];
+  const track = { stop: () => stopped.push("track") } as unknown as MediaStreamTrack;
+  const stream = { getTracks: () => [track] } as unknown as MediaStream;
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { mediaDevices: { getUserMedia: async () => stream } },
+  });
+  return { stopped: () => stopped.length };
+}
+
+function editorFixture(answer: PluginQuestionAnswerState, active = true) {
+  const { document } = parseHTML("<!doctype html><html><body></body></html>");
+  const container = document.createElement("div");
+  document.body.append(container);
+  const changes: EditorChanges = [];
+  const controller = new AbortController();
+  const handle = mountReadAloudEditor(container, {
+    input: { question: "Read this aloud.", type: "check", nodeId: "node-1", payload: { text: "think", language: "en-US" } },
+    chatId: "chat-1",
+    questionId: "question-1",
+    contractVersion: 1,
+    variant: "teach",
+    signal: controller.signal,
+    active,
+    answer,
+    onChange: (state: PluginQuestionAnswerState) => changes.push(state as { status: string }),
+  } as unknown as PluginQuestionEditorProps);
+  return { document, container, handle, changes, controller, button: container.querySelector("button")! };
+}
+
+test("the editor adopts a retained recording and publishes it ready on mount", () => {
+  const f = editorFixture({ status: "ready", value: { recording: "Zm9v" } });
+  const last = f.changes.at(-1);
+  assert.equal(last?.status, "ready");
+  assert.equal((last?.value as { recording?: string })?.recording, "Zm9v");
+  f.controller.abort();
+  f.handle.dispose();
+});
+
+test("an inactive editor cannot start recording", () => {
+  const mic = stubMicrophone(() => new Promise(() => {}));
+  const f = editorFixture({ status: "empty" }, false);
+  assert.equal(f.button.disabled, true);
+  f.button.click();
+  assert.equal(f.changes.at(-1)?.status, "empty", "no empty publication from a gated click");
+  f.controller.abort();
+  f.handle.dispose();
+  assert.equal(mic.stopped(), 0, "no microphone was opened");
+});
+
+test("disposing while microphone permission is pending stops the tracks and never publishes", async () => {
+  const track = { stop: () => {} } as unknown as MediaStreamTrack;
+  const stopped: string[] = [];
+  track.stop = () => stopped.push("track");
+  const stream = { getTracks: () => [track] } as unknown as MediaStream;
+  const { promise: micReady, resolve: release } = Promise.withResolvers<void>();
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { mediaDevices: { getUserMedia: () => micReady.then(() => stream) } },
+  });
+  const f = editorFixture({ status: "empty" });
+  f.button.click();
+  f.handle.dispose();
+  f.controller.abort();
+  release();
+  await micReady;
+  // One extra microtask turn so the editor's continuation after `await getUserMedia` has run.
+  await Promise.resolve();
+  assert.deepEqual(stopped, ["track"], "the pending microphone stream is released after disposal");
+  assert.equal(f.changes.filter(change => change.status === "ready").length, 0, "no ready publication after disposal");
+});
+
+test("starting a re-record unpublishes the previous clip", () => {
+  stubMicrophone(() => new Promise(() => {}));
+  const f = editorFixture({ status: "ready", value: { recording: "Zm9v" } });
+  assert.equal(f.changes.at(-1)?.status, "ready");
+  f.button.click();
+  assert.equal(f.changes.at(-1)?.status, "empty", "the stale clip is no longer the answer during capture");
+  f.controller.abort();
+  f.handle.dispose();
 });

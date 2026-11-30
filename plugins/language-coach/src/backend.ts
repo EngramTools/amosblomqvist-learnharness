@@ -98,7 +98,7 @@ export function readAloudQuestionType(options: LanguageCoachBackendOptions, sett
       const text = splitWords(gradingContext.input.payload.text).join(" ");
       if (!text) throw new Error("The drill text must contain at least one word.");
       const clip = readRecording(gradingContext.answer);
-      const judged = await judgeFor(settings(), locale, options).assess(clip, text, locale);
+      const judged = await judgeFor(settings(), locale, options).assess(clip, text, locale, gradingContext.signal);
       return gradeReadAloud(text, locale, judged);
     },
   };
@@ -185,14 +185,16 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
   });
 
   let registeredQuestion: () => void;
+  let registeredInstructions: (() => void) | undefined;
   try {
-    const unregisterInstructions = ctx.registerInstructions({ agents: ["teacher"], text: readAloudInstructions });
+    registeredInstructions = ctx.registerInstructions({ agents: ["teacher"], text: readAloudInstructions });
     const unregisterQuestion = ctx.registerQuestionType(readAloudQuestionType(options, () => settings));
     registeredQuestion = () => {
-      unregisterInstructions();
+      registeredInstructions!();
       unregisterQuestion();
     };
   } catch (error) {
+    registeredInstructions?.();
     get();
     getProfile();
     save();

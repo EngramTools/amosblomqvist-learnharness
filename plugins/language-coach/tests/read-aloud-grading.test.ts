@@ -4,8 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import type { PluginBackendContext, PluginQuestionGradingContext, PluginQuestionTypeDefinition } from "learnharness-plugin-api";
-import { activate } from "../src/backend.ts";
+import { activate, readAloudQuestionType } from "../src/backend.ts";
 import type { AssessmentResult } from "../src/judge-types.ts";
+import type { StoredSettings } from "../src/settings-store.ts";
+import { gradeReadAloud } from "../src/read-aloud-grade.ts";
 import type { ReadAloudAnswer, ReadAloudPayload, ReadAloudResult } from "../src/read-aloud-contract.ts";
 import { encodeWav16kMono } from "../src/wav-encoder.ts";
 
@@ -89,7 +91,7 @@ function recordingBase64(): string {
   return Buffer.from(encodeWav16kMono(new Float32Array(800), 16_000)).toString("base64");
 }
 
-function gradingContext(payload: ReadAloudPayload, recording: string): PluginQuestionGradingContext<ReadAloudPayload, ReadAloudAnswer> {
+function gradingContext(payload: ReadAloudPayload, recording: string, signal: AbortSignal = new AbortController().signal): PluginQuestionGradingContext<ReadAloudPayload, ReadAloudAnswer> {
   return {
     chatId: "chat-fixture",
     questionId: "question-fixture",
@@ -97,7 +99,7 @@ function gradingContext(payload: ReadAloudPayload, recording: string): PluginQue
     contractVersion: 1,
     input: { type: "check", nodeId: "node-fixture", question: "Read this aloud.", payload },
     answer: { recording },
-    signal: new AbortController().signal,
+    signal,
   };
 }
 
@@ -126,9 +128,6 @@ test("grading think with θ heard as s saves a low θ with heard /s/", async () 
   assert.equal(lowTheta.heard, "s");
   assert.equal(word?.phonemes?.find(phoneme => phoneme.phoneme === "ŋ")?.score, 90);
   f.cleanup();
-  // Hand the exact saved JSON to the renderer test via a fixture file.
-  const shared = path.join(os.tmpdir(), "language-coach-grade-fixture.json");
-  fs.writeFileSync(shared, JSON.stringify(result));
 });
 
 test("a word missing from CMUdict reports no dictionary pronunciation", async () => {
@@ -163,4 +162,85 @@ test("Mandarin grading reports per-syllable pinyin with tone marks", async () =>
   assert.deepEqual(word?.syllables?.map(syllable => syllable.pinyin), ["nǐ", "hǎo"]);
   assert.deepEqual(word?.syllables?.map(syllable => syllable.score), [85, 60]);
   f.cleanup();
+});
+
+test("judged words align by written form, not by index", () => {
+  const judged: AssessmentResult = {
+    status: "ok",
+    words: [{ word: "world", score: 80 }, { word: "hello", score: 60 }],
+    scores: { accuracy: 70, fluency: 80, completeness: 100 },
+  };
+  const result = gradeReadAloud("hello world", "en-US", judged);
+  assert.equal(result.status, "ok");
+  const words = result.status === "ok" ? result.words : [];
+  assert.deepEqual(words.map(word => word.word), ["hello", "world"]);
+  assert.deepEqual(words.map(word => word.score), [60, 80]);
+});
+
+test("a judge phoneme count mismatch drops the per-phoneme detail instead of fabricating zeros", () => {
+  const judged: AssessmentResult = {
+    status: "ok",
+    words: [{ word: "think", score: 70, phonemes: [{ phoneme: "θ", score: 42, heard: ["s"] }] }],
+    scores: { accuracy: 70, fluency: 80, completeness: 100 },
+  };
+  const result = gradeReadAloud("think", "en-US", judged);
+  const word = result.status === "ok" ? result.words[0] : undefined;
+  assert.equal(word?.score, 70);
+  assert.equal(word?.phonemes, undefined);
+});
+
+test("a Mandarin judged word that does not split like the drill text keeps only the word score", () => {
+  const judged: AssessmentResult = {
+    status: "ok",
+    words: [
+      { word: "你好", score: 70, syllables: [{ syllable: "1", pinyin: "nǐ", score: 85 }] },
+      { word: "吗", score: 90 },
+    ],
+    scores: { accuracy: 70, fluency: 80, completeness: 100 },
+  };
+  const result = gradeReadAloud("你好 吗", "zh-CN", judged);
+  const words = result.status === "ok" ? result.words : [];
+  assert.deepEqual(words.map(word => word.word), ["你好", "吗"]);
+  assert.deepEqual(words.map(word => word.score), [70, 90]);
+  assert.equal(words[0]?.syllables, undefined);
+});
+
+test("a failing question registration unregisters the teacher instructions", () => {
+  const calls: string[] = [];
+  const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "language-coach-grade-"));
+  temporaryDirectories.push(dataDirectory);
+  assert.throws(() => activate({
+    dataDirectory,
+    signal: new AbortController().signal,
+    events: { emit() {} },
+    handle() { return () => {}; },
+    registerQuestionType() { throw new Error("registration refused"); },
+    registerInstructions() {
+      calls.push("register");
+      return () => calls.push("unregister");
+    },
+  } as unknown as PluginBackendContext, { judge: {} }));
+  assert.deepEqual(calls, ["register", "unregister"]);
+});
+
+test("stopping grading aborts the judge request", { timeout: 2_000 }, async () => {
+  const controller = new AbortController();
+  let requestSignal: AbortSignal | undefined;
+  const definition = readAloudQuestionType({
+    judge: {
+      fetch: async (_url: unknown, init: { signal?: AbortSignal }) => {
+        requestSignal = init.signal;
+        return await new Promise((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        });
+      },
+    } as never,
+  }, () => ({ azureSpeechKey: "k", azureRegion: "r" }) as StoredSettings);
+  const grade = definition.gradeAnswer as unknown as Grade;
+  // The stub fetch is invoked synchronously inside assess, so the request signal is set once grading starts.
+  const pending = grade(gradingContext({ text: "think", language: "en-US" }, recordingBase64(), controller.signal));
+  assert.ok(requestSignal, "the judge request carries an abort signal");
+  controller.abort();
+  const result = await pending;
+  assert.equal(result.status, "unavailable");
 });
