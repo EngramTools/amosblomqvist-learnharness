@@ -18,12 +18,20 @@ export function compactSapiLabel(phoneme: string): string | undefined {
   return `${parts.slice(0, -1).join("")}${tone}`;
 }
 
+/** A compact SAPI syllable id: base letters and the tone digit, for example `"ma1"`. */
+export function isToneSyllable(label: string): boolean {
+  return /^[a-züêv]+[0-5]$/.test(label.trim());
+}
+
 /** Tone-marked pinyin from a compact SAPI id; Azure's neutral tone 5 is unmarked. */
 export function toneMarkedPinyin(compact: string): string {
-  if (compact.endsWith("5")) {
-    return convert(`${compact.slice(0, -1)}0`, { format: "numToSymbol" });
+  const label = compact.trim();
+  // Only a syllable label is converted; anything else is shown as it came.
+  if (!isToneSyllable(label)) return label;
+  if (label.endsWith("5")) {
+    return convert(`${label.slice(0, -1)}0`, { format: "numToSymbol" });
   }
-  return convert(compact, { format: "numToSymbol" });
+  return convert(label, { format: "numToSymbol" });
 }
 
 export function mapSapiSyllable(phoneme: Entry, readScore: (entry: Entry) => number): SyllableAssessment | undefined {

@@ -30,7 +30,7 @@ export type WordScore = {
   phonemes?: PhonemeScore[];
   /** zh-CN: per-syllable pinyin scores. */
   syllables?: SyllableScore[];
-  /** zh-CN: the judge returned a word score but no per-syllable breakdown (for example an IPA-shaped Azure payload). */
+  /** zh-CN: the judge returned a word score but no per-syllable breakdown (for example a payload whose phonemes carry no SAPI syllable). */
   noSyllableDetail?: true;
   /** Set when the bundled dictionary has no pronunciation for this word. */
   noDictionaryPronunciation?: true;
