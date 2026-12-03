@@ -122,15 +122,26 @@ test("assess sends 16 kHz mono PCM WAV with scripted pronunciation headers for e
 
 test("assess omits prosody and maps zh-CN syllables with pinyin", async () => {
   const result = await assessVia((request, response) => {
-    assert.equal(parseHeader(request.headers).EnableProsodyAssessment, undefined);
+    assert.deepEqual(parseHeader(request.headers), {
+      ReferenceText: "你好",
+      GradingSystem: "HundredMark",
+      Granularity: "Phoneme",
+      Dimension: "Comprehensive",
+      EnableMiscue: true,
+      PhonemeAlphabet: "SAPI",
+      NBestPhonemeCount: 5,
+    });
     sendJson(response, 200, readFixture("azure-zh-cn.json"));
   }, { locale: "zh-CN", referenceText: "你好", region: "eastasia" });
   const ok = assertOk(result);
-  assert.deepEqual(ok.syllables, [
-    { syllable: "ni3", pinyin: "nǐ", score: 78 },
-    { syllable: "hao3", pinyin: "hǎo", score: 84 },
-  ]);
+  const syllables = [
+    { syllable: "ni3", pinyin: "nǐ", score: 90 },
+    { syllable: "hao3", pinyin: "hǎo", score: 92 },
+  ];
+  assert.deepEqual(ok.syllables, syllables);
+  assert.deepEqual(ok.words, [{ word: "你好", score: 95, syllables }]);
   assert.equal(ok.phonemes, undefined);
+  assert.equal(ok.scores.accuracy, 95);
   assert.equal(ok.scores.prosody, undefined);
 });
 
@@ -180,10 +191,15 @@ test("assess returns unavailable when the response body times out", async () => 
 });
 
 test("the pronunciation header is Base64-encoded JSON that keeps non-ASCII reference text", () => {
-  const header = buildPronunciationAssessmentHeader("你好 😀", "zh-CN");
-  assert.match(header, /^[A-Za-z0-9+/]+={0,2}$/);
-  const parsed = JSON.parse(Buffer.from(header, "base64").toString("utf8")) as { ReferenceText: string };
-  assert.equal(parsed.ReferenceText, "你好 😀");
+  const zhHeader = buildPronunciationAssessmentHeader("你好 😀", "zh-CN");
+  const enHeader = buildPronunciationAssessmentHeader("think", "en-US");
+  for (const header of [zhHeader, enHeader]) assert.match(header, /^[A-Za-z0-9+/]+={0,2}$/);
+  const zhParsed = JSON.parse(Buffer.from(zhHeader, "base64").toString("utf8")) as { ReferenceText: string; PhonemeAlphabet: string };
+  const enParsed = JSON.parse(Buffer.from(enHeader, "base64").toString("utf8")) as { PhonemeAlphabet: string; EnableProsodyAssessment?: boolean };
+  assert.equal(zhParsed.ReferenceText, "你好 😀");
+  assert.equal(zhParsed.PhonemeAlphabet, "SAPI");
+  assert.equal(enParsed.PhonemeAlphabet, "IPA");
+  assert.equal(enParsed.EnableProsodyAssessment, true);
 });
 
 // Azure's REST endpoint reports the scores flat; the Speech SDK nests them under PronunciationAssessment,
@@ -235,8 +251,14 @@ for (const [name, parts] of MISSING_SCORES) {
 
 test("a zh-CN response with a syllable that has no score is unavailable instead of a zero", async () => {
   const body = restBody();
-  (body.NBest as Entry[])[0]!.Words = [{ Word: "你好", AccuracyScore: 80, Syllables: [{ Syllable: "ni3", Pinyin: "nǐ" }] }];
+  (body.NBest as Entry[])[0]!.Words = [{ Word: "你好", AccuracyScore: 80, Phonemes: [{ Phoneme: "ni 3" }] }];
   assertUnavailable(await assessVia(respondJson(body), { locale: "zh-CN" }), UNEXPECTED_PAYLOAD);
+});
+
+test("a zh-CN IPA-shaped response has a word with no syllables", async () => {
+  const ok = assertOk(await assessVia(respondJson(readFixture("azure-zh-cn-ipa.json")), { locale: "zh-CN", referenceText: "你好" }));
+  assert.deepEqual(ok.words, [{ word: "你好", score: 95 }]);
+  assert.equal(ok.syllables?.length, 0);
 });
 
 test("an explicit zero score is a real score", async () => {

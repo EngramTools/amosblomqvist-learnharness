@@ -6,7 +6,7 @@ type PronunciationHeader = {
   Granularity: "Phoneme";
   Dimension: "Comprehensive";
   EnableMiscue: boolean;
-  PhonemeAlphabet: "IPA";
+  PhonemeAlphabet: "IPA" | "SAPI";
   NBestPhonemeCount: number;
   EnableProsodyAssessment?: boolean;
 };
@@ -18,7 +18,7 @@ export function buildPronunciationAssessmentHeader(referenceText: string, locale
     Granularity: "Phoneme",
     Dimension: "Comprehensive",
     EnableMiscue: true,
-    PhonemeAlphabet: "IPA",
+    PhonemeAlphabet: locale === "zh-CN" ? "SAPI" : "IPA",
     NBestPhonemeCount: 5,
   };
   if (locale === "en-US") header.EnableProsodyAssessment = true;
