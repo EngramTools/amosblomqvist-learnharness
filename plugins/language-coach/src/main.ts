@@ -1,8 +1,11 @@
 import type { PluginFrontendContext, PluginQuestionEditorHandle, PluginQuestionRenderer } from "learnharness-plugin-api";
 import { mountReadAloudEditor } from "./read-aloud-editor.ts";
 import { mountReadAloudQuestion } from "./read-aloud-question-view.ts";
+import { mountPronunciationLessonQuestion } from "./pronunciation-lesson-question-view.ts";
+import { mountPronunciationLessonEditor } from "./pronunciation-lesson-editor.ts";
 import { mountReadAloudResult } from "./read-aloud-result-view.ts";
 import { QUESTION_TYPE_ID, type ReadAloudAnswer, type ReadAloudPayload } from "./read-aloud-contract.ts";
+import { CONTRACT_VERSION as LESSON_CONTRACT_VERSION, QUESTION_TYPE_ID as LESSON_TYPE_ID, type PronunciationLessonAnswer, type PronunciationLessonPayload } from "./pronunciation-lesson-contract.ts";
 import { mountLanguageCoachSettings } from "./settings-view.ts";
 import { spokenReviewRenderer } from "./spoken-review-renderer.ts";
 
@@ -29,6 +32,19 @@ export function activate(ctx: PluginFrontendContext): () => void {
         };
       },
     } satisfies PluginQuestionRenderer<ReadAloudPayload, ReadAloudAnswer>),
+    ctx.registerQuestionRenderer({
+      id: LESSON_TYPE_ID,
+      supportedContractVersions: [LESSON_CONTRACT_VERSION],
+      mountQuestion(container, props) {
+        return mountPronunciationLessonQuestion(container, { ...props, call: ctx.call, ui: ctx.ui });
+      },
+      mountAnswerEditor(container, props) {
+        return mountPronunciationLessonEditor(container, props);
+      },
+      mountAnswered(container, props) {
+        return mountPronunciationLessonQuestion(container, { ...props, call: ctx.call, ui: ctx.ui }, { prompt: false });
+      },
+    } satisfies PluginQuestionRenderer<PronunciationLessonPayload, PronunciationLessonAnswer>),
     ctx.registerSettings((container, signal) => {
       return mountLanguageCoachSettings(container, ctx, signal);
     }),

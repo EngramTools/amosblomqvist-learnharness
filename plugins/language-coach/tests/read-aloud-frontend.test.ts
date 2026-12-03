@@ -33,8 +33,8 @@ function fixture() {
       return () => {};
     },
     registerQuestionRenderer(value: Renderer) {
-      renderer = value;
-      return () => { renderer = undefined; };
+      if (value.id === "read-aloud") renderer = value;
+      return () => { if (value.id === "read-aloud") renderer = undefined; };
     },
     registerProblemRenderer() {
       return () => {};

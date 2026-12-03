@@ -6,6 +6,9 @@ import { createTonePerfectJudge, type TonePerfectJudgeRuntime } from "./toneperf
 import { decodeClip, readRecording } from "./audio-input.ts";
 import { isRecord } from "./json-record.ts";
 import { definition as readAloudDefinition, type ReadAloudAnswer, type ReadAloudPayload, type ReadAloudResult } from "./read-aloud-contract.ts";
+import { definition as pronunciationLessonDefinition, LESSON_PAIRS_OPERATION, pronunciationLessonInstructions } from "./pronunciation-lesson-contract.ts";
+import { isPronunciationContrast } from "./pronunciation-contrasts.ts";
+import { generateLessonPairs } from "./pronunciation-pairs.ts";
 import { gradeReadAloud, splitWords } from "./read-aloud-grade.ts";
 import { readAloudInstructions } from "./read-aloud-contract.ts";
 import {
@@ -170,6 +173,15 @@ function assessmentHandlers(
         ...options.referenceTts,
       });
     }),
+    ctx.handle(LESSON_PAIRS_OPERATION, input => {
+      assertActive();
+      const language = normalizeTargetLanguage(isRecord(input) ? input.language : undefined);
+      const contrast = isRecord(input) ? input.contrast : undefined;
+      if (typeof contrast !== "string" || !isPronunciationContrast(language, contrast)) {
+        throw new Error("Expected a pronunciation contrast that matches the language.");
+      }
+      return generateLessonPairs(language, contrast);
+    }),
   ];
 }
 
@@ -221,8 +233,9 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
   };
 
   try {
-    disposers.push(ctx.registerInstructions({ agents: ["teacher"], text: readAloudInstructions }));
+    disposers.push(ctx.registerInstructions({ agents: ["teacher"], text: `${readAloudInstructions} ${pronunciationLessonInstructions}` }));
     disposers.push(ctx.registerQuestionType(readAloudQuestionType(options, () => settings, reviews)));
+    disposers.push(ctx.registerQuestionType(pronunciationLessonDefinition));
     if (reviews) registerSpokenReview(ctx, disposers, reviews, settings, options, now);
   } catch (error) {
     disposeAll();

@@ -5,17 +5,15 @@ import path from "node:path";
 import { after } from "node:test";
 import type {
   PluginBackendContext,
-  PluginProblemProcessingContext,
   PluginProblemTypeDefinition,
   PluginProblemValidationContext,
-  PluginQuestionGradingContext,
   PluginQuestionTypeDefinition,
   PluginTools,
 } from "learnharness-plugin-api";
 import { fsrs, generatorParameters } from "ts-fsrs";
 import { activate, type LanguageCoachBackendOptions } from "../../src/backend.ts";
 import type { AssessmentResult, CoachLocale } from "../../src/judge-types.ts";
-import type { ReadAloudAnswer, ReadAloudPayload } from "../../src/read-aloud-contract.ts";
+import type { ReadAloudPayload } from "../../src/read-aloud-contract.ts";
 import { dueSpokenReviewTool } from "../../src/spoken-review-tool.ts";
 import { encodeWav16kMono } from "../../src/wav-encoder.ts";
 import { azureAssessmentPayload } from "./azure-assessment.ts";
@@ -94,31 +92,27 @@ function slotRegistration<T>(fill: (value: T | undefined) => void): (value: T) =
   };
 }
 
-const hostCall = () => ({ chatId: "fixture", contractVersion: 1, signal: new AbortController().signal });
+/** Call a registered host callback with the fields every host call carries. */
+async function invokeRegistered(callback: ((context: never) => unknown) | undefined, missing: string, context: object): Promise<unknown> {
+  assert.ok(callback, missing);
+  return callback({ chatId: "fixture", contractVersion: 1, signal: new AbortController().signal, ...context } as never);
+}
 
-async function gradeWith(question: PluginQuestionTypeDefinition | undefined, payload: ReadAloudPayload, questionId: string): Promise<unknown> {
-  const gradeAnswer = question?.gradeAnswer;
-  assert.ok(gradeAnswer, "the read-aloud question type is registered");
-  return gradeAnswer({
-    ...hostCall(),
+const gradeWith = (question: PluginQuestionTypeDefinition | undefined, payload: ReadAloudPayload, questionId: string) =>
+  invokeRegistered(question?.gradeAnswer, "the read-aloud question type is registered", {
     questionId,
     variant: "teach",
     input: { type: "check", nodeId: "node", question: "Read this aloud.", payload },
     answer: { recording: RECORDING },
-  } as PluginQuestionGradingContext<ReadAloudPayload, ReadAloudAnswer>);
-}
+  });
 
-async function processWith(problem: PluginProblemTypeDefinition | undefined, payload: Record<string, unknown>, submission: unknown): Promise<unknown> {
-  const processSubmission = problem?.processSubmission;
-  assert.ok(processSubmission, "the spoken-review problem type is registered");
-  return processSubmission({
-    ...hostCall(),
+const processWith = (problem: PluginProblemTypeDefinition | undefined, payload: Record<string, unknown>, submission: unknown) =>
+  invokeRegistered(problem?.processSubmission, "the spoken-review problem type is registered", {
     problemId: "problem-fixture",
     input: { statement: "Read the word aloud.", mode: "recall", modelSolution: "Say the target sound clearly.", payload },
     submission,
     thinking: "",
-  } as unknown as PluginProblemProcessingContext);
-}
+  });
 
 export function backendFixture(options: FixtureOptions): Backend {
   const directory = options.directory ?? tempDirectory();
@@ -135,6 +129,7 @@ export function backendFixture(options: FixtureOptions): Backend {
       fetch: async () => new Response(JSON.stringify(options.azureBody?.() ?? azureAssessmentPayload(options.assessment())), { status: 200 }),
     } as never,
   };
+  const slot = slotRegistration<PluginQuestionTypeDefinition>(value => { question = value; });
   const ctx = {
     dataDirectory: directory,
     signal: new AbortController().signal,
@@ -143,7 +138,10 @@ export function backendFixture(options: FixtureOptions): Backend {
       handlers.set(name, handler);
       return () => handlers.delete(name);
     },
-    registerQuestionType: slotRegistration<PluginQuestionTypeDefinition>(value => { question = value; }),
+    registerQuestionType(value: PluginQuestionTypeDefinition) {
+      // The lesson question type registers too; only read-aloud fills the graded slot.
+      return value.id === "read-aloud" ? slot(value) : () => {};
+    },
     registerProblemType: slotRegistration<PluginProblemTypeDefinition>(value => { problem = value; }),
     registerInstructions(value: { agents: string[]; text: string }) {
       instructions.push(value);

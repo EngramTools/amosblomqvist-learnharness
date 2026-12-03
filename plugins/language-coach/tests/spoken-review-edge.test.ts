@@ -86,6 +86,7 @@ for (const [label, content] of [
     let now = START;
     const backend = backendFixture({ directory, now: () => now, assessment: () => englishDrill(20) });
     assert.ok(await backend.call("get-settings"), "settings still register");
+    assert.ok(await backend.call("get-lesson-pairs", { language: "en-US", contrast: "l-r" }), "the lesson pairs handle still registers");
     assert.ok(backend.question.gradeAnswer, "read-aloud still registers");
     assert.equal(backend.problem, undefined);
     assert.equal(backend.tools, undefined);

@@ -52,9 +52,9 @@ function fixture(judged: AssessmentResult) {
     signal: new AbortController().signal,
     events: { emit() {} },
     handle() { return () => {}; },
-    registerQuestionType(value: typeof definition) {
-      definition = value;
-      return () => { definition = undefined; };
+    registerQuestionType(value: PluginQuestionTypeDefinition) {
+      if (value.id === "read-aloud") definition = value;
+      return () => { if (value.id === "read-aloud") definition = undefined; };
     },
     registerProblemType() {
       return () => {};
@@ -104,6 +104,9 @@ test("activation registers the read-aloud question and the teacher instructions"
   const teacher = f.instructions.find(instruction => instruction.agents.includes("teacher"));
   assert.match(teacher?.text ?? "", /read.?aloud/i);
   assert.match(teacher?.text ?? "", /bundled dictionar/i);
+  assert.match(teacher?.text ?? "", /pronunciation_lesson/i);
+  assert.match(teacher?.text ?? "", /θ\/s|th-s/i);
+  assert.match(teacher?.text ?? "", /tone-2-3/i);
   assert.ok(f.instructions.some(instruction => instruction.agents.includes("practice")), "practice gets spoken-review instructions");
   f.cleanup();
 });
