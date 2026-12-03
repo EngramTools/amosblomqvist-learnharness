@@ -7,6 +7,7 @@ import type {
   SyllableAssessment,
   WordAssessment,
 } from "./judge-types.ts";
+import { mapSapiSyllable } from "./sapi-syllable.ts";
 
 const UNEXPECTED_PAYLOAD = "Azure returned an unexpected pronunciation payload.";
 
@@ -66,11 +67,6 @@ function records(values: unknown): Entry[] {
   return Array.isArray(values) ? values.filter(record) : [];
 }
 
-/** Every record under `key` across all words. */
-function wordParts(words: unknown, key: string): Entry[] {
-  return records(words).flatMap(word => records(word[key]));
-}
-
 function text(value: unknown, fallback = ""): string {
   return typeof value === "string" ? value : fallback;
 }
@@ -97,30 +93,32 @@ function mapPhonemes(words: unknown): PhonemeAssessment[] {
     : []);
 }
 
-function mapSyllable(syllable: Entry): SyllableAssessment {
-  const label = text(syllable.Syllable);
-  return { syllable: label, pinyin: text(syllable.Pinyin, label), score: readScore(syllable) };
+function mapSapiSyllables(words: unknown): SyllableAssessment[] {
+  return records(words).flatMap(word => records(word.Phonemes)).flatMap(phoneme => {
+    const mapped = mapSapiSyllable(phoneme, readScore);
+    return mapped ? [mapped] : [];
+  });
 }
 
-function mapSyllables(words: unknown): SyllableAssessment[] {
-  return records(words).flatMap(word => records(word.Syllables)).map(mapSyllable);
-}
-
-function mapWords(words: unknown): WordAssessment[] {
+function mapWords(words: unknown, locale: CoachLocale): WordAssessment[] {
   return records(words).map(word => {
     // An omitted word was never spoken: Azure's zero for it is not a measured score.
     if (isOmitted(word)) return { word: text(word.Word), omitted: true };
     const entry: WordAssessment = { word: text(word.Word), score: readScore(word) };
     const wordPhonemes = records(word.Phonemes);
-    if (wordPhonemes.length > 0) {
+    if (locale === "zh-CN") {
+      const syllables = wordPhonemes.flatMap(phoneme => {
+        const mapped = mapSapiSyllable(phoneme, readScore);
+        return mapped ? [mapped] : [];
+      });
+      if (syllables.length > 0) entry.syllables = syllables;
+    } else if (wordPhonemes.length > 0) {
       entry.phonemes = wordPhonemes.map(phoneme => ({
         phoneme: typeof phoneme.Phoneme === "string" ? phoneme.Phoneme : "",
         score: readScore(phoneme),
         heard: mapHeard(phoneme),
       }));
     }
-    const wordSyllables = records(word.Syllables);
-    if (wordSyllables.length > 0) entry.syllables = wordSyllables.map(mapSyllable);
     return entry;
   });
 }
@@ -142,10 +140,10 @@ function mapBody(body: unknown, locale: CoachLocale): AssessmentResult {
   const reason = statusReason(body);
   if (reason) return { status: "unavailable", reason };
   const best = bestEntry(body);
-  const result: AssessmentOk = { status: "ok", words: mapWords(best.Words), scores: mapScores(best) };
+  const result: AssessmentOk = { status: "ok", words: mapWords(best.Words, locale), scores: mapScores(best) };
   const spoken = records(best.Words).filter(word => !isOmitted(word));
   if (locale === "en-US") result.phonemes = mapPhonemes(spoken);
-  else result.syllables = mapSyllables(spoken);
+  else result.syllables = mapSapiSyllables(spoken);
   return result;
 }
 

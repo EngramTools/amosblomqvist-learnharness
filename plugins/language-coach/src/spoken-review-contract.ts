@@ -31,7 +31,8 @@ export function readSpokenReviewPayload(value: unknown): SpokenReviewPayload {
   if (kind !== "phoneme" && kind !== "syllable") throw new Error("The spoken review kind is invalid.");
   if (typeof sound !== "string" || !sound.trim()) throw new Error("The spoken review sound is invalid.");
   if (typeof text !== "string" || !text.trim()) throw new Error("The spoken review text is invalid.");
-  return { language, kind, sound, text };
+  // Models emit decomposed accents ("ni" + combining caron); the ledger stores composed pinyin.
+  return { language, kind, sound: sound.normalize("NFC"), text: text.normalize("NFC") };
 }
 
 /** Validate a saved processing observation on the frontend boundary. */

@@ -1,4 +1,5 @@
 import type { AssessmentResult } from "../../src/judge-types.ts";
+import { sapiPhonemeFromCompact } from "../../src/sapi-syllable.ts";
 
 /** The subset of Azure's detailed JSON the plugin's judge consumes, built from an assessment. */
 export function azureAssessmentPayload(result: AssessmentResult): unknown {
@@ -12,18 +13,20 @@ export function azureAssessmentPayload(result: AssessmentResult): unknown {
       Words: result.words.map(word => ({
         Word: word.word,
         PronunciationAssessment: { AccuracyScore: word.score ?? 0, ...(word.omitted ? { ErrorType: "Omission" } : {}) },
-        Phonemes: (word.phonemes ?? []).map(phoneme => ({
-          Phoneme: phoneme.phoneme,
-          PronunciationAssessment: {
-            AccuracyScore: phoneme.score,
-            NBestPhonemes: phoneme.heard.map((heard, rank) => ({ Phoneme: heard, Score: 100 - rank * 10 })),
-          },
-        })),
-        Syllables: (word.syllables ?? []).map(syllable => ({
-          Syllable: syllable.syllable,
-          Pinyin: syllable.pinyin,
-          PronunciationAssessment: { AccuracyScore: syllable.score },
-        })),
+        // Azure documents syllable groups for en-US only: a zh-CN word's syllables arrive as SAPI phonemes ("ni 3").
+        Phonemes: [
+          ...(word.phonemes ?? []).map(phoneme => ({
+            Phoneme: phoneme.phoneme,
+            PronunciationAssessment: {
+              AccuracyScore: phoneme.score,
+              NBestPhonemes: phoneme.heard.map((heard, rank) => ({ Phoneme: heard, Score: 100 - rank * 10 })),
+            },
+          })),
+          ...(word.syllables ?? []).map(syllable => ({
+            Phoneme: sapiPhonemeFromCompact(syllable.syllable),
+            PronunciationAssessment: { AccuracyScore: syllable.score },
+          })),
+        ],
       })),
     }],
   };

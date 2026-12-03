@@ -5,7 +5,7 @@ import { assess, createAzureJudge, type AzureJudgeRuntime } from "./azure-judge.
 import { createTonePerfectJudge, type TonePerfectJudgeRuntime } from "./toneperfect-judge.ts";
 import { decodeClip, readRecording } from "./audio-input.ts";
 import { isRecord } from "./json-record.ts";
-import { definition as readAloudDefinition, type ReadAloudAnswer, type ReadAloudPayload } from "./read-aloud-contract.ts";
+import { definition as readAloudDefinition, type ReadAloudAnswer, type ReadAloudPayload, type ReadAloudResult } from "./read-aloud-contract.ts";
 import { gradeReadAloud, splitWords } from "./read-aloud-grade.ts";
 import { readAloudInstructions } from "./read-aloud-contract.ts";
 import {
@@ -79,10 +79,19 @@ export function readAloudQuestionType(
       const clip = readRecording(gradingContext.answer);
       const judged = await judgeFor(settings(), locale, options).assess(clip, text, locale, gradingContext.signal);
       const result = gradeReadAloud(text, locale, judged);
-      reviews?.observe(weakObservations(locale, result), (options.now ?? Date.now)());
+      recordWeakSounds(reviews, locale, result, options.now ?? Date.now);
       return result;
     },
   };
+}
+
+/** Weak-sound tracking is a side effect of grading: a ledger that cannot be written never fails a graded drill. */
+function recordWeakSounds(reviews: ReviewStore | undefined, locale: CoachLocale, result: ReadAloudResult, now: () => number): void {
+  try {
+    reviews?.observe(weakObservations(locale, result), now());
+  } catch {
+    // The drill was graded; the sounds are noticed again on the next weak drill.
+  }
 }
 
 function judgeFor(settings: StoredSettings, locale: CoachLocale, options: LanguageCoachBackendOptions): PronunciationJudge {
@@ -164,9 +173,39 @@ function assessmentHandlers(
   ];
 }
 
+/** The weak-sound ledger, or nothing when its file is unreadable: spoken review is then off, but the coach still works. */
+function loadReviews(directory: string): ReviewStore | undefined {
+  try {
+    return ReviewStore.load(directory);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Each registration is pushed as it succeeds, so a failure part-way leaves every earlier one disposable. */
+function registerSpokenReview(
+  ctx: PluginBackendContext,
+  disposers: (() => void)[],
+  reviews: ReviewStore,
+  settings: StoredSettings,
+  options: LanguageCoachBackendOptions,
+  now: () => number,
+): void {
+  disposers.push(ctx.registerProblemType(createSpokenReviewProblem({
+    store: reviews,
+    judge: locale => judgeFor(settings, locale, options),
+    now,
+  })));
+  disposers.push(ctx.registerInstructions({ agents: ["practice"], text: spokenReviewInstructions }));
+  disposers.push(ctx.registerTools({
+    agents: ["practice"],
+    create: () => [dueSpokenReviewTool(reviews, () => coachProfile(settings).targetLanguage, now)],
+  }));
+}
+
 export function activate(ctx: PluginBackendContext, options: LanguageCoachBackendOptions = {}): () => void {
   const settings = loadSettings(ctx.dataDirectory);
-  const reviews = ReviewStore.load(ctx.dataDirectory);
+  const reviews = loadReviews(ctx.dataDirectory);
   const now = options.now ?? Date.now;
   let disposed = false;
   const assertActive = () => {
@@ -184,16 +223,7 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
   try {
     disposers.push(ctx.registerInstructions({ agents: ["teacher"], text: readAloudInstructions }));
     disposers.push(ctx.registerQuestionType(readAloudQuestionType(options, () => settings, reviews)));
-    disposers.push(ctx.registerProblemType(createSpokenReviewProblem({
-      store: reviews,
-      judge: locale => judgeFor(settings, locale, options),
-      now,
-    })));
-    disposers.push(ctx.registerInstructions({ agents: ["practice"], text: spokenReviewInstructions }));
-    disposers.push(ctx.registerTools({
-      agents: ["practice"],
-      create: () => [dueSpokenReviewTool(reviews, () => coachProfile(settings).targetLanguage, now)],
-    }));
+    if (reviews) registerSpokenReview(ctx, disposers, reviews, settings, options, now);
   } catch (error) {
     disposeAll();
     throw error;

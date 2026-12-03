@@ -10,22 +10,11 @@ import {
   type ReviewSchedule,
   type Grade,
 } from "./review-schedule.ts";
-import { reviewKey, type ReviewKind, type WeakObservation } from "./weak-sounds.ts";
+import { reviewKey, safeReviewText, type ReviewKind, type WeakObservation } from "./weak-sounds.ts";
 
 const STORE_FILE = "review-items.json";
 const STORE_VERSION = 1;
 const STORE_UNREADABLE = "The weak-sound review store could not be read.";
-/** Long enough for any dictionary word, short enough that one word cannot become a paragraph. */
-const REVIEW_TEXT_MAX_LENGTH = 80;
-
-/** Bound externally sourced drill text to one short line before it is stored or shown to a model. */
-function safeReviewText(text: string): string {
-  return text
-    .replace(/[\p{Cc}\p{Cf}]/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, REVIEW_TEXT_MAX_LENGTH);
-}
 
 /** One stored weak sound: a candidate before its second weak drill, a review item after it. */
 export type StoredReview = {

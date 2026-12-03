@@ -246,8 +246,12 @@ reading it and sees one row per word. Expected pronunciations come from the
 [bundled dictionaries](#data-and-licence-attributions) only — CMUdict (Arpabet mapped to
 IPA) for en-US, pinyin-pro for zh-CN — never from a model. A word missing from CMUdict
 (en-US) is reported as "no dictionary pronunciation" instead of being guessed; zh-CN
-syllables always come from pinyin-pro, and a zh-CN token with no letters at all (for
-example punctuation only) gets the same "no dictionary pronunciation" row. That is a
+syllables are counted from pinyin-pro, and when Azure labels every syllable with its tone
+(its SAPI ids) the row shows Azure's own label, which can differ from the dictionary (妈妈
+shows `mā mā` where pinyin-pro says `mā ma`). When Azure's syllable count differs from the
+dictionary's (for example 一会儿, erhua) the row says "no syllable detail". A zh-CN token
+with no letters at all (for example punctuation only) gets the same "no dictionary
+pronunciation" row. That is a
 per-word pronunciation case, distinct from the judge's `unavailable` assessment status.
 When the pronunciation assessment (the same provider call the
 recorded-clip flow uses) returns `unavailable`, the answer and recording are saved and

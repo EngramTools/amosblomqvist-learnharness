@@ -44,6 +44,10 @@ async function processSpokenReview(
   const result = gradeReadAloud(payload.text, payload.language, judged);
   const score = scoreForReview(result, payload.kind, payload.sound);
   if (score === undefined) return unavailableObservation(item.id, result);
+  // A resubmitted clip is graded again but never re-rated: the first rating already moved the item.
+  if (!isReviewDue(item.schedule, deps.now())) {
+    return { result, review: { itemId: item.id, score, rating: null, due: item.schedule.due } };
+  }
   const rating = ratingForScore(score);
   const updated = deps.store.rate(item, rating, deps.now());
   return {

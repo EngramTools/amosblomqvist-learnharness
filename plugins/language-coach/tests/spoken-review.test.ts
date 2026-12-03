@@ -1,187 +1,12 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { after, test } from "node:test";
-import type {
-  PluginBackendContext,
-  PluginProblemProcessingContext,
-  PluginProblemTypeDefinition,
-  PluginProblemValidationContext,
-  PluginQuestionGradingContext,
-  PluginQuestionTypeDefinition,
-  PluginTools,
-} from "learnharness-plugin-api";
-import { createEmptyCard, fsrs, generatorParameters, Rating } from "ts-fsrs";
-import { activate, type LanguageCoachBackendOptions } from "../src/backend.ts";
-import type { AssessmentResult, CoachLocale } from "../src/judge-types.ts";
-import type { ReadAloudAnswer, ReadAloudPayload } from "../src/read-aloud-contract.ts";
+import { test } from "node:test";
+import type { PluginProblemValidationContext } from "learnharness-plugin-api";
+import { createEmptyCard, Rating } from "ts-fsrs";
 import { ReviewStore } from "../src/review-store.ts";
 import { dueSpokenReviewTool } from "../src/spoken-review-tool.ts";
-import { encodeWav16kMono } from "../src/wav-encoder.ts";
-import { azureAssessmentPayload } from "./support/azure-assessment.ts";
-
-const temporaryDirectories: string[] = [];
-after(() => { for (const directory of temporaryDirectories) fs.rmSync(directory, { recursive: true, force: true }); });
-
-const MINUTE = 60_000;
-const START = Date.UTC(2026, 0, 1, 12);
-const fsrsEngine = fsrs(generatorParameters({ enable_fuzz: false }));
-
-function tempDirectory(): string {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "language-coach-review-"));
-  temporaryDirectories.push(directory);
-  return directory;
-}
-
-const RECORDING = Buffer.from(encodeWav16kMono(new Float32Array(800), 16_000)).toString("base64");
-
-/** An en-US "think" assessment with the given θ score. */
-function englishDrill(thetaScore: number): AssessmentResult {
-  return {
-    status: "ok",
-    words: [{
-      word: "think",
-      score: thetaScore,
-      phonemes: [
-        { phoneme: "θ", score: thetaScore, heard: ["s"] },
-        { phoneme: "ɪ", score: 90, heard: ["ɪ"] },
-        { phoneme: "ŋ", score: 90, heard: ["ŋ"] },
-        { phoneme: "k", score: 90, heard: ["k"] },
-      ],
-    }],
-    scores: { accuracy: thetaScore, fluency: 80, completeness: 100 },
-  };
-}
-
-function mandarinDrill(niScore: number): AssessmentResult {
-  return {
-    status: "ok",
-    words: [{
-      word: "你好",
-      score: (niScore + 90) / 2,
-      syllables: [
-        { syllable: "1", pinyin: "nǐ", score: niScore },
-        { syllable: "2", pinyin: "hǎo", score: 90 },
-      ],
-    }],
-    scores: { accuracy: (niScore + 90) / 2, fluency: 80, completeness: 100 },
-  };
-}
-
-type DueItem = {
-  id: string;
-  language: CoachLocale;
-  kind: "phoneme" | "syllable";
-  sound: string;
-  text: string;
-  due: number;
-};
-
-type Backend = {
-  directory: string;
-  call: (name: string, input?: unknown) => Promise<unknown>;
-  question: PluginQuestionTypeDefinition;
-  problem: PluginProblemTypeDefinition;
-  instructions: { agents: string[]; text: string }[];
-  dueItems: () => Promise<DueItem[]>;
-  grade: (payload: ReadAloudPayload, questionId: string) => Promise<unknown>;
-  process: (payload: Record<string, unknown>, submission?: unknown) => Promise<unknown>;
-  cleanup: () => void;
-};
-
-type FixtureOptions = {
-  directory?: string;
-  now: () => number;
-  assessment: () => AssessmentResult;
-};
-
-function backendFixture(options: FixtureOptions): Backend {
-  const directory = options.directory ?? tempDirectory();
-  const handlers = new Map<string, (input: unknown) => unknown | Promise<unknown>>();
-  let question: PluginQuestionTypeDefinition | undefined;
-  let problem: PluginProblemTypeDefinition | undefined;
-  let tools: PluginTools | undefined;
-  const instructions: { agents: string[]; text: string }[] = [];
-  const runtime: LanguageCoachBackendOptions = {
-    now: options.now,
-    judge: {
-      subscriptionKey: "k",
-      region: "westus",
-      fetch: async () => new Response(JSON.stringify(azureAssessmentPayload(options.assessment())), { status: 200 }),
-    } as never,
-  };
-  const ctx = {
-    dataDirectory: directory,
-    signal: new AbortController().signal,
-    events: { emit() {} },
-    handle(name: string, handler: (input: unknown) => unknown | Promise<unknown>) {
-      handlers.set(name, handler);
-      return () => handlers.delete(name);
-    },
-    registerQuestionType(value: PluginQuestionTypeDefinition) {
-      question = value;
-      return () => { question = undefined; };
-    },
-    registerProblemType(value: PluginProblemTypeDefinition) {
-      problem = value;
-      return () => { problem = undefined; };
-    },
-    registerInstructions(value: { agents: string[]; text: string }) {
-      instructions.push(value);
-      return () => { instructions.splice(instructions.indexOf(value), 1); };
-    },
-    registerTools(value: PluginTools) {
-      tools = value;
-      return () => { tools = undefined; };
-    },
-  } as unknown as PluginBackendContext;
-  const cleanup = activate(ctx, runtime);
-  const call = async (name: string, input?: unknown) => {
-    const handler = handlers.get(name);
-    if (!handler) throw new Error(`Missing handler ${name}`);
-    return handler(input);
-  };
-  const dueItems = async (): Promise<DueItem[]> => {
-    const tool = tools?.create({ chatId: "fixture", agent: "practice" }).find(candidate => candidate.name === "spoken_review_queue");
-    assert.ok(tool, "practice receives the due-review tool");
-    const result = await tool.execute("fixture-call", {}, new AbortController().signal);
-    return (result.details as { items: DueItem[] }).items;
-  };
-  const grade = async (payload: ReadAloudPayload, questionId: string) => {
-    const gradeAnswer = question?.gradeAnswer;
-    assert.ok(gradeAnswer, "the read-aloud question type is registered");
-    const context = {
-      chatId: "fixture",
-      questionId,
-      variant: "teach",
-      contractVersion: 1,
-      input: { type: "check", nodeId: "node", question: "Read this aloud.", payload },
-      answer: { recording: RECORDING },
-      signal: new AbortController().signal,
-    } as PluginQuestionGradingContext<ReadAloudPayload, ReadAloudAnswer>;
-    return gradeAnswer(context);
-  };
-  const process = async (payload: Record<string, unknown>, submission: unknown = { recording: RECORDING }) => {
-    const processSubmission = problem?.processSubmission;
-    assert.ok(processSubmission, "the spoken-review problem type is registered");
-    return processSubmission({
-      chatId: "fixture",
-      problemId: "problem-fixture",
-      contractVersion: 1,
-      input: {
-        statement: "Read the word aloud.",
-        mode: "recall",
-        modelSolution: "Say the target sound clearly.",
-        payload,
-      },
-      submission,
-      thinking: "",
-      signal: new AbortController().signal,
-    } as unknown as PluginProblemProcessingContext);
-  };
-  return { directory, call, get question() { return question!; }, get problem() { return problem!; }, instructions, dueItems, grade, process, cleanup };
-}
+import { backendFixture, englishDrill, fsrsEngine, mandarinDrill, MINUTE, START, tempDirectory } from "./support/spoken-review-fixture.ts";
 
 test("two weak graded drills create exactly one FSRS-scheduled review item", async () => {
   let now = START;
@@ -245,16 +70,19 @@ test("Practice serves a due item as a spoken-review problem and grading updates 
   const easyCard = fsrsEngine.next(learned.card, dueAt, Rating.Easy).card;
   assert.equal(good.review.due, easyCard.due.getTime());
 
+  now = good.review.due;
   thetaScore = 70;
-  const middling = await backend.process(payload) as { review: { rating: string; score: number } };
+  const middling = await backend.process(payload) as { review: { rating: string; score: number; due: number } };
   assert.equal(middling.review.rating, "Good");
   assert.equal(middling.review.score, 70);
+  assert.equal(middling.review.due, fsrsEngine.next(easyCard, now, Rating.Good).card.due.getTime(), "a middling review is FSRS Good, not Hard");
 
+  now = middling.review.due;
   thetaScore = 20;
   const weak = await backend.process(payload) as { review: { rating: string; score: number; due: number } };
   assert.equal(weak.review.rating, "Again");
   assert.equal(weak.review.score, 20);
-  assert.ok(weak.review.due > dueAt, "a weak review is scheduled again, not left due");
+  assert.ok(weak.review.due > now, "a weak review is scheduled again, not left due");
 
   now = weak.review.due;
   const persisted = await backend.dueItems();
