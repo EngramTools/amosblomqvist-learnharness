@@ -13,7 +13,7 @@ import { parseHTML } from "linkedom";
 import type { ReadAloudAnswer, ReadAloudPayload, ReadAloudResult } from "../src/read-aloud-contract.ts";
 import { encodeWav16kMono } from "../src/wav-encoder.ts";
 import { mountReadAloudResult } from "../src/read-aloud-result-view.ts";
-import { sapiPhonemeFromCompact, toneMarkedPinyin } from "../src/sapi-syllable.ts";
+import { compactSapiLabel, mapSapiSyllable, sapiPhonemeFromCompact, toneMarkedPinyin } from "../src/sapi-syllable.ts";
 
 const fixtureRoot = import.meta.dirname;
 function readAzureFixture(name: string): unknown {
@@ -554,6 +554,65 @@ test("Azure's neutral tone 5 is the unmarked pinyin, and a malformed label is le
   assert.equal(toneMarkedPinyin("ni3"), "nǐ");
   // Only a syllable label is converted, so a payload that is not one is shown as it came.
   assert.equal(toneMarkedPinyin("<img>3"), "<img>3");
+});
+
+test("Azure's ü spellings (ue after l or n, v for ü) read as the pinyin they stand for", () => {
+  // The finals table of Azure's zh-CN phone set writes 略 as `lue 4` and 女 as `nv 3`.
+  const spelled: [compact: string, pinyin: string][] = [
+    ["lue4", "lüè"],
+    ["nue4", "nüè"],
+    ["lve4", "lüè"],
+    ["nv3", "nǚ"],
+    ["lv4", "lǜ"],
+    // After j, q, x and y the plain ue is already the dictionary's spelling.
+    ["xue2", "xué"],
+  ];
+  for (const [compact, pinyin] of spelled) assert.equal(toneMarkedPinyin(compact), pinyin, compact);
+});
+
+test("a recorded zh-CN word with ü syllables renders lüè on the answered card, not luè", async () => {
+  const phoneme = (label: string, score: number) => ({ Phoneme: label, AccuracyScore: score });
+  const body = {
+    RecognitionStatus: "Success",
+    NBest: [{
+      AccuracyScore: 88, FluencyScore: 90, CompletenessScore: 100,
+      Words: [{ Word: "策略", AccuracyScore: 88, ErrorType: "None", Phonemes: [phoneme("ce 4", 88), phoneme("lue 4", 87)] }],
+    }],
+  };
+  const result = await backendGrade(respondWith(body), {})(gradingContext({ text: "策略", language: "zh-CN" }, recordingBase64()));
+  const word = result.status === "ok" ? result.words[0] : undefined;
+  assert.deepEqual(word?.syllables?.map(syllable => syllable.pinyin), ["cè", "lüè"]);
+  const { document } = parseHTML("<!doctype html><html><body></body></html>");
+  const container = document.createElement("div");
+  mountReadAloudResult(container as unknown as HTMLElement, { result: result as never });
+  assert.match(container.textContent ?? "", /lüè 87/);
+});
+
+test("an erhua word whose Azure syllable count differs from the dictionary's says no syllable detail", async () => {
+  const phoneme = (label: string, score: number) => ({ Phoneme: label, AccuracyScore: score });
+  // The docs' `hui r 4` for 一会儿: Azure gives two syllables where pinyin-pro expects three.
+  const body = {
+    RecognitionStatus: "Success",
+    NBest: [{
+      AccuracyScore: 85, FluencyScore: 90, CompletenessScore: 100,
+      Words: [{ Word: "一会儿", AccuracyScore: 85, ErrorType: "None", Phonemes: [phoneme("yi 1", 90), phoneme("hui r 4", 80)] }],
+    }],
+  };
+  const result = await backendGrade(respondWith(body), {})(gradingContext({ text: "一会儿", language: "zh-CN" }, recordingBase64()));
+  const word = result.status === "ok" ? result.words[0] : undefined;
+  assert.equal(word?.score, 85);
+  assert.equal(word?.syllables, undefined);
+  assert.equal(word?.noSyllableDetail, true);
+  const { document } = parseHTML("<!doctype html><html><body></body></html>");
+  const container = document.createElement("div");
+  mountReadAloudResult(container as unknown as HTMLElement, { result: result as never });
+  assert.match(container.textContent ?? "", /no syllable detail/);
+});
+
+test("a SAPI label needs a base before its tone: a bare tone digit is no syllable", () => {
+  assert.equal(compactSapiLabel("3"), undefined);
+  assert.equal(compactSapiLabel("ni 3"), "ni3");
+  assert.equal(mapSapiSyllable({ Phoneme: "3" }, () => 90), undefined);
 });
 
 test("a repeated English word takes the judged entries in the order they were spoken", () => {

@@ -23,15 +23,21 @@ export function isToneSyllable(label: string): boolean {
   return /^[a-züêv]+[0-5]$/.test(label.trim());
 }
 
+/**
+ * Pinyin spelling of a SAPI base: Azure writes ü as `v`, and writes üe as `ue` after l or n
+ * (`lue 4` for 略), where pinyin-pro needs the ü to tell it from the plain `ue` of j, q, x and y.
+ */
+function pinyinBase(base: string): string {
+  return base.replace(/v/g, "ü").replace(/^([ln])ue/, "$1üe");
+}
+
 /** Tone-marked pinyin from a compact SAPI id; Azure's neutral tone 5 is unmarked. */
 export function toneMarkedPinyin(compact: string): string {
   const label = compact.trim();
   // Only a syllable label is converted; anything else is shown as it came.
   if (!isToneSyllable(label)) return label;
-  if (label.endsWith("5")) {
-    return convert(`${label.slice(0, -1)}0`, { format: "numToSymbol" });
-  }
-  return convert(label, { format: "numToSymbol" });
+  const tone = label.endsWith("5") ? "0" : label.slice(-1);
+  return convert(`${pinyinBase(label.slice(0, -1))}${tone}`, { format: "numToSymbol" });
 }
 
 export function mapSapiSyllable(phoneme: Entry, readScore: (entry: Entry) => number): SyllableAssessment | undefined {

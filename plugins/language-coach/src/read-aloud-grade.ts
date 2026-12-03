@@ -133,10 +133,9 @@ function scoreSyllableWord(word: string, judged: WordAssessment | undefined, run
   const judgedSyllables = own.length === expected.pinyin.length ? own : run;
   if (!judgedSyllables) {
     const scored = withScore(word, judged?.score);
-    // The judge scored the word but gave no syllable breakdown: say so, for a word of any length.
-    return own.length === 0 && judged?.score !== undefined
-      ? { ...scored, noSyllableDetail: true }
-      : scored;
+    // The judge scored the word but its syllables cannot be paired with the dictionary's (none, or a
+    // different count, as with erhua): say so, for a word of any length.
+    return judged?.score !== undefined ? { ...scored, noSyllableDetail: true } : scored;
   }
   // A per-character provider gives no word score; the word's score is then the mean of its characters'.
   const score = judged?.score ?? judgedSyllables.reduce((sum, syllable) => sum + syllable.score, 0) / judgedSyllables.length;
