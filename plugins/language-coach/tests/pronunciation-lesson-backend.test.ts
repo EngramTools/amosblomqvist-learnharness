@@ -62,8 +62,52 @@ test("validateQuestion rejects a contrast that does not match the language", () 
   assert.deepEqual(errors, ["Contrast tone-2-3 does not match language en-US."]);
 });
 
-test("l-r payloads generated at pose time include at least four pairs for the lesson card", () => {
-  const generated = generateLessonPairs("en-US", "l-r");
-  assert.ok(generated.pairs.length >= 4);
-  assert.equal(definition.id, "pronunciation-lesson");
+function activateWithHandlers() {
+  const handlers = new Map<string, (input: unknown) => unknown>();
+  const disposed: string[] = [];
+  const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "lh-lesson-pairs-"));
+  const cleanup = activate({
+    dataDirectory,
+    signal: new AbortController().signal,
+    events: { emit() {} },
+    handle(operation: string, handler: (input: unknown) => unknown) {
+      handlers.set(operation, handler);
+      return () => { disposed.push(operation); };
+    },
+    registerQuestionType() { return () => {}; },
+    registerInstructions() { return () => {}; },
+  } as unknown as PluginBackendContext);
+  const done = () => { cleanup(); fs.rmSync(dataDirectory, { recursive: true, force: true }); };
+  return { handlers, disposed, done };
+}
+
+test("the get-lesson-pairs handle generates the card pairs in the backend", () => {
+  const f = activateWithHandlers();
+  try {
+    const result = f.handlers.get("get-lesson-pairs")!({ language: "en-US", contrast: "l-r" }) as ReturnType<typeof generateLessonPairs>;
+    assert.deepEqual(result, generateLessonPairs("en-US", "l-r"));
+    assert.ok(result.pairs.length >= 4);
+    const tone = f.handlers.get("get-lesson-pairs")!({ language: "zh-CN", contrast: "tone-4-neutral" }) as ReturnType<typeof generateLessonPairs>;
+    assert.equal(tone.found, 1);
+  } finally {
+    f.done();
+  }
+});
+
+test("the get-lesson-pairs handle rejects a contrast that does not match the language", () => {
+  const f = activateWithHandlers();
+  try {
+    const handler = f.handlers.get("get-lesson-pairs")!;
+    assert.throws(() => handler({ language: "en-US", contrast: "tone-2-3" }), /matches the language/);
+    assert.throws(() => handler({ language: "fr-FR", contrast: "l-r" }), /en-US or zh-CN/);
+    assert.throws(() => handler(null), /en-US or zh-CN/);
+  } finally {
+    f.done();
+  }
+});
+
+test("disposing the plugin removes the get-lesson-pairs handle", () => {
+  const f = activateWithHandlers();
+  f.done();
+  assert.ok(f.disposed.includes("get-lesson-pairs"));
 });

@@ -5,7 +5,9 @@ import { assess, createAzureJudge, type AzureJudgeRuntime } from "./azure-judge.
 import { createTonePerfectJudge, type TonePerfectJudgeRuntime } from "./toneperfect-judge.ts";
 import { RECORDING_LIMIT_MS } from "./recorder.ts";
 import { definition as readAloudDefinition, type ReadAloudAnswer, type ReadAloudPayload, readAloudInstructions } from "./read-aloud-contract.ts";
-import { definition as pronunciationLessonDefinition, pronunciationLessonInstructions } from "./pronunciation-lesson-contract.ts";
+import { definition as pronunciationLessonDefinition, LESSON_PAIRS_OPERATION, pronunciationLessonInstructions } from "./pronunciation-lesson-contract.ts";
+import { isPronunciationContrast } from "./pronunciation-contrasts.ts";
+import { generateLessonPairs } from "./pronunciation-pairs.ts";
 import { gradeReadAloud, splitWords } from "./read-aloud-grade.ts";
 import {
   synthesizeReference,
@@ -184,6 +186,16 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
     });
   });
 
+  const getLessonPairs = ctx.handle(LESSON_PAIRS_OPERATION, input => {
+    assertActive();
+    const language = normalizeTargetLanguage(record(input) ? input.language : undefined);
+    const contrast = record(input) ? input.contrast : undefined;
+    if (typeof contrast !== "string" || !isPronunciationContrast(language, contrast)) {
+      throw new Error("Expected a pronunciation contrast that matches the language.");
+    }
+    return generateLessonPairs(language, contrast);
+  });
+
   const teacherInstructions = `${readAloudInstructions} ${pronunciationLessonInstructions}`;
   let unregisterQuestions: () => void;
   let registeredInstructions: (() => void) | undefined;
@@ -214,6 +226,7 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
     save();
     assessClip();
     getReferenceAudio();
+    getLessonPairs();
     unregisterQuestions();
   };
 }

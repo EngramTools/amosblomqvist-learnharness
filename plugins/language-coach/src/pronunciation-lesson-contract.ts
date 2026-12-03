@@ -1,9 +1,11 @@
 import type { PluginQuestionTypeDefinition } from "learnharness-plugin-api";
 import type { CoachLocale } from "./judge-types.ts";
-import { isPronunciationContrast, type PronunciationContrast } from "./pronunciation-pairs.ts";
+import { isPronunciationContrast, type PronunciationContrast } from "./pronunciation-contrasts.ts";
 
 export const QUESTION_TYPE_ID = "pronunciation-lesson";
 export const CONTRACT_VERSION = 1;
+/** Backend operation that builds the pairs; keeps CMUdict and pinyin-pro out of the browser bundle. */
+export const LESSON_PAIRS_OPERATION = "get-lesson-pairs";
 
 export type PronunciationLessonPayload = {
   language: CoachLocale;

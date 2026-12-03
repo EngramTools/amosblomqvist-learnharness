@@ -40,6 +40,9 @@ export function activate(ctx: PluginFrontendContext): () => void {
       mountAnswerEditor(container, props) {
         return mountPronunciationLessonEditor(container, props);
       },
+      mountAnswered(container, props) {
+        return mountPronunciationLessonQuestion(container, { ...props, call: ctx.call, ui: ctx.ui }, { prompt: false });
+      },
     } satisfies PluginQuestionRenderer<PronunciationLessonPayload, PronunciationLessonAnswer>),
     ctx.registerSettings((container, signal) => {
       return mountLanguageCoachSettings(container, ctx, signal);

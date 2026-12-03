@@ -122,6 +122,26 @@
   gap: 0.75rem;
 }
 
+.lh-coach-lesson-drill {
+  margin: 1rem;
+  padding: 1.25rem;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.3));
+  border-radius: 0.75rem;
+  background: var(--card, var(--background, #fff));
+}
+
+.lh-coach-lesson-drill__text {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.lh-coach-lesson-drill__status {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
 .lh-coach-lesson__contrast {
   margin: 0;
   font-size: 1.05rem;
