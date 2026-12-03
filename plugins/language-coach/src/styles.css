@@ -114,6 +114,78 @@
   color: var(--destructive, #e57373);
 }
 
+.lh-coach-lesson,
+.lh-coach-lesson-editor,
+.lh-coach-lesson-drill {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.lh-coach-lesson-drill {
+  margin: 1rem;
+  padding: 1.25rem;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.3));
+  border-radius: 0.75rem;
+  background: var(--card, var(--background, #fff));
+}
+
+.lh-coach-lesson-drill__text {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.lh-coach-lesson-drill__status {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.lh-coach-lesson__contrast {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.lh-coach-lesson__notice {
+  margin: 0;
+  color: var(--lh-muted, #666);
+}
+
+.lh-coach-lesson__pairs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.lh-coach-lesson__pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+}
+
+.lh-coach-lesson__side {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.5rem;
+  align-items: center;
+}
+
+.lh-coach-lesson__word {
+  font-weight: 600;
+}
+
+.lh-coach-lesson__hint {
+  color: var(--lh-muted, #666);
+}
+
+.lh-coach-lesson-editor__done {
+  align-self: flex-start;
+}
+
 .lh-coach-read-aloud-editor__actions {
   display: flex;
   flex-wrap: wrap;
