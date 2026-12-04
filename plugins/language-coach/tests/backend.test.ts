@@ -17,6 +17,20 @@ import { sendJson, stubSpeechServer, type StubRequest, type StubServer } from ".
 const temporaryDirectories: string[] = [];
 after(() => { for (const directory of temporaryDirectories) fs.rmSync(directory, { recursive: true, force: true }); });
 
+/** Every fetch leaving loopback is blackholed and recorded: no test here may reach a real provider. */
+const outboundRequests: string[] = [];
+const realFetch = globalThis.fetch;
+globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+  const url = new URL(input instanceof Request ? input.url : String(input));
+  if (url.hostname === "127.0.0.1") return realFetch(input, init);
+  outboundRequests.push(`${init?.method ?? "GET"} ${url.href}`);
+  throw new TypeError(`blackholed outbound request to ${url.hostname}`);
+}) as typeof fetch;
+after(() => {
+  globalThis.fetch = realFetch;
+  assert.deepEqual(outboundRequests, [], "backend tests must stub every provider, including the Azure judge");
+});
+
 const COMPLETE_ASSESSMENT = { RecognitionStatus: "Success", NBest: [{ AccuracyScore: 80, FluencyScore: 80, CompletenessScore: 90, Words: [] }] };
 const fixtureRoot = path.dirname(fileURLToPath(import.meta.url));
 
@@ -117,7 +131,7 @@ const REFERENCE_AUDIO = Buffer.from(encodeWav16kMono(new Float32Array(160), 16_0
 
 type ReferenceStubOptions = { status?: number; maxCacheEntries?: number };
 
-/** Runs `body` against a backend whose Azure TTS endpoint is a stub. */
+/** Runs `body` against a backend whose Azure TTS endpoint and Azure judge are both stubs. */
 async function withReferenceTts(
   body: (backend: Backend, requests: StubRequest[], directory: string) => Promise<void>,
   options: ReferenceStubOptions = {},
@@ -127,13 +141,14 @@ async function withReferenceTts(
     response.writeHead(status, { "content-type": "audio/wav" });
     response.end(status < 300 ? REFERENCE_AUDIO : "unavailable");
   });
+  const judge = await stubSpeechServer((_request, response) => sendJson(response, 200, COMPLETE_ASSESSMENT));
   const directory = tempDirectory();
-  const backend = backendFixture(directory, { referenceTts: stub.host, maxCacheEntries: options.maxCacheEntries });
+  const backend = backendFixture(directory, { referenceTts: stub.host, azure: judge.host, maxCacheEntries: options.maxCacheEntries });
   try {
     await body(backend, stub.requests, directory);
   } finally {
     backend.cleanup();
-    await stub.close();
+    await Promise.all([stub.close(), judge.close()]);
   }
 }
 

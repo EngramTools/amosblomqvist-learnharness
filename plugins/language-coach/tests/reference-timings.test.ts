@@ -12,6 +12,8 @@ import {
   REFERENCE_AUDIO_FILE_EXTENSION,
 } from "../src/reference-audio-cache.ts";
 import { pronunciationFor } from "../src/pronunciation.ts";
+import type { AssessmentResult, CoachLocale, PronunciationJudge, SyllableAssessment } from "../src/judge-types.ts";
+import { resolveReferenceTimings, syllableTimingsFromAssessment } from "../src/reference-timings.ts";
 import { REFERENCE_OUTPUT_FORMAT } from "../src/reference-tts.ts";
 import { DEFAULT_ZH_VOICE } from "../src/voice-config.ts";
 import { encodeWav16kMono } from "../src/wav-encoder.ts";
@@ -299,4 +301,82 @@ test("evicting the oldest reference entry removes its wav and timings sidecar", 
     assert.equal(fs.existsSync(referenceTimingsFile(cacheDirectory, key, "azure")), true);
   }
   backend.cleanup();
+});
+
+function assessmentOf(...spans: Pick<SyllableAssessment, "start" | "end">[]): AssessmentResult {
+  return {
+    status: "ok",
+    words: [],
+    scores: { accuracy: 80 },
+    syllables: spans.map(span => ({ syllable: "好", pinyin: "hao3", score: 80, ...span })),
+  };
+}
+
+test("syllable timings need exactly the dictionary syllable count", () => {
+  const two = assessmentOf({ start: 0, end: 0.2 }, { start: 0.2, end: 0.5 });
+  assert.deepEqual(syllableTimingsFromAssessment(two, 2), [{ start: 0, end: 0.2 }, { start: 0.2, end: 0.5 }]);
+  assert.equal(syllableTimingsFromAssessment(two, 3), null);
+  assert.equal(syllableTimingsFromAssessment(two, 1), null);
+});
+
+test("a syllable with only a start or only an end rejects the whole assessment", () => {
+  assert.equal(syllableTimingsFromAssessment(assessmentOf({ start: 0, end: 0.2 }, { start: 0.2 }), 2), null);
+  assert.equal(syllableTimingsFromAssessment(assessmentOf({ start: 0, end: 0.2 }, { end: 0.5 }), 2), null);
+  assert.equal(syllableTimingsFromAssessment(assessmentOf({}, {}), 2), null);
+});
+
+test("syllable timings must have start before end", () => {
+  assert.equal(syllableTimingsFromAssessment(assessmentOf({ start: 0.3, end: 0.3 }), 1), null);
+  assert.equal(syllableTimingsFromAssessment(assessmentOf({ start: 0.4, end: 0.3 }), 1), null);
+  assert.equal(syllableTimingsFromAssessment(assessmentOf({ start: 0, end: 0.2 }, { start: 0.5, end: 0.4 }), 2), null);
+});
+
+test("syllable timings must not start earlier than the previous syllable, but may touch or overlap it", () => {
+  assert.equal(syllableTimingsFromAssessment(assessmentOf({ start: 0.3, end: 0.5 }, { start: 0.1, end: 0.6 }), 2), null);
+  assert.deepEqual(
+    syllableTimingsFromAssessment(assessmentOf({ start: 0.1, end: 0.5 }, { start: 0.1, end: 0.6 }), 2),
+    [{ start: 0.1, end: 0.5 }, { start: 0.1, end: 0.6 }],
+  );
+});
+
+test("non-finite boundaries reject the assessment", () => {
+  assert.equal(syllableTimingsFromAssessment(assessmentOf({ start: 0, end: Number.POSITIVE_INFINITY }), 1), null);
+  assert.equal(syllableTimingsFromAssessment(assessmentOf({ start: Number.NaN, end: 1 }), 1), null);
+});
+
+/** Largest clip the judge accepts: 30 s of 16 kHz mono 16-bit PCM plus the 44-byte WAV header. */
+const MAX_CLIP_BYTES = 30 * 16_000 * 2 + 44;
+
+async function resolveWithClip(bytes: number): Promise<{ timings: unknown; assessCalls: number; directory: string }> {
+  let assessCalls = 0;
+  const judgeClient: PronunciationJudge = {
+    async assess(): Promise<AssessmentResult> {
+      assessCalls += 1;
+      return assessmentOf({ start: 0, end: 0.2 }, { start: 0.2, end: 0.5 });
+    },
+  };
+  const directory = tempDirectory();
+  const timings = await resolveReferenceTimings(new Uint8Array(bytes), {
+    text: "你好",
+    locale: "zh-CN" satisfies CoachLocale,
+    voice: DEFAULT_ZH_VOICE,
+    pronunciation: "ni 3 hao 3",
+    cacheDirectory: directory,
+    judge: "azure",
+    judgeClient,
+  });
+  return { timings, assessCalls, directory };
+}
+
+test("a reference clip over 30 s is never sent to the judge and gets no sidecar", async () => {
+  const over = await resolveWithClip(MAX_CLIP_BYTES + 1);
+  assert.equal(over.timings, null);
+  assert.equal(over.assessCalls, 0);
+  assert.deepEqual(fs.readdirSync(over.directory), []);
+});
+
+test("a reference clip of exactly 30 s is still assessed", async () => {
+  const exact = await resolveWithClip(MAX_CLIP_BYTES);
+  assert.deepEqual(exact.timings, [{ start: 0, end: 0.2 }, { start: 0.2, end: 0.5 }]);
+  assert.equal(exact.assessCalls, 1);
 });
