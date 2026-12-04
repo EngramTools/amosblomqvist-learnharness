@@ -243,7 +243,7 @@ test("stopping grading aborts the judge request", { timeout: 2_000 }, async () =
         });
       },
     } as never,
-  }, () => ({ azureSpeechKey: "k", azureRegion: "r" }) as StoredSettings);
+  }, () => ({ azureSpeechKey: "k", azureRegion: "r" }) as StoredSettings, os.tmpdir());
   const grade = definition.gradeAnswer as unknown as Grade;
   // The stub fetch is invoked synchronously inside assess, so the request signal is set once grading starts.
   const pending = grade(gradingContext({ text: "think", language: "en-US" }, recordingBase64(), controller.signal));
@@ -281,7 +281,7 @@ function documentedThink(overrides: { phonemes?: unknown[]; wordErrorType?: stri
 }
 
 function backendGrade(options: LanguageCoachBackendOptions, settings: Partial<StoredSettings>): Grade {
-  const definition = readAloudQuestionType(options, () => ({ azureSpeechKey: "k", azureRegion: "westus", ...settings }) as StoredSettings);
+  const definition = readAloudQuestionType(options, () => ({ azureSpeechKey: "k", azureRegion: "westus", ...settings }) as StoredSettings, fs.mkdtempSync(path.join(os.tmpdir(), "language-coach-grade-pitch-")));
   return definition.gradeAnswer as unknown as Grade;
 }
 
