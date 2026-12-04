@@ -1,5 +1,6 @@
 import type { PluginQuestionGradingOutcome } from "learnharness-plugin-api";
 import type { PhonemeScore, ReadAloudResult, WordScore } from "./read-aloud-contract.ts";
+import { mountPitchOverlay } from "./read-aloud-pitch-view.ts";
 
 /** The answered card: one row per word, with per-sound (en-US) or per-syllable (zh-CN) detail. */
 
@@ -98,4 +99,5 @@ export function mountReadAloudResult(container: HTMLElement, grading: PluginQues
   for (const word of result.words) mountWord(document, list, word);
   words.append(list);
   root.append(words);
+  if (result.pitch) root.append(mountPitchOverlay(document, result.pitch));
 }
