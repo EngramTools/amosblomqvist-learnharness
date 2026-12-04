@@ -82,6 +82,8 @@ export type FixtureOptions = {
   assessment: () => AssessmentResult;
   /** A raw Azure response body, used instead of the one built from `assessment`. */
   azureBody?: () => unknown;
+  /** Answers TonePerfect requests, which Mandarin uses once a TonePerfect key is saved. */
+  tonePerfectFetch?: typeof fetch;
 };
 
 /** A host registration that fills one slot and empties it when disposed. */
@@ -128,6 +130,7 @@ export function backendFixture(options: FixtureOptions): Backend {
       region: "westus",
       fetch: async () => new Response(JSON.stringify(options.azureBody?.() ?? azureAssessmentPayload(options.assessment())), { status: 200 }),
     } as never,
+    ...(options.tonePerfectFetch ? { tonePerfectJudge: { fetch: options.tonePerfectFetch } as never } : {}),
   };
   const slot = slotRegistration<PluginQuestionTypeDefinition>(value => { question = value; });
   const ctx = {

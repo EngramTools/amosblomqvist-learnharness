@@ -1,4 +1,4 @@
-import type { CoachLocale } from "./judge-types.ts";
+import type { CoachLocale, SyllableTiming } from "./judge-types.ts";
 import { pronunciationFor, type PronunciationOk } from "./pronunciation.ts";
 import {
   readCachedReferenceAudio,
@@ -8,10 +8,10 @@ import {
 
 /** One short phrase per request; a stall must not hold the play button open. */
 export const REFERENCE_TTS_TIMEOUT_MS = 20_000;
-export const REFERENCE_OUTPUT_FORMAT = "audio-24khz-48kbitrate-mono-mp3";
+export const REFERENCE_OUTPUT_FORMAT = "riff-16khz-16bit-mono-pcm";
 export const MAX_REFERENCE_AUDIO_BYTES = 4 * 1024 * 1024;
 
-const AUDIO_CONTENT_TYPE = "audio/mpeg";
+const AUDIO_CONTENT_TYPE = "audio/wav";
 const MISSING_KEY = "Add an Azure Speech key in Language coach settings.";
 const MISSING_REGION = "Add an Azure Speech region in Language coach settings.";
 
@@ -39,6 +39,8 @@ export type ReferenceAudioOk = {
   contentType: string;
   voice: string;
   cached: boolean;
+  /** Per-syllable boundaries for zh-CN; null when the judge gave none or they failed validation. */
+  timings?: SyllableTiming[] | null;
 };
 
 export type ReferenceAudioUnavailable = { status: "unavailable"; reason: string };
@@ -131,7 +133,12 @@ export async function synthesizeReference(options: ReferenceTtsOptions): Promise
   const pronunciation = pronunciationFor(options.text, options.locale);
   if (pronunciation.status !== "ok") return unavailable(pronunciation.reason);
 
-  const key = referenceAudioKey({ voice: options.voice, text: options.text, pronunciation: pronunciation.value });
+  const key = referenceAudioKey({
+    voice: options.voice,
+    text: options.text,
+    pronunciation: pronunciation.value,
+    outputFormat: REFERENCE_OUTPUT_FORMAT,
+  });
   const cached = readCachedReferenceAudio(options.cacheDirectory, key);
   if (cached) return ok(cached.audio, options.voice, true, cached.contentType);
 

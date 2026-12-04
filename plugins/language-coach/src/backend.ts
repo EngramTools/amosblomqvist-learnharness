@@ -20,6 +20,8 @@ import { ReviewStore } from "./review-store.ts";
 import { createSpokenReviewProblem } from "./spoken-review-problem.ts";
 import { spokenReviewInstructions } from "./spoken-review-contract.ts";
 import { dueSpokenReviewTool } from "./spoken-review-tool.ts";
+import { attachReferenceTimings, referenceJudgeFor } from "./reference-timings.ts";
+import { pronunciationFor } from "./pronunciation.ts";
 import { normalizeVoice } from "./voice-config.ts";
 import { weakObservations } from "./weak-sounds.ts";
 import {
@@ -163,14 +165,28 @@ function assessmentHandlers(
       assertActive();
       const text = readText(input, "text");
       const locale = readLocale(input, settings);
-      return synthesizeReference({
+      const cacheDirectory = path.join(ctx.dataDirectory, "reference-audio");
+      const voice = voiceFor(settings, locale);
+      const synthesized = await synthesizeReference({
         subscriptionKey: settings.azureSpeechKey ?? "",
         region: settings.azureRegion ?? "",
-        voice: voiceFor(settings, locale),
+        voice,
         text,
         locale,
-        cacheDirectory: path.join(ctx.dataDirectory, "reference-audio"),
+        cacheDirectory,
         ...options.referenceTts,
+      });
+      if (synthesized.status !== "ok" || locale !== "zh-CN") return synthesized;
+      const pronunciation = pronunciationFor(text, locale);
+      if (pronunciation.status !== "ok") return synthesized;
+      return attachReferenceTimings(synthesized, {
+        text,
+        locale,
+        voice,
+        pronunciation: pronunciation.value,
+        cacheDirectory,
+        judge: referenceJudgeFor(settings, locale),
+        judgeClient: judgeFor(settings, locale, options),
       });
     }),
     ctx.handle(LESSON_PAIRS_OPERATION, input => {

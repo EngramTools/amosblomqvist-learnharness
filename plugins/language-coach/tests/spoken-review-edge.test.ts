@@ -186,3 +186,22 @@ test("a review item reloaded from disk before every rating schedules exactly as 
     now = keptItem.schedule.due;
   }
 });
+
+test("a Mandarin spoken review is judged by the judge for its own language", async () => {
+  let now = START;
+  const tonePerfectCalls: string[] = [];
+  const backend = backendFixture({
+    now: () => now,
+    assessment: () => mandarinDrill(20),
+    tonePerfectFetch: async url => {
+      tonePerfectCalls.push(String(url));
+      return new Response("{}", { status: 200 });
+    },
+  });
+  await twoWeakDrills(backend, { text: "你好", language: "zh-CN" }, START, value => { now = value; });
+  now = START + TWO_DAYS;
+  await backend.call("save-settings", { tonePerfectKey: "toneperfect-key" });
+  await reviewOf(backend, { language: "zh-CN", kind: "syllable", sound: "nǐ", text: "你好" });
+  assert.equal(tonePerfectCalls.length, 1, "the zh-CN review reaches TonePerfect, not Azure");
+  backend.cleanup();
+});

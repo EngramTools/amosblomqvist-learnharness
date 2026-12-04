@@ -17,6 +17,20 @@ import { sendJson, stubSpeechServer, type StubRequest, type StubServer } from ".
 const temporaryDirectories: string[] = [];
 after(() => { for (const directory of temporaryDirectories) fs.rmSync(directory, { recursive: true, force: true }); });
 
+/** Every fetch leaving loopback is blackholed and recorded: no test here may reach a real provider. */
+const outboundRequests: string[] = [];
+const realFetch = globalThis.fetch;
+globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+  const url = new URL(input instanceof Request ? input.url : String(input));
+  if (url.hostname === "127.0.0.1") return realFetch(input, init);
+  outboundRequests.push(`${init?.method ?? "GET"} ${url.href}`);
+  throw new TypeError(`blackholed outbound request to ${url.hostname}`);
+}) as typeof fetch;
+after(() => {
+  globalThis.fetch = realFetch;
+  assert.deepEqual(outboundRequests, [], "backend tests must stub every provider, including the Azure judge");
+});
+
 const COMPLETE_ASSESSMENT = { RecognitionStatus: "Success", NBest: [{ AccuracyScore: 80, FluencyScore: 80, CompletenessScore: 90, Words: [] }] };
 const fixtureRoot = path.dirname(fileURLToPath(import.meta.url));
 
@@ -119,27 +133,28 @@ async function withProviderStubs(body: (backend: Backend, stubs: ProviderStubs) 
   }
 }
 
-const REFERENCE_AUDIO = Buffer.from("ID3-reference-audio");
+const REFERENCE_AUDIO = Buffer.from(encodeWav16kMono(new Float32Array(160), 16_000));
 
 type ReferenceStubOptions = { status?: number; maxCacheEntries?: number };
 
-/** Runs `body` against a backend whose Azure TTS endpoint is a stub. */
+/** Runs `body` against a backend whose Azure TTS endpoint and Azure judge are both stubs. */
 async function withReferenceTts(
   body: (backend: Backend, requests: StubRequest[], directory: string) => Promise<void>,
   options: ReferenceStubOptions = {},
 ) {
   const status = options.status ?? 200;
   const stub = await stubSpeechServer((_request, response) => {
-    response.writeHead(status, { "content-type": "audio/mpeg" });
+    response.writeHead(status, { "content-type": "audio/wav" });
     response.end(status < 300 ? REFERENCE_AUDIO : "unavailable");
   });
+  const judge = await stubSpeechServer((_request, response) => sendJson(response, 200, COMPLETE_ASSESSMENT));
   const directory = tempDirectory();
-  const backend = backendFixture(directory, { referenceTts: stub.host, maxCacheEntries: options.maxCacheEntries });
+  const backend = backendFixture(directory, { referenceTts: stub.host, azure: judge.host, maxCacheEntries: options.maxCacheEntries });
   try {
     await body(backend, stub.requests, directory);
   } finally {
     backend.cleanup();
-    await stub.close();
+    await Promise.all([stub.close(), judge.close()]);
   }
 }
 
@@ -326,7 +341,7 @@ test("zh-CN reference audio sends sapi pinyin SSML with the configured voice and
     assert.equal(first.status, "ok");
     assert.equal(first.cached, false);
     assert.equal(first.voice, "zh-CN-YunxiNeural");
-    assert.equal(first.contentType, "audio/mpeg");
+    assert.equal(first.contentType, "audio/wav");
     assert.deepEqual(Buffer.from(first.audioBase64 ?? "", "base64"), REFERENCE_AUDIO);
     assert.equal(requests.length, 1);
     assert.equal(requests[0]?.path, "/cognitiveservices/v1");
@@ -398,7 +413,7 @@ test("the reference audio cache is bounded and evicts the oldest entry first", a
     }
     assert.equal(requests.length, 3);
     const cacheDirectory = path.join(directory, "reference-audio");
-    assert.equal(fs.readdirSync(cacheDirectory).filter(name => name.endsWith(".mp3")).length, 2);
+    assert.equal(fs.readdirSync(cacheDirectory).filter(name => name.endsWith(".wav")).length, 2);
 
     const evicted = await backend.call("get-reference-audio", { text: "你好", locale: "zh-CN" }) as ReferenceReply;
     assert.equal(evicted.status, "ok");
@@ -413,17 +428,17 @@ test("a lost cache index update leaves no orphaned audio and keeps the entry lim
     const cacheDirectory = path.join(directory, "reference-audio");
     fs.mkdirSync(cacheDirectory, { recursive: true });
     // Audio whose index entry was lost, and an index entry whose audio is gone.
-    fs.writeFileSync(path.join(cacheDirectory, `${"b".repeat(64)}.mp3`), "orphaned");
+    fs.writeFileSync(path.join(cacheDirectory, `${"b".repeat(64)}.wav`), "orphaned");
     fs.writeFileSync(path.join(cacheDirectory, "index.json"), JSON.stringify([
-      { key: "c".repeat(64), contentType: "audio/mpeg" },
+      { key: "c".repeat(64), contentType: "audio/wav" },
     ]));
 
     const result = await backend.call("get-reference-audio", { text: "hello", locale: "en-US" }) as ReferenceReply;
     assert.equal(result.status, "ok");
 
     const index = JSON.parse(fs.readFileSync(path.join(cacheDirectory, "index.json"), "utf8")) as { key: string }[];
-    const audio = fs.readdirSync(cacheDirectory).filter(name => name.endsWith(".mp3"));
-    assert.deepEqual(audio.sort(), index.map(entry => `${entry.key}.mp3`).sort());
+    const audio = fs.readdirSync(cacheDirectory).filter(name => name.endsWith(".wav"));
+    assert.deepEqual(audio.sort(), index.map(entry => `${entry.key}.wav`).sort());
     assert.equal(audio.length, 1);
   }, { maxCacheEntries: 2 });
 });
@@ -472,7 +487,7 @@ test("concurrent reference audio writes keep every cached phrase", async () => {
     const cacheDirectory = path.join(directory, "reference-audio");
     const index = JSON.parse(fs.readFileSync(path.join(cacheDirectory, "index.json"), "utf8")) as { key: string }[];
     assert.equal(index.length, 2);
-    assert.equal(fs.readdirSync(cacheDirectory).filter(name => name.endsWith(".mp3")).length, 2);
+    assert.equal(fs.readdirSync(cacheDirectory).filter(name => name.endsWith(".wav")).length, 2);
 
     const replay = await backend.call("get-reference-audio", { text: "你好", locale: "zh-CN" }) as ReferenceReply;
     assert.equal(replay.cached, true);

@@ -680,7 +680,7 @@ test("playing reference audio loads the audio element and reports the source", a
     referenceAudio: {
       status: "ok",
       audioBase64: Buffer.from("audio-bytes").toString("base64"),
-      contentType: "audio/mpeg",
+      contentType: "audio/wav",
       voice: DEFAULT_EN_VOICE,
       cached: false,
     },
@@ -696,7 +696,7 @@ test("playing reference audio loads the audio element and reports the source", a
   await settle();
 
   const audio = container.querySelector("audio") as HTMLAudioElement;
-  assert.equal(audio.src.startsWith("data:audio/mpeg;base64,"), true);
+  assert.equal(audio.src.startsWith("data:audio/wav;base64,"), true);
   assert.match(container.textContent!, /Playing reference audio\./);
   assert.equal((button(container, "Play reference") as HTMLButtonElement).disabled, false);
   controller.abort();
