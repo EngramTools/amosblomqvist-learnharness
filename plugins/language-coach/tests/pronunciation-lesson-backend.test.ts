@@ -29,6 +29,8 @@ test("activation registers the pronunciation lesson teach tool and instructions"
       instructions.push(contribution.text);
       return () => {};
     },
+    registerProblemType() { return () => {}; },
+    registerTools() { return () => {}; },
   } as unknown as PluginBackendContext);
   try {
     const lesson = types.get("pronunciation-lesson");
@@ -76,6 +78,8 @@ function activateWithHandlers() {
     },
     registerQuestionType() { return () => {}; },
     registerInstructions() { return () => {}; },
+    registerProblemType() { return () => {}; },
+    registerTools() { return () => {}; },
   } as unknown as PluginBackendContext);
   const done = () => { cleanup(); fs.rmSync(dataDirectory, { recursive: true, force: true }); };
   return { handlers, disposed, done };

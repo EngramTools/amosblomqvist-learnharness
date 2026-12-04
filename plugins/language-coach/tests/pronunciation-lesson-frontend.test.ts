@@ -57,6 +57,7 @@ function fixture(options: { pairsFail?: boolean; settings?: { configured: boolea
       return () => { unregistered.push(value.id); };
     },
     registerSettings() { return () => {}; },
+    registerProblemRenderer() { return () => {}; },
   } as unknown as PluginFrontendContext);
   return { document, renderer: renderer!, cleanup, surfaces, calls, unregistered };
 }

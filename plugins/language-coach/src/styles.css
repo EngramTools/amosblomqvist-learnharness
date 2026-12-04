@@ -52,10 +52,17 @@
   font-size: 1rem;
 }
 .lh-coach-read-aloud,
-.lh-coach-read-aloud-editor {
+.lh-coach-read-aloud-editor,
+.lh-coach-spoken-review {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
+}
+
+.lh-coach-spoken-review__review {
+  margin: 0;
+  font-size: 0.9rem;
+  opacity: 0.85;
 }
 
 .lh-coach-read-aloud__label,

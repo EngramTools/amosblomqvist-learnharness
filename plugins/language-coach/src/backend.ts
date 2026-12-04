@@ -3,20 +3,27 @@ import type { PluginBackendContext, PluginQuestionGradingContext, PluginQuestion
 import type { AssessmentResult, CoachLocale, PronunciationJudge } from "./judge-types.ts";
 import { assess, createAzureJudge, type AzureJudgeRuntime } from "./azure-judge.ts";
 import { createTonePerfectJudge, type TonePerfectJudgeRuntime } from "./toneperfect-judge.ts";
-import { RECORDING_LIMIT_MS } from "./recorder.ts";
-import { definition as readAloudDefinition, type ReadAloudAnswer, type ReadAloudPayload, readAloudInstructions } from "./read-aloud-contract.ts";
+import { decodeClip, readRecording } from "./audio-input.ts";
+import { isRecord } from "./json-record.ts";
+import { definition as readAloudDefinition, type ReadAloudAnswer, type ReadAloudPayload, type ReadAloudResult } from "./read-aloud-contract.ts";
 import { definition as pronunciationLessonDefinition, LESSON_PAIRS_OPERATION, pronunciationLessonInstructions } from "./pronunciation-lesson-contract.ts";
 import { isPronunciationContrast } from "./pronunciation-contrasts.ts";
 import { generateLessonPairs } from "./pronunciation-pairs.ts";
 import { gradeReadAloud, splitWords } from "./read-aloud-grade.ts";
+import { readAloudInstructions } from "./read-aloud-contract.ts";
 import {
   synthesizeReference,
   type ReferenceAudioResult,
   type ReferenceTtsRuntime,
 } from "./reference-tts.ts";
+import { ReviewStore } from "./review-store.ts";
+import { createSpokenReviewProblem } from "./spoken-review-problem.ts";
+import { spokenReviewInstructions } from "./spoken-review-contract.ts";
+import { dueSpokenReviewTool } from "./spoken-review-tool.ts";
 import { attachReferenceTimings, referenceJudgeFor } from "./reference-timings.ts";
 import { pronunciationFor } from "./pronunciation.ts";
 import { normalizeVoice } from "./voice-config.ts";
+import { weakObservations } from "./weak-sounds.ts";
 import {
   loadSettings,
   normalizeFirstLanguage,
@@ -37,37 +44,15 @@ export type LanguageCoachBackendOptions = {
   judge?: AzureJudgeRuntime;
   tonePerfectJudge?: TonePerfectJudgeRuntime;
   referenceTts?: ReferenceTtsRuntime;
+  /** Injectable clock for tests; production uses Date.now. */
+  now?: () => number;
 };
 
-/** 30 s of 16 kHz mono 16-bit PCM plus the WAV header. */
-const MAX_CLIP_BYTES = (RECORDING_LIMIT_MS / 1000) * 16_000 * 2 + 44;
-/** One capture quantum (4096 frames) can still land after the limit timer stopped the recorder. */
-const CAPTURE_QUANTUM_BYTES = 4096 * 2;
-const MAX_REQUEST_CLIP_BYTES = MAX_CLIP_BYTES + CAPTURE_QUANTUM_BYTES;
 /** Azure assesses at most 30 s of speech, so a longer reference text can never be read in one clip. */
 const REFERENCE_TEXT_MAX_LENGTH = 500;
 
-const CLIP_EMPTY = "The recorded clip is empty.";
-const CLIP_TOO_LONG = "The recorded clip is longer than the 30-second limit.";
-const MAX_BASE64_LENGTH = Math.ceil(MAX_REQUEST_CLIP_BYTES / 3) * 4;
-
-function readWavBase64(input: unknown): string {
-  if (!record(input) || typeof input.wavBase64 !== "string") throw new Error("Expected a recorded WAV clip.");
-  const trimmed = input.wavBase64.trim();
-  if (!trimmed) throw new Error(CLIP_EMPTY);
-  if (trimmed.length > MAX_BASE64_LENGTH) throw new Error(CLIP_TOO_LONG);
-  return trimmed;
-}
-
-function decodeClip(input: unknown): Uint8Array {
-  const bytes = Buffer.from(readWavBase64(input), "base64");
-  if (!bytes.length) throw new Error(CLIP_EMPTY);
-  if (bytes.length > MAX_REQUEST_CLIP_BYTES) throw new Error(CLIP_TOO_LONG);
-  return new Uint8Array(bytes);
-}
-
 function readText(input: unknown, field: "referenceText" | "text"): string {
-  if (!record(input) || typeof input[field] !== "string") throw new Error("Expected reference text.");
+  if (!isRecord(input) || typeof input[field] !== "string") throw new Error("Expected reference text.");
   const text = input[field].trim();
   if (!text) throw new Error("The reference text must not be blank.");
   if (text.length > REFERENCE_TEXT_MAX_LENGTH) {
@@ -77,22 +62,17 @@ function readText(input: unknown, field: "referenceText" | "text"): string {
 }
 
 function readLocale(input: unknown, settings: StoredSettings): CoachLocale {
-  if (record(input) && input.locale !== undefined) return normalizeTargetLanguage(input.locale);
+  if (isRecord(input) && input.locale !== undefined) return normalizeTargetLanguage(input.locale);
   return settings.targetLanguage ?? "en-US";
-}
-
-/** Decode and bound a saved read-aloud recording exactly like an assess-pronunciation clip. */
-function readRecording(answer: unknown): Uint8Array {
-  if (!record(answer) || typeof answer.recording !== "string") throw new Error("Expected a recorded WAV clip.");
-  const bytes = Buffer.from(answer.recording.trim(), "base64");
-  if (!bytes.length) throw new Error(CLIP_EMPTY);
-  if (bytes.length > MAX_REQUEST_CLIP_BYTES) throw new Error(CLIP_TOO_LONG);
-  return new Uint8Array(bytes);
 }
 
 /** The registered read-aloud question: gradeAnswer runs the pronunciation judge
  *  on the saved recording and merges per-sound results with dictionary expectations. */
-export function readAloudQuestionType(options: LanguageCoachBackendOptions, settings: () => StoredSettings): PluginQuestionTypeDefinition {
+export function readAloudQuestionType(
+  options: LanguageCoachBackendOptions,
+  settings: () => StoredSettings,
+  reviews?: ReviewStore,
+): PluginQuestionTypeDefinition {
   return {
     ...readAloudDefinition,
     gradeAnswer: async (context: PluginQuestionGradingContext<unknown, unknown>) => {
@@ -103,13 +83,20 @@ export function readAloudQuestionType(options: LanguageCoachBackendOptions, sett
       if (!text) throw new Error("The drill text must contain at least one word.");
       const clip = readRecording(gradingContext.answer);
       const judged = await judgeFor(settings(), locale, options).assess(clip, text, locale, gradingContext.signal);
-      return gradeReadAloud(text, locale, judged);
+      const result = gradeReadAloud(text, locale, judged);
+      recordWeakSounds(reviews, locale, result, options.now ?? Date.now);
+      return result;
     },
   };
 }
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
+/** Weak-sound tracking is a side effect of grading: a ledger that cannot be written never fails a graded drill. */
+function recordWeakSounds(reviews: ReviewStore | undefined, locale: CoachLocale, result: ReadAloudResult, now: () => number): void {
+  try {
+    reviews?.observe(weakObservations(locale, result), now());
+  } catch {
+    // The drill was graded; the sounds are noticed again on the next weak drill.
+  }
 }
 
 function judgeFor(settings: StoredSettings, locale: CoachLocale, options: LanguageCoachBackendOptions): PronunciationJudge {
@@ -137,113 +124,144 @@ function mergeSettings(settings: StoredSettings, input: Record<string, unknown>)
   return next;
 }
 
+function settingsHandlers(ctx: PluginBackendContext, settings: StoredSettings, assertActive: () => void): (() => void)[] {
+  return [
+    ctx.handle("get-settings", () => {
+      assertActive();
+      return publicSettings(settings);
+    }),
+    ctx.handle("get-coach-profile", () => {
+      assertActive();
+      return coachProfile(settings);
+    }),
+    ctx.handle("save-settings", input => {
+      assertActive();
+      if (!isRecord(input)) throw new Error("Expected language coach settings.");
+      const next = mergeSettings(settings, input);
+      saveSettings(ctx.dataDirectory, next);
+      Object.assign(settings, next);
+      const published: PublicSettings = publicSettings(settings);
+      ctx.events.emit("settings-changed", { ...published, ...coachProfile(settings) });
+      return { ...published, ...coachProfile(settings) };
+    }),
+  ];
+}
+
+function assessmentHandlers(
+  ctx: PluginBackendContext,
+  settings: StoredSettings,
+  options: LanguageCoachBackendOptions,
+  assertActive: () => void,
+): (() => void)[] {
+  return [
+    ctx.handle("assess-pronunciation", async (input): Promise<AssessmentResult> => {
+      assertActive();
+      const clip = decodeClip(input);
+      const referenceText = readText(input, "referenceText");
+      const locale = readLocale(input, settings);
+      return judgeFor(settings, locale, options).assess(clip, referenceText, locale);
+    }),
+    ctx.handle("get-reference-audio", async (input): Promise<ReferenceAudioResult> => {
+      assertActive();
+      const text = readText(input, "text");
+      const locale = readLocale(input, settings);
+      const cacheDirectory = path.join(ctx.dataDirectory, "reference-audio");
+      const voice = voiceFor(settings, locale);
+      const synthesized = await synthesizeReference({
+        subscriptionKey: settings.azureSpeechKey ?? "",
+        region: settings.azureRegion ?? "",
+        voice,
+        text,
+        locale,
+        cacheDirectory,
+        ...options.referenceTts,
+      });
+      if (synthesized.status !== "ok" || locale !== "zh-CN") return synthesized;
+      const pronunciation = pronunciationFor(text, locale);
+      if (pronunciation.status !== "ok") return synthesized;
+      return attachReferenceTimings(synthesized, {
+        text,
+        locale,
+        voice,
+        pronunciation: pronunciation.value,
+        cacheDirectory,
+        judge: referenceJudgeFor(settings, locale),
+        judgeClient: judgeFor(settings, locale, options),
+      });
+    }),
+    ctx.handle(LESSON_PAIRS_OPERATION, input => {
+      assertActive();
+      const language = normalizeTargetLanguage(isRecord(input) ? input.language : undefined);
+      const contrast = isRecord(input) ? input.contrast : undefined;
+      if (typeof contrast !== "string" || !isPronunciationContrast(language, contrast)) {
+        throw new Error("Expected a pronunciation contrast that matches the language.");
+      }
+      return generateLessonPairs(language, contrast);
+    }),
+  ];
+}
+
+/** The weak-sound ledger, or nothing when its file is unreadable: spoken review is then off, but the coach still works. */
+function loadReviews(directory: string): ReviewStore | undefined {
+  try {
+    return ReviewStore.load(directory);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Each registration is pushed as it succeeds, so a failure part-way leaves every earlier one disposable. */
+function registerSpokenReview(
+  ctx: PluginBackendContext,
+  disposers: (() => void)[],
+  reviews: ReviewStore,
+  settings: StoredSettings,
+  options: LanguageCoachBackendOptions,
+  now: () => number,
+): void {
+  disposers.push(ctx.registerProblemType(createSpokenReviewProblem({
+    store: reviews,
+    judge: locale => judgeFor(settings, locale, options),
+    now,
+  })));
+  disposers.push(ctx.registerInstructions({ agents: ["practice"], text: spokenReviewInstructions }));
+  disposers.push(ctx.registerTools({
+    agents: ["practice"],
+    create: () => [dueSpokenReviewTool(reviews, () => coachProfile(settings).targetLanguage, now)],
+  }));
+}
+
 export function activate(ctx: PluginBackendContext, options: LanguageCoachBackendOptions = {}): () => void {
   const settings = loadSettings(ctx.dataDirectory);
+  const reviews = loadReviews(ctx.dataDirectory);
+  const now = options.now ?? Date.now;
   let disposed = false;
   const assertActive = () => {
     if (disposed || ctx.signal.aborted) throw new Error("Language coach is disabled.");
   };
 
-  const get = ctx.handle("get-settings", () => {
-    assertActive();
-    return publicSettings(settings);
-  });
+  const disposers = [
+    ...settingsHandlers(ctx, settings, assertActive),
+    ...assessmentHandlers(ctx, settings, options, assertActive),
+  ];
+  const disposeAll = () => {
+    for (const dispose of disposers.splice(0).reverse()) dispose();
+  };
 
-  const getProfile = ctx.handle("get-coach-profile", () => {
-    assertActive();
-    return coachProfile(settings);
-  });
-
-  const save = ctx.handle("save-settings", input => {
-    assertActive();
-    if (!record(input)) throw new Error("Expected language coach settings.");
-    const next = mergeSettings(settings, input);
-    saveSettings(ctx.dataDirectory, next);
-    Object.assign(settings, next);
-    const published: PublicSettings = publicSettings(settings);
-    ctx.events.emit("settings-changed", { ...published, ...coachProfile(settings) });
-    return { ...published, ...coachProfile(settings) };
-  });
-
-  const assessClip = ctx.handle("assess-pronunciation", async (input): Promise<AssessmentResult> => {
-    assertActive();
-    const clip = decodeClip(input);
-    const referenceText = readText(input, "referenceText");
-    const locale = readLocale(input, settings);
-    return judgeFor(settings, locale, options).assess(clip, referenceText, locale);
-  });
-
-  const getReferenceAudio = ctx.handle("get-reference-audio", async (input): Promise<ReferenceAudioResult> => {
-    assertActive();
-    const text = readText(input, "text");
-    const locale = readLocale(input, settings);
-    const cacheDirectory = path.join(ctx.dataDirectory, "reference-audio");
-    const voice = voiceFor(settings, locale);
-    const synthesized = await synthesizeReference({
-      subscriptionKey: settings.azureSpeechKey ?? "",
-      region: settings.azureRegion ?? "",
-      voice,
-      text,
-      locale,
-      cacheDirectory,
-      ...options.referenceTts,
-    });
-    if (synthesized.status !== "ok" || locale !== "zh-CN") return synthesized;
-    const pronunciation = pronunciationFor(text, locale);
-    if (pronunciation.status !== "ok") return synthesized;
-    return attachReferenceTimings(synthesized, {
-      text,
-      locale,
-      voice,
-      pronunciation: pronunciation.value,
-      cacheDirectory,
-      judge: referenceJudgeFor(settings, locale),
-      judgeClient: judgeFor(settings, locale, options),
-    });
-  });
-
-  const getLessonPairs = ctx.handle(LESSON_PAIRS_OPERATION, input => {
-    assertActive();
-    const language = normalizeTargetLanguage(record(input) ? input.language : undefined);
-    const contrast = record(input) ? input.contrast : undefined;
-    if (typeof contrast !== "string" || !isPronunciationContrast(language, contrast)) {
-      throw new Error("Expected a pronunciation contrast that matches the language.");
-    }
-    return generateLessonPairs(language, contrast);
-  });
-
-  const teacherInstructions = `${readAloudInstructions} ${pronunciationLessonInstructions}`;
-  let unregisterQuestions: () => void;
-  let registeredInstructions: (() => void) | undefined;
   try {
-    registeredInstructions = ctx.registerInstructions({ agents: ["teacher"], text: teacherInstructions });
-    const unregisterReadAloud = ctx.registerQuestionType(readAloudQuestionType(options, () => settings));
-    const unregisterLesson = ctx.registerQuestionType(pronunciationLessonDefinition);
-    unregisterQuestions = () => {
-      registeredInstructions!();
-      unregisterReadAloud();
-      unregisterLesson();
-    };
+    disposers.push(ctx.registerInstructions({ agents: ["teacher"], text: `${readAloudInstructions} ${pronunciationLessonInstructions}` }));
+    disposers.push(ctx.registerQuestionType(readAloudQuestionType(options, () => settings, reviews)));
+    disposers.push(ctx.registerQuestionType(pronunciationLessonDefinition));
+    if (reviews) registerSpokenReview(ctx, disposers, reviews, settings, options, now);
   } catch (error) {
-    registeredInstructions?.();
-    get();
-    getProfile();
-    save();
-    assessClip();
-    getReferenceAudio();
+    disposeAll();
     throw error;
   }
 
   return () => {
     if (disposed) return;
     disposed = true;
-    get();
-    getProfile();
-    save();
-    assessClip();
-    getReferenceAudio();
-    getLessonPairs();
-    unregisterQuestions();
+    disposeAll();
   };
 }
 

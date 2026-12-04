@@ -12,8 +12,9 @@ import { mapTonePerfectResponse } from "../src/toneperfect-judge.ts";
 import { parseHTML } from "linkedom";
 import type { ReadAloudAnswer, ReadAloudPayload, ReadAloudResult } from "../src/read-aloud-contract.ts";
 import { encodeWav16kMono } from "../src/wav-encoder.ts";
+import { azureAssessmentPayload } from "./support/azure-assessment.ts";
 import { mountReadAloudResult } from "../src/read-aloud-result-view.ts";
-import { compactSapiLabel, mapSapiSyllable, sapiPhonemeFromCompact, toneMarkedPinyin } from "../src/sapi-syllable.ts";
+import { compactSapiLabel, mapSapiSyllable, toneMarkedPinyin } from "../src/sapi-syllable.ts";
 
 const fixtureRoot = import.meta.dirname;
 function readAzureFixture(name: string): unknown {
@@ -55,8 +56,14 @@ function fixture(judged: AssessmentResult) {
       if (value.id === "read-aloud") definition = value;
       return () => { if (value.id === "read-aloud") definition = undefined; };
     },
+    registerProblemType() {
+      return () => {};
+    },
     registerInstructions(contribution: { agents: string[]; text: string }) {
       instructions.push(contribution);
+      return () => {};
+    },
+    registerTools() {
       return () => {};
     },
   } as unknown as PluginBackendContext, {
@@ -65,39 +72,7 @@ function fixture(judged: AssessmentResult) {
       region: "westus",
       fetch: async () => {
         // The stubbed judge seam: answer the short-audio request with the fixed assessment, or a failed status.
-        const unavailable = judged.status !== "ok";
-        const stub: unknown = unavailable ? { RecognitionStatus: "Mispronunciations" } : {
-          RecognitionStatus: "Success",
-          NBest: [{
-            // The documented shape: the SDK nests the scores under PronunciationAssessment.
-            // Azure's REST endpoint reports them flat, as the recorded fixtures show.
-            PronunciationAssessment: {
-              AccuracyScore: judged.scores.accuracy,
-              FluencyScore: judged.scores.fluency,
-              CompletenessScore: judged.scores.completeness,
-            },
-            Words: judged.words.map(word => ({
-              Word: word.word,
-              PronunciationAssessment: { AccuracyScore: word.score },
-              ErrorType: word.omitted ? "Omission" : "None",
-              Phonemes: [
-                ...(word.phonemes ?? []).map(phoneme => ({
-                  Phoneme: phoneme.phoneme,
-                  // The documented shape: the ranked alternatives sit under the phoneme's PronunciationAssessment.
-                  PronunciationAssessment: {
-                    AccuracyScore: phoneme.score,
-                    NBestPhonemes: phoneme.heard.map((heard, rank) => ({ Phoneme: heard, Score: 100 - rank * 10 })),
-                  },
-                })),
-                ...(word.syllables ?? []).map(syllable => ({
-                  Phoneme: sapiPhonemeFromCompact(syllable.syllable),
-                  PronunciationAssessment: { AccuracyScore: syllable.score },
-                })),
-              ],
-            })),
-          }],
-        };
-        return new Response(JSON.stringify(stub), { status: 200 });
+        return new Response(JSON.stringify(azureAssessmentPayload(judged)), { status: 200 });
       },
     } as never,
   });
@@ -126,12 +101,13 @@ test("activation registers the read-aloud question and the teacher instructions"
   assert.equal(f.definition.id, "read-aloud");
   assert.equal(f.definition.contractVersion, 1);
   assert.ok(f.definition.teach, "the teacher can pose the drill");
-  assert.equal(f.instructions.length, 1);
-  assert.match(f.instructions[0]!.text, /read.?aloud/i);
-  assert.match(f.instructions[0]!.text, /bundled dictionar/i);
-  assert.match(f.instructions[0]!.text, /pronunciation_lesson/i);
-  assert.match(f.instructions[0]!.text, /θ\/s|th-s/i);
-  assert.match(f.instructions[0]!.text, /tone-2-3/i);
+  const teacher = f.instructions.find(instruction => instruction.agents.includes("teacher"));
+  assert.match(teacher?.text ?? "", /read.?aloud/i);
+  assert.match(teacher?.text ?? "", /bundled dictionar/i);
+  assert.match(teacher?.text ?? "", /pronunciation_lesson/i);
+  assert.match(teacher?.text ?? "", /θ\/s|th-s/i);
+  assert.match(teacher?.text ?? "", /tone-2-3/i);
+  assert.ok(f.instructions.some(instruction => instruction.agents.includes("practice")), "practice gets spoken-review instructions");
   f.cleanup();
 });
 

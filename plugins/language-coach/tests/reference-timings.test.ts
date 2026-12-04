@@ -61,6 +61,8 @@ function backendFixture(dataDirectory: string, hosts: TimingsHosts = {}): Backen
       return () => handlers.delete(name);
     },
     registerQuestionType() { return () => {}; },
+    registerProblemType() { return () => {}; },
+    registerTools() { return () => {}; },
     registerInstructions() { return () => {}; },
   } as unknown as PluginBackendContext;
   const runtime: LanguageCoachBackendOptions = {};

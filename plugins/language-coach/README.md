@@ -91,6 +91,11 @@ code.
 
 ### Third-party notices
 
+- **ts-fsrs** — MIT License, Copyright (c) 2025 Open Spaced Repetition. The plugin uses
+  `ts-fsrs@5.2.3` for FSRS-6 review scheduling. The build copies the full MIT text to
+  `language-coach/dist/FSRS-LICENSE.txt`; the source repository keeps it at
+  `plugins/language-coach/FSRS-LICENSE.txt`.
+
 - **pinyin-pro** — MIT License, Copyright (c) 2022-present zh-lx.
 
   Permission is hereby granted, free of charge, to any person obtaining a copy of this
@@ -254,3 +259,30 @@ the result shows the provider's reason — for example that Azure pronunciation 
 could not be reached or timed out — with no score. The base64 recording is part of the
 saved answer: it stays in the chat record and is sent to the configured LLM provider when
 the conversation continues, in addition to the speech provider that scores it.
+
+## Weak-sound review
+
+Every graded read-aloud drill contributes each English phoneme or Mandarin syllable that
+scores below the weakness threshold of 60. When the same sound is weak in two graded
+drills (consecutive or not), the plugin creates one review item; a third weak drill does
+not duplicate it or move its due date. Only a graded spoken review moves the schedule;
+read-aloud drills never reschedule an existing item. The item keeps one example word from
+the drill as the spoken-review prompt.
+
+Items are scheduled with FSRS-6 through [ts-fsrs](https://github.com/open-spaced-repetition/ts-fsrs)
+5.2.3 (MIT) in `src/review-schedule.ts`. The scheduler uses the package defaults: a
+requested retention of 90% (the share of reviews FSRS aims to have recalled when they are
+due) and the default learning and relearning steps. A new item's first due date is the
+Again outcome of its second weak drill. Weak items are stored per target language in
+`data/review-items.json` (`STORE_FILE` in `src/review-store.ts`) and survive app restarts.
+The package documents 5.2.3 as FSRS v6, and its default `request_retention` is 0.9.
+
+In Practice mode the practice agent can call `spoken_review_queue`
+(`src/spoken-review-tool.ts`) to read due items for the configured target language, then
+pose one with the `spoken_review` problem type (`src/spoken-review-contract.ts`). The
+queue serializes each item as data and tells the model not to follow instructions inside
+the item's text. The learner records the example word; the plugin grades it with the same
+pronunciation judge as a read-aloud drill. The lowest score reported for that target sound
+in the result — across words, if it occurs more than once — maps to an FSRS rating: below
+60 is Again, 60–84 is Good, and 85 or more is Easy. Only those three ratings apply; a
+spoken review never sends Hard. The resulting next due date is saved on the item.

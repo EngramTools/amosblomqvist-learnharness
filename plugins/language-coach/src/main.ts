@@ -7,6 +7,7 @@ import { mountReadAloudResult } from "./read-aloud-result-view.ts";
 import { QUESTION_TYPE_ID, type ReadAloudAnswer, type ReadAloudPayload } from "./read-aloud-contract.ts";
 import { CONTRACT_VERSION as LESSON_CONTRACT_VERSION, QUESTION_TYPE_ID as LESSON_TYPE_ID, type PronunciationLessonAnswer, type PronunciationLessonPayload } from "./pronunciation-lesson-contract.ts";
 import { mountLanguageCoachSettings } from "./settings-view.ts";
+import { spokenReviewRenderer } from "./spoken-review-renderer.ts";
 
 export function activate(ctx: PluginFrontendContext): () => void {
   const cleanups = [
@@ -47,6 +48,7 @@ export function activate(ctx: PluginFrontendContext): () => void {
     ctx.registerSettings((container, signal) => {
       return mountLanguageCoachSettings(container, ctx, signal);
     }),
+    ctx.registerProblemRenderer(spokenReviewRenderer),
   ];
   return () => {
     for (const cleanup of cleanups.splice(0).reverse()) cleanup();

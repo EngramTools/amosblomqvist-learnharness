@@ -36,6 +36,9 @@ function fixture() {
       if (value.id === "read-aloud") renderer = value;
       return () => { if (value.id === "read-aloud") renderer = undefined; };
     },
+    registerProblemRenderer() {
+      return () => {};
+    },
     registerSettings() {
       return () => {};
     },
@@ -163,6 +166,15 @@ test("the editor adopts a retained recording and publishes it ready on mount", (
   const last = f.changes.at(-1);
   assert.equal(last?.status, "ready");
   assert.equal((last?.value as { recording?: string })?.recording, "Zm9v");
+  f.controller.abort();
+  f.handle.dispose();
+});
+
+test("a ready answer without a recording keeps the adopted clip", () => {
+  const f = editorFixture({ status: "ready", value: { recording: "Zm9v" } });
+  f.handle.update({ answer: { status: "ready", value: {} }, active: true });
+  assert.equal(f.button.textContent, "Record again", "the ready answer did not clear the existing clip");
+  assert.match(f.container.textContent ?? "", /The recording is ready/);
   f.controller.abort();
   f.handle.dispose();
 });
