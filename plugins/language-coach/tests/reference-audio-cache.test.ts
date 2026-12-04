@@ -12,11 +12,17 @@ import {
   writeCachedReferenceAudio,
   type ReferenceAudioIdentity,
 } from "../src/reference-audio-cache.ts";
+import { REFERENCE_OUTPUT_FORMAT } from "../src/reference-tts.ts";
 
 const directories: string[] = [];
 after(() => { for (const directory of directories) fs.rmSync(directory, { recursive: true, force: true }); });
 
-const BASE: ReferenceAudioIdentity = { voice: "zh-CN-YunxiNeural", text: "你好", pronunciation: "ni 3 hao 3" };
+const BASE: ReferenceAudioIdentity = {
+  voice: "zh-CN-YunxiNeural",
+  text: "你好",
+  pronunciation: "ni 3 hao 3",
+  outputFormat: REFERENCE_OUTPUT_FORMAT,
+};
 
 const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const CACHE_MODULE = new URL("../src/reference-audio-cache.ts", import.meta.url).href;
@@ -98,21 +104,26 @@ async function playRound(contenders: Contender[], lock: string, round: number, a
   return counts.reduce((violations, count) => violations + Number(count), 0);
 }
 
-test("the cache key changes with the voice, the text and the pronunciation, each on its own", () => {
+test("the cache key changes with the voice, the text, the pronunciation and the output format, each on its own", () => {
   const keys = [
     referenceAudioKey(BASE),
     referenceAudioKey({ ...BASE, voice: "zh-CN-XiaoxiaoNeural" }),
     referenceAudioKey({ ...BASE, text: "你号" }),
     referenceAudioKey({ ...BASE, pronunciation: "ni3 hao3" }),
+    referenceAudioKey({ ...BASE, outputFormat: "audio-24khz-48kbitrate-mono-mp3" }),
   ];
   assert.equal(new Set(keys).size, keys.length);
   assert.equal(referenceAudioKey({ ...BASE }), keys[0]);
 });
 
 test("the cache key cannot be forged by moving text between the fields", () => {
+  const withFormat = (identity: Omit<ReferenceAudioIdentity, "outputFormat">) => ({
+    ...identity,
+    outputFormat: REFERENCE_OUTPUT_FORMAT,
+  });
   assert.notEqual(
-    referenceAudioKey({ voice: "a", text: "bc", pronunciation: "d" }),
-    referenceAudioKey({ voice: "ab", text: "c", pronunciation: "d" }),
+    referenceAudioKey(withFormat({ voice: "a", text: "bc", pronunciation: "d" })),
+    referenceAudioKey(withFormat({ voice: "ab", text: "c", pronunciation: "d" })),
   );
 });
 
@@ -120,11 +131,11 @@ test("audio cached for one identity is a miss for an identity differing only in 
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "language-coach-cache-"));
   directories.push(directory);
   await writeCachedReferenceAudio({
-    directory, key: referenceAudioKey(BASE), audio: new Uint8Array([1, 2, 3]), contentType: "audio/mpeg",
+    directory, key: referenceAudioKey(BASE), audio: new Uint8Array([1, 2, 3]), contentType: "audio/wav",
   });
 
   assert.deepEqual(readCachedReferenceAudio(directory, referenceAudioKey(BASE)), {
-    audio: new Uint8Array([1, 2, 3]), contentType: "audio/mpeg",
+    audio: new Uint8Array([1, 2, 3]), contentType: "audio/wav",
   });
   for (const changed of [{ voice: "zh-CN-XiaoxiaoNeural" }, { text: "你号" }, { pronunciation: "ni3 hao3" }]) {
     assert.equal(readCachedReferenceAudio(directory, referenceAudioKey({ ...BASE, ...changed })), undefined);

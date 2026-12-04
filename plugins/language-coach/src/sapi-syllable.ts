@@ -40,9 +40,20 @@ export function toneMarkedPinyin(compact: string): string {
   return convert(`${pinyinBase(label.slice(0, -1))}${tone}`, { format: "numToSymbol" });
 }
 
+function readFiniteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function timingFromTicks(phoneme: Entry): { start?: number; end?: number } {
+  const offset = readFiniteNumber(phoneme.Offset);
+  const duration = readFiniteNumber(phoneme.Duration);
+  if (offset === undefined || duration === undefined) return {};
+  return { start: offset / 1e7, end: (offset + duration) / 1e7 };
+}
+
 export function mapSapiSyllable(phoneme: Entry, readScore: (entry: Entry) => number): SyllableAssessment | undefined {
   const label = typeof phoneme.Phoneme === "string" ? phoneme.Phoneme : "";
   const compact = compactSapiLabel(label);
   if (!compact) return undefined;
-  return { syllable: compact, pinyin: toneMarkedPinyin(compact), score: readScore(phoneme) };
+  return { syllable: compact, pinyin: toneMarkedPinyin(compact), score: readScore(phoneme), ...timingFromTicks(phoneme) };
 }

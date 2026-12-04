@@ -16,7 +16,8 @@ type CacheDirectory = string;
 /** The SHA-256 hex key of one cached reference audio. */
 type CacheKey = string;
 
-export type ReferenceAudioIdentity = { voice: string; text: string; pronunciation: string };
+export type ReferenceAudioIdentity = { voice: string; text: string; pronunciation: string; outputFormat: string };
+export const REFERENCE_AUDIO_FILE_EXTENSION = "wav";
 export type CachedReferenceAudio = { audio: Uint8Array; contentType: string };
 
 type CacheEntry = { key: CacheKey; contentType: string };
@@ -30,12 +31,23 @@ type StoreReferenceAudio = {
 
 export function referenceAudioKey(identity: ReferenceAudioIdentity): string {
   return createHash("sha256")
-    .update(JSON.stringify([identity.voice, identity.text, identity.pronunciation]))
+    .update(JSON.stringify([identity.voice, identity.text, identity.pronunciation, identity.outputFormat]))
     .digest("hex");
 }
 
 function audioFile(directory: CacheDirectory, key: CacheKey): string {
-  return path.join(directory, `${key}.mp3`);
+  return path.join(directory, `${key}.${REFERENCE_AUDIO_FILE_EXTENSION}`);
+}
+
+/** Judge-specific syllable-timing sidecar beside a cached reference clip. */
+export function referenceTimingsFile(directory: CacheDirectory, key: CacheKey, judge: string): string {
+  return path.join(directory, `${key}.${judge}.timings.json`);
+}
+
+function removeTimingsSidecars(directory: CacheDirectory, key: CacheKey): void {
+  for (const name of fs.readdirSync(directory)) {
+    if (name.startsWith(`${key}.`) && name.endsWith(".timings.json")) fs.rmSync(path.join(directory, name), { force: true });
+  }
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -221,9 +233,14 @@ export async function acquireIndexLock(directory: CacheDirectory): Promise<() =>
 
 /** Audio without an index entry is unreachable, so it is removed instead of lingering. */
 function pruneOrphanAudio(directory: CacheDirectory, entries: CacheEntry[]): void {
-  const known = new Set(entries.map(entry => `${entry.key}.mp3`));
+  const extension = REFERENCE_AUDIO_FILE_EXTENSION;
+  const known = new Set(entries.map(entry => `${entry.key}.${extension}`));
   for (const name of fs.readdirSync(directory)) {
-    if (name.endsWith(".mp3") && !known.has(name)) fs.rmSync(path.join(directory, name), { force: true });
+    if (name.endsWith(`.${extension}`) && !known.has(name)) {
+      const key = name.slice(0, -extension.length - 1);
+      fs.rmSync(path.join(directory, name), { force: true });
+      removeTimingsSidecars(directory, key);
+    }
   }
 }
 
@@ -248,7 +265,10 @@ export async function writeCachedReferenceAudio(store: StoreReferenceAudio): Pro
     writeAudio(store.directory, store.key, store.audio);
     entries.push({ key: store.key, contentType: store.contentType });
     const evicted = entries.splice(0, Math.max(0, entries.length - cacheLimit(store.maxEntries)));
-    for (const entry of evicted) fs.rmSync(audioFile(store.directory, entry.key), { force: true });
+    for (const entry of evicted) {
+      fs.rmSync(audioFile(store.directory, entry.key), { force: true });
+      removeTimingsSidecars(store.directory, entry.key);
+    }
     writeIndex(store.directory, entries);
     pruneOrphanAudio(store.directory, entries);
   } finally {

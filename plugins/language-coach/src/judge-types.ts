@@ -31,7 +31,13 @@ export type SyllableAssessment = {
   initial?: SyllableUnitAssessment;
   final?: SyllableUnitAssessment;
   tone?: SyllableUnitAssessment;
+  /** Seconds from the clip start when the provider reports boundaries. */
+  start?: number;
+  end?: number;
 };
+
+/** One syllable boundary in seconds from the clip start. */
+export type SyllableTiming = { start: number; end: number };
 
 export type WordAssessment = {
   word: string;

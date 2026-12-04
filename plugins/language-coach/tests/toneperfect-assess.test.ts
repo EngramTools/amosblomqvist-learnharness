@@ -88,6 +88,8 @@ test("the live 你好 fixture maps each syllable initial, final and tone with it
       syllable: "你",
       pinyin: "ni3",
       score: 65.6,
+      start: 0.02,
+      end: 0.224,
       initial: { expected: "n", heard: "l", score: 65.6, decision: "uncertain" },
       final: { expected: "i", heard: "i", score: 94.2, decision: "no_correction" },
       tone: { expected: 3, heard: 3, score: 92.8, decision: "no_correction" },
@@ -96,6 +98,8 @@ test("the live 你好 fixture maps each syllable initial, final and tone with it
       syllable: "好",
       pinyin: "hao3",
       score: 83,
+      start: 0.224,
+      end: 0.661,
       initial: { expected: "h", heard: "h", score: 83, decision: "no_correction" },
       final: { expected: "ao", heard: "ao", score: 92.3, decision: "no_correction" },
       tone: { expected: 3, heard: 3, score: 95.2, decision: "no_correction" },
@@ -180,4 +184,36 @@ test("the provider decision is mapped as-is even when the raw score is low", asy
   const ok = assertOk(result);
   assert.equal(ok.syllables?.[0]?.initial?.score, 10);
   assert.equal(ok.syllables?.[0]?.initial?.decision, "no_correction");
+});
+
+test("a syllable spans the earliest phone start to the latest phone end, whatever the phone order", async () => {
+  const { result } = await assessVia((_request, response) => sendJson(response, 200, {
+    assessable: true,
+    scores: { pronunciation: 70, integrity: 100 },
+    words: [{
+      word: "你",
+      pinyin: "ni3",
+      score: 70,
+      phones: [
+        { dimension: "initial", expected: "n", heard: "n", score: 70, decision: "no_correction", start: 0.1, end: 0.15 },
+        { dimension: "final", expected: "i", heard: "i", score: 70, decision: "no_correction", start: 0.02, end: 0.3 },
+        { dimension: "tone", expected: 3, heard: 3, score: 70, decision: "no_correction", start: 0.15, end: 0.2 },
+      ],
+    }],
+  }));
+  const syllable = assertOk(result).syllables?.[0];
+  assert.equal(syllable?.start, 0.02);
+  assert.equal(syllable?.end, 0.3);
+});
+
+test("a syllable without phones has no start or end", async () => {
+  const { result } = await assessVia((_request, response) => sendJson(response, 200, {
+    assessable: true,
+    scores: { pronunciation: 70, integrity: 100 },
+    words: [{ word: "你", pinyin: "ni3", score: 70, phones: [] }],
+  }));
+  const syllable = assertOk(result).syllables?.[0];
+  assert.ok(syllable);
+  assert.equal("start" in syllable, false);
+  assert.equal("end" in syllable, false);
 });
