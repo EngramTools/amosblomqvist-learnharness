@@ -135,8 +135,8 @@ test("assess omits prosody and maps zh-CN syllables with pinyin", async () => {
   }, { locale: "zh-CN", referenceText: "你好", region: "eastasia" });
   const ok = assertOk(result);
   const syllables = [
-    { syllable: "ni3", pinyin: "nǐ", score: 90 },
-    { syllable: "hao3", pinyin: "hǎo", score: 92 },
+    { syllable: "ni3", pinyin: "nǐ", score: 90, start: 0.05, end: 0.30 },
+    { syllable: "hao3", pinyin: "hǎo", score: 92, start: 0.31, end: 0.78 },
   ];
   assert.deepEqual(ok.syllables, syllables);
   assert.deepEqual(ok.words, [{ word: "你好", score: 95, syllables }]);

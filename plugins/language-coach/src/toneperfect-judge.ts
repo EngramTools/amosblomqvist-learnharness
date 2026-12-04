@@ -88,13 +88,28 @@ function applyUnit(syllable: SyllableAssessment, phone: Entry): void {
   syllable[dimension] = mapUnit(phone);
 }
 
+function syllableTimeBounds(phones: Entry[]): { start?: number; end?: number } {
+  let start = Number.POSITIVE_INFINITY;
+  let end = Number.NEGATIVE_INFINITY;
+  for (const phone of phones) {
+    const phoneStart = readNumber(phone.start);
+    const phoneEnd = readNumber(phone.end);
+    if (phoneStart !== undefined) start = Math.min(start, phoneStart);
+    if (phoneEnd !== undefined) end = Math.max(end, phoneEnd);
+  }
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return {};
+  return { start, end };
+}
+
 function mapSyllable(word: Entry): SyllableAssessment {
+  const phoneRows = records(word.phones);
   const syllable: SyllableAssessment = {
     syllable: text(word.word),
     pinyin: text(word.pinyin),
     score: requiredScore(word.score),
+    ...syllableTimeBounds(phoneRows),
   };
-  for (const phone of records(word.phones)) applyUnit(syllable, phone);
+  for (const phone of phoneRows) applyUnit(syllable, phone);
   return syllable;
 }
 

@@ -14,6 +14,8 @@ import {
   type ReferenceAudioResult,
   type ReferenceTtsRuntime,
 } from "./reference-tts.ts";
+import { attachReferenceTimings, referenceJudgeFor } from "./reference-timings.ts";
+import { pronunciationFor } from "./pronunciation.ts";
 import { normalizeVoice } from "./voice-config.ts";
 import {
   loadSettings,
@@ -175,14 +177,28 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
     assertActive();
     const text = readText(input, "text");
     const locale = readLocale(input, settings);
-    return synthesizeReference({
+    const cacheDirectory = path.join(ctx.dataDirectory, "reference-audio");
+    const voice = voiceFor(settings, locale);
+    const synthesized = await synthesizeReference({
       subscriptionKey: settings.azureSpeechKey ?? "",
       region: settings.azureRegion ?? "",
-      voice: voiceFor(settings, locale),
+      voice,
       text,
       locale,
-      cacheDirectory: path.join(ctx.dataDirectory, "reference-audio"),
+      cacheDirectory,
       ...options.referenceTts,
+    });
+    if (synthesized.status !== "ok" || locale !== "zh-CN") return synthesized;
+    const pronunciation = pronunciationFor(text, locale);
+    if (pronunciation.status !== "ok") return synthesized;
+    return attachReferenceTimings(synthesized, {
+      text,
+      locale,
+      voice,
+      pronunciation: pronunciation.value,
+      cacheDirectory,
+      judge: referenceJudgeFor(settings, locale),
+      judgeClient: judgeFor(settings, locale, options),
     });
   });
 

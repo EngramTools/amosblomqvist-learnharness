@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readReferenceAudio } from "../src/reference-audio-player.ts";
 
-const OK = { status: "ok", audioBase64: "AAEC", contentType: "audio/mpeg", voice: "zh-CN-YunxiNeural", cached: false };
+const OK = { status: "ok", audioBase64: "AAEC", contentType: "audio/wav", voice: "zh-CN-YunxiNeural", cached: false };
 
 test("a complete ok reply is read field for field, dropping unknown fields", () => {
   assert.deepEqual(readReferenceAudio({ ...OK, extra: "ignored" }), OK);
