@@ -1,38 +1,68 @@
 import type { PitchOverlay } from "./read-aloud-contract.ts";
 
 /** Small per-syllable pitch charts; geometry kept tiny so the card stays readable. */
+const SVG_NS = "http://www.w3.org/2000/svg";
 const SVG_WIDTH = 160;
 const SVG_HEIGHT = 60;
 const SEMITONE_RANGE = 12;
 
-function pointsAttribute(curve: (number | null)[]): string | undefined {
-  const voiced = curve
-    .map((value, index) => value === null ? null : { x: (index + 0.5) * (SVG_WIDTH / curve.length), y: SVG_HEIGHT / 2 - value * (SVG_HEIGHT / 2 / SEMITONE_RANGE) })
-    .filter((point): point is { x: number; y: number } => point !== null);
-  if (voiced.length === 0) return undefined;
-  // A null gap ends one polyline and the next voiced frame starts a new one, so gaps never draw a line.
-  const runs: { x: number; y: number }[][] = [[]];
-  let previous: number | undefined;
-  for (const point of voiced) {
-    if (previous !== undefined && point.x - previous > SVG_WIDTH / curve.length + 0.01) runs.push([]);
-    runs.at(-1)!.push(point);
-    previous = point.x;
+type Point = { x: number; y: number };
+
+/**
+ * The voiced frames of a curve, one run per stretch of consecutive voiced frames: a null frame
+ * ends the run, so no line is ever drawn across an unvoiced gap.
+ */
+function voicedRuns(curve: (number | null)[]): Point[][] {
+  const step = curve.length > 0 ? SVG_WIDTH / curve.length : 0;
+  const runs: Point[][] = [];
+  let lastVoiced = -2;
+  for (const [index, value] of curve.entries()) {
+    if (value === null) continue;
+    const point: Point = { x: (index + 0.5) * step, y: SVG_HEIGHT / 2 - value * (SVG_HEIGHT / 2 / SEMITONE_RANGE) };
+    const run = runs.at(-1);
+    if (run && lastVoiced === index - 1) run.push(point);
+    else runs.push([point]);
+    lastVoiced = index;
   }
-  return runs
-    .filter(run => run.length > 1 || runs.length === 1)
-    .map(run => run.map(point => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(" "))
-    .join(" ");
+  return runs;
 }
 
-function polyline(document: Document, curve: (number | null)[], className: string): SVGElement | undefined {
-  const points = pointsAttribute(curve);
-  if (points === undefined) return undefined;
-  const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-  line.setAttribute("class", className);
-  line.setAttribute("points", points);
-  line.setAttribute("fill", "none");
-  line.setAttribute("stroke-width", "2");
+/** One visible segment per voiced run: a line for a run of frames, a dot for a lone frame. */
+function runSegment(document: Document, run: Point[]): SVGElement {
+  const first = run[0]!;
+  if (run.length === 1) {
+    const dot = document.createElementNS(SVG_NS, "circle");
+    dot.setAttribute("cx", first.x.toFixed(1));
+    dot.setAttribute("cy", first.y.toFixed(1));
+    dot.setAttribute("r", "2");
+    return dot;
+  }
+  const line = document.createElementNS(SVG_NS, "polyline");
+  line.setAttribute("points", run.map(point => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(" "));
   return line;
+}
+
+/** The curve's segments, grouped so the whole curve keeps one themed class. */
+function curveGroup(document: Document, curve: (number | null)[], className: string): SVGElement | undefined {
+  const runs = voicedRuns(curve);
+  if (runs.length === 0) return undefined;
+  const group = document.createElementNS(SVG_NS, "g");
+  group.setAttribute("class", className);
+  group.setAttribute("fill", "none");
+  group.setAttribute("stroke-width", "2");
+  group.setAttribute("stroke-linecap", "round");
+  for (const run of runs) group.append(runSegment(document, run));
+  return group;
+}
+
+/** The silence message is a positioned SVG text: a bare text node renders nothing. */
+function silenceText(document: Document): SVGElement {
+  const text = document.createElementNS(SVG_NS, "text");
+  text.setAttribute("x", "4");
+  text.setAttribute("y", String(SVG_HEIGHT / 2));
+  text.setAttribute("font-size", "8");
+  text.textContent = "no pitch detected";
+  return text;
 }
 
 function chartLabel(document: Document, label: string): HTMLElement {
@@ -42,19 +72,21 @@ function chartLabel(document: Document, label: string): HTMLElement {
 }
 
 function chartSvg(document: Document, learner: (number | null)[], reference?: (number | null)[]): SVGElement {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("viewBox", `0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`);
   svg.setAttribute("class", "lh-coach-pitch__svg");
-  const voiced = learner.some(value => value !== null) || (reference ?? []).some(value => value !== null);
-  if (!voiced) {
-    svg.append(document.createTextNode("no pitch detected"));
+  // The learner decides the message: a voiced reference never hides a silent learner.
+  if (!learner.some(value => value !== null)) {
+    svg.append(silenceText(document));
+    const referenceLine = reference === undefined ? undefined : curveGroup(document, reference, "lh-coach-pitch__reference");
+    if (referenceLine) svg.append(referenceLine);
     return svg;
   }
   if (reference !== undefined) {
-    const line = polyline(document, reference, "lh-coach-pitch__reference");
+    const line = curveGroup(document, reference, "lh-coach-pitch__reference");
     if (line) svg.append(line);
   }
-  const line = polyline(document, learner, "lh-coach-pitch__learner");
+  const line = curveGroup(document, learner, "lh-coach-pitch__learner");
   if (line) svg.append(line);
   return svg;
 }

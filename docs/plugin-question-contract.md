@@ -172,6 +172,13 @@ aborts its signal and fences save: no learner answer saves for that attempt. The
 waits for actual callback settlement, not an abort-race wrapper. Cancellation is cooperative;
 plugins own deadlines/cleanup, with no hard host timeout/process termination.
 
+A plugin's `gradeAnswer` may make its own requests while grading — for example synthesizing a
+reference clip with Azure Speech TTS before comparing the recording against it. Those requests
+belong to the same grading call: they run under the grading signal, so Stop settles them
+instead of waiting for the network, and a plugin without the credentials never sends the
+request. Whatever such a step produces is the plugin's own saved JSON, so it reaches the card
+only as fields the plugin returns.
+
 There is no automatic plugin-answer 409 retry. Explicit pre-save retry may rerun grading;
 no across-crash exactly-once guarantee or rollback of external side effects is promised.
 Lost acknowledgment requires canonical reconciliation, not a guessed new submission.

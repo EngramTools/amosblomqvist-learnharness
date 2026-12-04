@@ -7,6 +7,8 @@ import type { ServerResponse } from "node:http";
 import type { PluginBackendContext, PluginQuestionGradingContext, PluginQuestionTypeDefinition } from "learnharness-plugin-api";
 import { activate, type LanguageCoachBackendOptions } from "../src/backend.ts";
 import { mountReadAloudResult } from "../src/read-aloud-result-view.ts";
+import { acceptTimings, alignedSyllableTimings } from "../src/read-aloud-pitch.ts";
+import type { AssessmentResult } from "../src/judge-types.ts";
 import type { ReadAloudResult } from "../src/read-aloud-contract.ts";
 import type { ReadAloudAnswer, ReadAloudPayload } from "../src/read-aloud-contract.ts";
 import { encodeWav16kMono } from "../src/wav-encoder.ts";
@@ -57,7 +59,7 @@ type Hosts = {
   /** Which fixture the zh-CN judge returns for every assessment, learner and reference alike. */
   judge: "toneperfect" | "azure";
   /** The TTS stub's behaviour for the reference clip request. */
-  referenceTts: { status: number } | "missing-key";
+  referenceTts: { status: number; body?: "malformed" | "stall" } | "missing-key";
   /** Overrides the judge's fixture body (a mutated fixture copy). */
   judgeBody?: unknown;
   /** The reference assessment (the judge's second call) fails instead of returning the fixture. */
@@ -66,7 +68,17 @@ type Hosts = {
   judgeUnavailable?: true;
 };
 
-function backendFixture(dataDirectory: string, hosts: Hosts): { grade: Grade; call: (name: string, input?: unknown) => Promise<unknown>; cleanup: () => void } {
+function backendFixture(dataDirectory: string, hosts: Hosts): {
+  grade: Grade;
+  call: (name: string, input?: unknown) => Promise<unknown>;
+  cleanup: () => void;
+  /** How many reference TTS requests the stub has seen. */
+  ttsRequests: () => number;
+  /** The signal of the last reference TTS request. */
+  ttsSignal: () => AbortSignal | undefined;
+  /** Resolves once the reference TTS request is in flight. */
+  ttsStarted: Promise<void>;
+} {
   const handlers = new Map<string, (input: unknown) => unknown | Promise<unknown>>();
   const ctx = {
     dataDirectory,
@@ -86,6 +98,9 @@ function backendFixture(dataDirectory: string, hosts: Hosts): { grade: Grade; ca
   } as unknown as PluginBackendContext;
   let definition: PluginQuestionTypeDefinition | undefined;
   const runtime: LanguageCoachBackendOptions = {};
+  let ttsRequests = 0;
+  let ttsSignal: AbortSignal | undefined;
+  const ttsStarted = Promise.withResolvers<void>();
   const judgeBody = hosts.judgeBody ?? (hosts.judge === "toneperfect" ? readFixture("toneperfect-zh-cn.json") : readFixture("azure-zh-cn.json"));
   // The learner is assessed first; the reference assessment is the judge's second call.
   let judgeCalls = 0;
@@ -100,10 +115,22 @@ function backendFixture(dataDirectory: string, hosts: Hosts): { grade: Grade; ca
     runtime.judge = { fetch: judgeRespond } as never;
   }
   if (hosts.referenceTts !== "missing-key") {
-    const { status } = hosts.referenceTts;
+    const { status, body } = hosts.referenceTts;
     runtime.referenceTts = {
       endpointBase: "http://127.0.0.1:1",
-      fetch: async () => new Response(status < 300 ? Buffer.from(REFERENCE_WAV) : "failed", { status, ...(status < 300 ? { headers: { "content-type": "audio/wav" } } : {}) }),
+      fetch: async (_input: unknown, init?: { signal?: AbortSignal }) => {
+        ttsRequests += 1;
+        ttsSignal = init?.signal;
+        ttsStarted.resolve();
+        // A stalled request only settles when its own signal aborts.
+        if (body === "stall") {
+          const stalled = Promise.withResolvers<Response>();
+          init?.signal?.addEventListener("abort", () => stalled.reject(new Error("aborted")), { once: true });
+          return await stalled.promise;
+        }
+        const audio = body === "malformed" ? Buffer.from("not a wav file") : Buffer.from(REFERENCE_WAV);
+        return new Response(status < 300 ? audio : "failed", { status, ...(status < 300 ? { headers: { "content-type": "audio/wav" } } : {}) });
+      },
     } as never;
   }
   const cleanup = activate(ctx, runtime);
@@ -116,10 +143,13 @@ function backendFixture(dataDirectory: string, hosts: Hosts): { grade: Grade; ca
       return handler(input);
     },
     cleanup,
+    ttsRequests: () => ttsRequests,
+    ttsSignal: () => ttsSignal,
+    ttsStarted: ttsStarted.promise,
   };
 }
 
-function gradingContext(payload: ReadAloudPayload, recording: string): PluginQuestionGradingContext<ReadAloudPayload, ReadAloudAnswer> {
+function gradingContext(payload: ReadAloudPayload, recording: string, signal: AbortSignal = new AbortController().signal): PluginQuestionGradingContext<ReadAloudPayload, ReadAloudAnswer> {
   return {
     chatId: "chat-fixture",
     questionId: "question-fixture",
@@ -127,15 +157,15 @@ function gradingContext(payload: ReadAloudPayload, recording: string): PluginQue
     contractVersion: 1,
     input: { type: "check", nodeId: "node-fixture", question: "Read this aloud.", payload },
     answer: { recording },
-    signal: new AbortController().signal,
+    signal,
   };
 }
 
 /** A zh-CN grade of 你好 with the saved settings, through the registered gradeAnswer. */
-async function gradeZh(hosts: Hosts, settings: Record<string, unknown>, recording: Uint8Array = learnerWav()): Promise<ReadAloudResult> {
+async function gradeZh(hosts: Hosts, settings: Record<string, unknown>, recording: Uint8Array = learnerWav(), text = "你好"): Promise<ReadAloudResult> {
   const backend = backendFixture(tempDirectory(), hosts);
   await backend.call("save-settings", { key: "azure-key", region: "westus", targetLanguage: "zh-CN", ...settings });
-  return backend.grade(gradingContext({ text: "你好", language: "zh-CN" }, Buffer.from(recording).toString("base64")));
+  return backend.grade(gradingContext({ text, language: "zh-CN" }, Buffer.from(recording).toString("base64")));
 }
 
 const TONEP = { judge: "toneperfect", referenceTts: { status: 200 } } as const;
@@ -158,6 +188,13 @@ function azureWithoutOffsets(): unknown {
     delete phoneme.Offset;
     delete phoneme.Duration;
   }
+  return body;
+}
+
+/** A judge answer with no spoken word at all, so the assessment carries no syllable. */
+function azureWithoutWords(): unknown {
+  const body = structuredClone(readFixture("azure-zh-cn.json")) as { NBest: { Words: unknown[] }[] };
+  body.NBest[0]!.Words = [];
   return body;
 }
 
@@ -202,7 +239,7 @@ for (const { name, hosts, settings } of REFERENCE_MISSING_CASES) {
     assert.equal(result.pitch?.mode, "syllables");
     if (result.pitch?.mode !== "syllables") return;
     assert.ok(result.pitch.syllables.every(syllable => !("reference" in syllable)), "no reference key");
-    assert.ok(result.pitch.syllables.every(syllable => syllable.learner.length > 0 || true));
+    assert.ok(result.pitch.syllables.every(syllable => syllable.learner.length > 0), "the learner curves survive without a reference");
   });
 }
 
@@ -230,7 +267,8 @@ test("a non-PCM clip saves an unavailable overlay with unchanged word scores", a
   assert.equal(result.pitch?.mode, "unavailable");
   if (result.pitch?.mode !== "unavailable") return;
   assert.ok(result.pitch.reason.length > 0);
-  assert.ok(result.words.every(word => word.score !== undefined), "the word scores are unchanged");
+  const baseline = assertOk(await gradeZh(TONEP, { tonePerfectKey: "tp-key" }));
+  assert.deepEqual(result.words, baseline.words, "the word scores are unchanged");
 });
 
 test("an unavailable judge saves the existing unavailable result with no pitch", async () => {
@@ -276,4 +314,114 @@ test("an unavailable overlay renders its reason as a note", async () => {
   const { container } = mountResult(result);
   const note = container.querySelector(".lh-coach-pitch__note");
   assert.ok(note, "the reason is rendered as a note");
+});
+
+test("a silent learner with a voiced reference still shows 'no pitch detected'", async () => {
+  const result = assertOk(await gradeZh(TONEP, { tonePerfectKey: "tp-key" }, encodeWav16kMono(new Float32Array(16_000), 16_000)));
+  const { container } = mountResult(result);
+  const message = container.querySelector("svg text");
+  assert.ok(message, "the silence message is a positioned svg text element");
+  assert.match(message.textContent ?? "", /no pitch detected/);
+  assert.equal(container.querySelectorAll(".lh-coach-pitch__learner").length, 0, "a silent learner draws no learner line");
+});
+
+test("an undecodable reference clip keeps the learner curves", async () => {
+  const result = assertOk(await gradeZh({ judge: "toneperfect", referenceTts: { status: 200, body: "malformed" } }, { tonePerfectKey: "tp-key" }));
+  assert.equal(result.pitch?.mode, "syllables");
+  if (result.pitch?.mode !== "syllables") return;
+  assert.ok(result.pitch.syllables.every(syllable => syllable.learner.length > 0), "the learner curves survive");
+  assert.ok(result.pitch.syllables.every(syllable => !("reference" in syllable)), "the undecodable reference is dropped");
+});
+
+test("stopping grading aborts the stalled reference request", { timeout: 5_000 }, async () => {
+  const controller = new AbortController();
+  const backend = backendFixture(tempDirectory(), { judge: "toneperfect", referenceTts: { status: 200, body: "stall" } });
+  await backend.call("save-settings", { key: "azure-key", region: "westus", targetLanguage: "zh-CN", tonePerfectKey: "tp-key" });
+  const pending = backend.grade(gradingContext({ text: "你好", language: "zh-CN" }, Buffer.from(learnerWav()).toString("base64"), controller.signal));
+  await backend.ttsStarted;
+  controller.abort();
+  assert.ok(backend.ttsSignal()?.aborted, "the reference request carries the grading signal");
+  const result = await pending;
+  assert.equal(result.status, "ok", "the grading settles once the reference request is aborted");
+});
+
+test("text without dictionary pinyin has no syllable timings", () => {
+  const assessment = { status: "ok", words: [], syllables: [], scores: { accuracy: 1 } } as AssessmentResult;
+  assert.equal(alignedSyllableTimings(assessment, "!!!", "zh-CN"), null);
+  assert.equal(acceptTimings([], "!!!", "zh-CN"), null);
+});
+
+test("a drill without dictionary pinyin saves a phrase overlay", async () => {
+  const result = assertOk(await gradeZh({ judge: "azure", referenceTts: { status: 500 }, judgeBody: azureWithoutWords() }, {}, learnerWav(), "!!!"));
+  assert.equal(result.pitch?.mode, "phrase");
+  if (result.pitch?.mode !== "phrase") return;
+  assert.ok(result.pitch.learner.length > 0, "the phrase overlay keeps the learner curve");
+});
+
+test("a null gap and an isolated frame render as separate visible segments", async () => {
+  const result = {
+    status: "ok",
+    version: 1,
+    words: [],
+    pitch: { mode: "syllables", syllables: [{ pinyin: "nǐ", learner: [1, 2, null, null, -1] }] },
+  } as unknown as ReadAloudResult;
+  const { container } = mountResult(result);
+  const group = container.querySelector(".lh-coach-pitch__learner");
+  assert.ok(group, "the learner curve is drawn");
+  const segments = Array.from(group.children);
+  assert.equal(segments.length, 2, "each voiced run is its own segment");
+  const lines = segments.filter(segment => segment.hasAttribute("points"));
+  const dots = segments.filter(segment => segment.hasAttribute("r"));
+  assert.equal(lines.length, 1, "the voiced run before the gap is one line");
+  assert.equal((lines[0]!.getAttribute("points") ?? "").split(" ").length, 2, "the line stops at the gap");
+  assert.equal(dots.length, 1, "the isolated frame is drawn");
+  assert.ok(Number(dots[0]!.getAttribute("r")) > 0, "the isolated frame is visible");
+});
+
+test("a reference-missing result renders learner charts without reference lines", async () => {
+  const result = assertOk(await gradeZh({ judge: "toneperfect", referenceTts: { status: 500 } }, { tonePerfectKey: "tp-key" }));
+  const { container } = mountResult(result);
+  assert.equal(container.querySelectorAll(".lh-coach-pitch__chart").length, 2);
+  assert.equal(container.querySelectorAll(".lh-coach-pitch__learner").length, 2);
+  assert.equal(container.querySelectorAll(".lh-coach-pitch__reference").length, 0);
+});
+
+test("the Azure result renders a learner and a reference line per syllable", async () => {
+  const result = assertOk(await gradeZh({ judge: "azure", referenceTts: { status: 200 } }, {}));
+  const { container } = mountResult(result);
+  assert.equal(container.querySelectorAll(".lh-coach-pitch__chart").length, 2);
+  assert.equal(container.querySelectorAll(".lh-coach-pitch__learner").length, 2);
+  assert.equal(container.querySelectorAll(".lh-coach-pitch__reference").length, 2);
+});
+
+test("a learner-only phrase result renders one chart with one learner line", async () => {
+  const result = assertOk(await gradeZh({ judge: "toneperfect", referenceTts: { status: 500 }, judgeBody: withoutTimings("toneperfect-zh-cn.json") }, { tonePerfectKey: "tp-key" }));
+  const { container } = mountResult(result);
+  assert.equal(container.querySelectorAll(".lh-coach-pitch__chart svg").length, 1);
+  assert.equal(container.querySelectorAll(".lh-coach-pitch__learner").length, 1);
+  assert.equal(container.querySelectorAll(".lh-coach-pitch__reference").length, 0);
+});
+
+test("an unavailable judge result renders no pitch charts", async () => {
+  const result = await gradeZh({ judge: "azure", referenceTts: { status: 200 }, judgeUnavailable: true }, {});
+  const { container } = mountResult(result);
+  assert.equal(container.querySelectorAll(".lh-coach-pitch").length, 0);
+  assert.match(container.textContent ?? "", /could not finish/);
+});
+
+test("repeated grading reuses the decoded reference curve", async () => {
+  const hosts = { judge: "toneperfect", referenceTts: { status: 200 }, judgeBody: withoutTimings("toneperfect-zh-cn.json") } as const;
+  const first = assertOk(await gradeZh(hosts, { tonePerfectKey: "tp-key" }, encodeWav16kMono(new Float32Array(16_000), 16_000)));
+  const second = assertOk(await gradeZh(hosts, { tonePerfectKey: "tp-key" }, encodeWav16kMono(new Float32Array(16_000), 16_000)));
+  if (first.pitch?.mode !== "phrase" || second.pitch?.mode !== "phrase") throw new Error("expected phrase overlays");
+  assert.ok(first.pitch.reference, "the phrase overlay has a reference curve");
+  assert.strictEqual(first.pitch.reference, second.pitch.reference, "the reference curve is decoded once");
+});
+
+test("an empty Azure key makes no reference request", async () => {
+  const backend = backendFixture(tempDirectory(), { judge: "toneperfect", referenceTts: { status: 500 } });
+  await backend.call("save-settings", { region: "westus", targetLanguage: "zh-CN", tonePerfectKey: "tp-key" });
+  const result = assertOk(await backend.grade(gradingContext({ text: "你好", language: "zh-CN" }, Buffer.from(learnerWav()).toString("base64"))));
+  assert.equal(backend.ttsRequests(), 0, "no reference request without an Azure key");
+  assert.equal(result.pitch?.mode, "syllables");
 });

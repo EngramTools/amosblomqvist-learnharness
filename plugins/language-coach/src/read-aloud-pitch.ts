@@ -1,4 +1,5 @@
 /** Pitch overlay computation: per-syllable or whole-phrase F0 curves from the two clips. */
+import { createHash } from "node:crypto";
 import type { AssessmentResult, CoachLocale, SyllableTiming } from "./judge-types.ts";
 import { PitchInputError, estimateF0, normalise, parseWav16kMono, segment } from "./pitch.ts";
 import type { PitchOverlay } from "./read-aloud-contract.ts";
@@ -42,6 +43,8 @@ export function alignedSyllableTimings(
 ): SyllableTiming[] | null {
   if (assessment.status !== "ok" || !assessment.syllables) return null;
   const expected = dictionarySyllables(text, locale);
+  // A drill without dictionary pinyin has no syllables to align: the overlay stays a phrase.
+  if (expected.length === 0) return null;
   if (assessment.syllables.length !== expected.length) return null;
   const judged: JudgedTiming[] = assessment.syllables.map((syllable, index) => ({
     pinyin: expected[index]!,
@@ -53,18 +56,36 @@ export function alignedSyllableTimings(
 
 /** Timings from a #48 reference sidecar, accepted only when complete and ordered. */
 export function acceptTimings(timings: SyllableTiming[] | null, text: string, locale: CoachLocale): SyllableTiming[] | null {
-  if (timings === null || timings.length !== dictionarySyllables(text, locale).length) return null;
+  const expected = dictionarySyllables(text, locale);
+  // A drill without dictionary pinyin has no syllables to time.
+  if (expected.length === 0) return null;
+  if (timings === null || timings.length !== expected.length) return null;
   return isOrderedTimings(asJudged(timings)) ? timings : null;
 }
 
 /** Normalised semitone frames, or null when the clip is not decodable 16 kHz mono PCM. */
-export function pitchCurve(wav: Uint8Array): (number | null)[] | null {
+function decodePitchCurve(wav: Uint8Array): (number | null)[] | null {
   try {
     return normalise(estimateF0(parseWav16kMono(wav)));
   } catch (error) {
     if (error instanceof PitchInputError) return null;
     throw error;
   }
+}
+
+/** Clips are cached (the reference on disk), so their curves are cached here too: one decode per clip. */
+const CURVE_CACHE_LIMIT = 8;
+const curveCache = new Map<string, (number | null)[] | null>();
+
+/** The clip's curve, decoded once per clip: the same bytes always give the same curve. */
+export function pitchCurve(wav: Uint8Array): (number | null)[] | null {
+  const key = createHash("sha1").update(wav).digest("hex");
+  const cached = curveCache.get(key);
+  if (cached !== undefined) return cached;
+  const curve = decodePitchCurve(wav);
+  if (curveCache.size >= CURVE_CACHE_LIMIT) curveCache.delete(curveCache.keys().next().value!);
+  curveCache.set(key, curve);
+  return curve;
 }
 
 function phraseOverlay(learner: (number | null)[], reference: (number | null)[] | null): PitchOverlay {
@@ -120,10 +141,8 @@ export function computePitchOverlay(input: {
 }): PitchOverlay {
   const learner = pitchCurve(input.learnerWav);
   if (learner === null) return { mode: "unavailable", reason: NOT_PITCH_AUDIO };
+  // An undecodable reference is an absent reference: the learner's own curve still shows.
   const reference = input.referenceWav ? pitchCurve(input.referenceWav) : null;
-  if (input.referenceWav && reference === null) {
-    return { mode: "unavailable", reason: "The reference audio is not decodable 16 kHz mono PCM audio." };
-  }
   const timings = input.learnerTimings;
   if (input.locale !== "zh-CN" || timings === null) return phraseOverlay(learner, reference);
   return syllablesOverlay(learner, reference, timings, input.referenceTimings, input.text, input.locale);

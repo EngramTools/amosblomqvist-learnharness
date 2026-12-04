@@ -109,8 +109,10 @@ async function pitchOverlayFor(
   dataDirectory: string,
 ): Promise<PitchOverlay | undefined> {
   if (locale !== "zh-CN") return undefined;
+  // A stopped drill asks for nothing more: no reference request is started.
+  if (context.signal.aborted) return undefined;
   try {
-    const reference = await resolveReferenceForPitch(text, locale, settings, options, dataDirectory);
+    const reference = await resolveReferenceForPitch(text, locale, settings, options, dataDirectory, context.signal);
     return computePitchOverlay({
       learnerWav: clip,
       referenceWav: reference?.audio,
@@ -124,6 +126,15 @@ async function pitchOverlayFor(
   }
 }
 
+/** The grading signal reaches the reference request: a stopped drill never waits for Azure. */
+function signalForwardingFetch(base: typeof fetch | undefined, signal: AbortSignal): typeof fetch {
+  const http = base ?? fetch;
+  return (input, init) => {
+    const signals = [init?.signal, signal].filter((value): value is AbortSignal => value !== undefined && value !== null);
+    return http(input, { ...init, signal: AbortSignal.any(signals) });
+  };
+}
+
 /** The cached reference clip with its #48 timings, or undefined when unavailable. */
 async function resolveReferenceForPitch(
   text: string,
@@ -131,6 +142,7 @@ async function resolveReferenceForPitch(
   settings: StoredSettings,
   options: LanguageCoachBackendOptions,
   dataDirectory: string,
+  signal: AbortSignal,
 ): Promise<{ audio: Uint8Array; timings: SyllableTiming[] | null } | undefined> {
   const voice = voiceFor(settings, locale);
   const cacheDirectory = path.join(dataDirectory, "reference-audio");
@@ -142,11 +154,13 @@ async function resolveReferenceForPitch(
     locale,
     cacheDirectory,
     ...options.referenceTts,
+    fetch: signalForwardingFetch(options.referenceTts?.fetch, signal),
   });
   if (synthesized.status !== "ok") return undefined;
   const audio = Buffer.from(synthesized.audioBase64, "base64");
   const pronunciation = pronunciationFor(text, locale);
   if (pronunciation.status !== "ok") return { audio, timings: null };
+  const judgeClient = judgeFor(settings, locale, options);
   const timings = await resolveReferenceTimings(audio, {
     text,
     locale,
@@ -154,7 +168,10 @@ async function resolveReferenceForPitch(
     pronunciation: pronunciation.value,
     cacheDirectory,
     judge: referenceJudgeFor(settings, locale),
-    judgeClient: judgeFor(settings, locale, options),
+    // The reference assessment runs under the grading signal too.
+    judgeClient: {
+      assess: (clip, referenceText, judgeLocale) => judgeClient.assess(clip, referenceText, judgeLocale, signal),
+    },
   });
   return { audio, timings: acceptTimings(timings, text, locale) };
 }
