@@ -233,7 +233,9 @@ play button then shows that message and stays disabled; the recorder still works
 Successful audio is cached under the plugin data directory (`reference-audio/`), keyed by a
 SHA-256 hash of the voice, text and pronunciation. The cache keeps the 64 most recently
 inserted entries and evicts the oldest insertion first. Playing a cached entry does not
-refresh its age; different voices count as separate entries.
+refresh its age; different voices count as separate entries. Pruning deletes legacy `.mp3`
+files and timing sidecars left without a matching clip, and rewriting an entry drops the
+timings assessed for its previous audio.
 
 The bundled packages and their licences are listed under
 [Data and licence attributions](#data-and-licence-attributions).
