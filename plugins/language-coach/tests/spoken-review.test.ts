@@ -91,6 +91,37 @@ test("Practice serves a due item as a spoken-review problem and grading updates 
   backend.cleanup();
 });
 
+test("two concurrent spoken-review submissions rate one due item only once", async () => {
+  let now = START;
+  let thetaScore = 20;
+  const backend = backendFixture({ now: () => now, assessment: () => englishDrill(thetaScore) });
+  await backend.grade({ text: "think", language: "en-US" }, "question-1");
+  now = START + MINUTE;
+  await backend.grade({ text: "think", language: "en-US" }, "question-2");
+  const learned = fsrsEngine.next(createEmptyCard(now), now, Rating.Again);
+  now = learned.card.due.getTime();
+
+  const [item] = await backend.dueItems();
+  assert.ok(item);
+  const payload = { language: item.language, kind: item.kind, sound: item.sound, text: item.text };
+  const easy = fsrsEngine.next(learned.card, learned.card.due.getTime(), Rating.Easy).card;
+  thetaScore = 90;
+
+  const results = await Promise.all([backend.process(payload), backend.process(payload)]) as { review: { rating: string | null; due: number | null } }[];
+
+  const rated = results.filter(result => result.review.rating !== null);
+  assert.equal(rated.length, 1, "exactly one submission rates the item");
+  assert.equal(rated[0]?.review.rating, "Easy");
+
+  const other = results.find(result => result.review.rating === null);
+  assert.equal(other?.review.due, easy.due.getTime(), "the second submission sees the first rating's updated due");
+
+  const stored = ReviewStore.load(backend.directory).find("en-US", "phoneme", "θ");
+  assert.equal(stored?.schedule.reps, easy.reps, "the item advanced by exactly one FSRS rating");
+  assert.equal(stored?.schedule.due, easy.due.getTime(), "the item's due is the single Easy rating's");
+  backend.cleanup();
+});
+
 test("weak items are stored per target language and only that language's due items are offered", async () => {
   let now = START;
   let assessment = englishDrill(20);
