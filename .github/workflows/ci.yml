@@ -29,8 +29,11 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run plugins:setup
+      - run: npm run plugins:build-core
       - run: npm run typecheck
       - run: npm test
+      - run: npm run test:plugins:cjs
+      - run: npm run test:plugins
       - run: npm run lint
 
   standalone:
