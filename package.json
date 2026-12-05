@@ -17,6 +17,8 @@
 		"build": "npm run plugins:build-core && npm run plugins:build-authoring && next build",
 		"start": "next start -H localhost",
 		"test": "NODE_ENV=test tsx --test tests/*.test.ts tests/*.test.tsx",
+		"test:plugins": "for plugin in plugins/*/; do (cd \"$plugin\" && npm test) || exit 1; done",
+		"test:plugins:cjs": "for plugin in plugins/*/; do (cd \"$plugin\" && npm run test:cjs --if-present) || exit 1; done",
 		"lint": "eslint .",
 		"typecheck": "tsc --noEmit",
 		"check": "npm run plugins:setup && npm run typecheck && npm run lint",
