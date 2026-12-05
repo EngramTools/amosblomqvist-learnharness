@@ -87,6 +87,7 @@ export function openReadAloudDrillSurface(deps: OpenDrillDeps): PluginWidgetHand
         readInputs: () => ({ referenceText: deps.text, locale: isLocale(deps.locale) ? deps.locale : "en-US" }),
         showResult: results.show,
         clearResult: results.clear,
+        recordWeakSounds: true,
       });
 
       play.addEventListener("click", () => { void player.play(); });

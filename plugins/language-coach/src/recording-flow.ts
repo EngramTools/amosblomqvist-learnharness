@@ -9,6 +9,8 @@ export type RecordingDeps = {
   showResult: (result: Record<string, unknown>) => void;
   /** Remove the previous attempt's scores and details. */
   clearResult: () => void;
+  /** A learning drill feeds weak-sound review; a settings provider test does not. */
+  recordWeakSounds?: boolean;
 };
 
 const NEEDS_REFERENCE = "Enter the reference text before recording.";
@@ -88,7 +90,12 @@ export function createRecordingFlow(deps: RecordingDeps) {
       return;
     }
     setStatus("Assessing pronunciation…");
-    const result = await call("assess-pronunciation", { wavBase64: bytesToBase64(wav), referenceText, locale });
+    const result = await call("assess-pronunciation", {
+      wavBase64: bytesToBase64(wav),
+      referenceText,
+      locale,
+      ...(deps.recordWeakSounds ? { recordWeakSounds: true } : {}),
+    });
     if (isLive()) present(result);
   };
 

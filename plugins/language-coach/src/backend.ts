@@ -70,6 +70,11 @@ function readLocale(input: unknown, settings: StoredSettings): CoachLocale {
   return settings.targetLanguage ?? "en-US";
 }
 
+/** Only a lesson-card drill opts in; the settings view's provider test is not a drill and must not feed the review queue. */
+function requestsWeakSoundTracking(input: unknown): boolean {
+  return isRecord(input) && input.recordWeakSounds === true;
+}
+
 /** The registered read-aloud question: gradeAnswer runs the pronunciation judge
  *  on the saved recording and merges per-sound results with dictionary expectations. */
 export function readAloudQuestionType(
@@ -240,19 +245,29 @@ function settingsHandlers(ctx: PluginBackendContext, settings: StoredSettings, a
   ];
 }
 
-function assessmentHandlers(
-  ctx: PluginBackendContext,
-  settings: StoredSettings,
-  options: LanguageCoachBackendOptions,
-  assertActive: () => void,
-): (() => void)[] {
+type AssessmentHandlerDeps = {
+  ctx: PluginBackendContext;
+  settings: StoredSettings;
+  options: LanguageCoachBackendOptions;
+  assertActive: () => void;
+  reviews: ReviewStore | undefined;
+  now: () => number;
+};
+
+function assessmentHandlers(deps: AssessmentHandlerDeps): (() => void)[] {
+  const { ctx, settings, options, assertActive, reviews, now } = deps;
   return [
     ctx.handle("assess-pronunciation", async (input): Promise<AssessmentResult> => {
       assertActive();
       const clip = decodeClip(input);
       const referenceText = readText(input, "referenceText");
       const locale = readLocale(input, settings);
-      return judgeFor(settings, locale, options).assess(clip, referenceText, locale);
+      const judged = await judgeFor(settings, locale, options).assess(clip, referenceText, locale);
+      if (requestsWeakSoundTracking(input)) {
+        // Same grading and observations as the read-aloud question, so both paths share one key scheme.
+        recordWeakSounds(reviews, locale, gradeReadAloud(referenceText, locale, judged), now);
+      }
+      return judged;
     }),
     ctx.handle("get-reference-audio", async (input): Promise<ReferenceAudioResult> => {
       assertActive();
@@ -335,7 +350,7 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
 
   const disposers = [
     ...settingsHandlers(ctx, settings, assertActive),
-    ...assessmentHandlers(ctx, settings, options, assertActive),
+    ...assessmentHandlers({ ctx, settings, options, assertActive, reviews, now }),
   ];
   const disposeAll = () => {
     for (const dispose of disposers.splice(0).reverse()) dispose();
