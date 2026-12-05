@@ -1,5 +1,6 @@
 import type { PluginFrontendContext } from "learnharness-plugin-api";
 import type { CoachLocale } from "./judge-types.ts";
+import { assessmentService, type AssessmentService } from "./assessment-service.ts";
 import { assessmentLines, assessmentSummary } from "./assessment-details.ts";
 import { RECORDING_LIMIT_MS } from "./recorder.ts";
 import { createRecordingFlow } from "./recording-flow.ts";
@@ -29,6 +30,7 @@ type FormUi = {
   fields: FormFields;
   save: HTMLButtonElement;
   status: HTMLParagraphElement;
+  speechDescription: HTMLParagraphElement;
 };
 
 type RecorderUi = {
@@ -57,6 +59,7 @@ export type CoachProfile = {
 
 export const SPEECH_KEY_LABEL = "Azure Speech key";
 export const SPEECH_KEY_DESCRIPTION = "Recorded clips are sent to Azure for pronunciation assessment. The key is stored in this plugin's data directory and is never shown in full.";
+const SPEECH_KEY_TONEPERFECT_DESCRIPTION = "Recorded clips are sent to TonePerfect for tone assessment. The Azure key is still used for reference audio; it is stored in this plugin's data directory and is never shown in full.";
 export const TONEPERFECT_KEY_LABEL = "TonePerfect key";
 export const TONEPERFECT_KEY_DESCRIPTION = "Mandarin clips are sent to TonePerfect for tone assessment when a key is saved. The key is stored in this plugin's data directory and is never shown in full.";
 export const REGION_LABEL = "Azure Speech region";
@@ -66,6 +69,14 @@ export const TARGET_LANGUAGE_LABEL = "Target language";
 export const FIRST_LANGUAGE_LABEL = "Learner first language";
 
 const SAVE_FAILED = "The settings could not be saved.";
+
+/** The service named after a save must match the judge the backend builds for the saved target and keys. */
+function savedStatus(settings: PublicSettings, profile: CoachProfile): string {
+  if (assessmentService(profile.targetLanguage, settings.tonePerfectConfigured) === "TonePerfect") {
+    return "Saved. Clips are sent to TonePerfect for tone assessment.";
+  }
+  return settings.configured ? "Saved. Clips are sent to Azure for pronunciation assessment." : "Saved.";
+}
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -136,9 +147,10 @@ function buildForm(document: Document): FormUi {
   const status = document.createElement("p");
   status.className = "lh-language-coach-settings__status";
   status.setAttribute("role", "status");
+  const speechDescription = note(document, SPEECH_KEY_DESCRIPTION);
   form.append(
     fields.key.field,
-    note(document, SPEECH_KEY_DESCRIPTION),
+    speechDescription,
     fields.tonePerfectKey.field,
     note(document, TONEPERFECT_KEY_DESCRIPTION),
     fields.region.field,
@@ -149,7 +161,7 @@ function buildForm(document: Document): FormUi {
     actions,
     status,
   );
-  return { form, fields, save, status };
+  return { form, fields, save, status, speechDescription };
 }
 
 function buildRecorder(document: Document): RecorderUi {
@@ -231,7 +243,7 @@ async function saveCoachSettings(deps: SaveDeps, keys: { key: string; tonePerfec
   if (keys.tonePerfectKey) deps.fields.tonePerfectKey.input.value = "";
   deps.markNewer();
   deps.applySettings(settings, profile);
-  deps.setStatus(keys.key ? "Saved. Clips are sent to Azure for pronunciation assessment." : "Saved.");
+  deps.setStatus(savedStatus(settings, profile));
 }
 
 /** One save at a time; a failed save leaves the form ready for another attempt. */
@@ -291,7 +303,7 @@ export function mountLanguageCoachSettings(container: HTMLElement, ctx: Settings
   const document = container.ownerDocument;
   const root = document.createElement("div");
   root.className = "lh-language-coach-settings";
-  const { form, fields, save, status } = buildForm(document);
+  const { form, fields, save, status, speechDescription } = buildForm(document);
   const recorderUi = buildRecorder(document);
   root.append(form, recorderUi.section);
   container.append(root);
@@ -318,9 +330,14 @@ export function mountLanguageCoachSettings(container: HTMLElement, ctx: Settings
     status: recorderUi.audioStatus,
     audio: recorderUi.audio,
   });
+  const applySavedSettings = (settings: PublicSettings, profile: CoachProfile) => {
+    applyPublicSettings(fields, settings, profile);
+    const tonePerfectReceivesClips = assessmentService(profile.targetLanguage, settings.tonePerfectConfigured) === "TonePerfect";
+    speechDescription.textContent = tonePerfectReceivesClips ? SPEECH_KEY_TONEPERFECT_DESCRIPTION : SPEECH_KEY_DESCRIPTION;
+  };
   const applySettings = (settings: PublicSettings, profile: CoachProfile) => {
     appliedSettings++;
-    applyPublicSettings(fields, settings, profile);
+    applySavedSettings(settings, profile);
     player.setAvailable(settings);
   };
   watchEdits(
@@ -387,7 +404,7 @@ export function mountLanguageCoachSettings(container: HTMLElement, ctx: Settings
       // The saved settings decide whether Azure is usable, so the player learns them even when
       // the learner already typed something the late load must not overwrite.
       player.setAvailable(settings);
-      if (!newerThanLoad) applyPublicSettings(fields, settings, profile);
+      if (!newerThanLoad) applySavedSettings(settings, profile);
     } catch {
       if (isLive() && !newerThanLoad) setStatus("The saved settings could not be read.", true);
     }

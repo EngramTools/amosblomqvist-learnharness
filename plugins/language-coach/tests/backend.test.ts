@@ -292,6 +292,31 @@ test("with only the Azure key set, zh-CN still assesses through Azure", async ()
   });
 });
 
+test("TonePerfect provider text never echoes either saved key", async () => {
+  const tonePerfect = await stubSpeechServer((_request, response) => sendJson(response, 400, {
+    error: { code: "invalid_key", message: "azure-key and tp-key were rejected" },
+  }));
+  const backend = backendFixture(tempDirectory(), { tonePerfect: tonePerfect.host });
+  try {
+    await backend.call("save-settings", {
+      key: "azure-key",
+      region: "westus",
+      tonePerfectKey: "tp-key",
+      targetLanguage: "zh-CN",
+      firstLanguage: "en",
+    });
+    const result = await backend.call("assess-pronunciation", assessInput(800, "你好", "zh-CN")) as AssessmentResult;
+    assert.equal(result.status, "unavailable");
+    const reason = result.status === "unavailable" ? result.reason : "";
+    assert.match(reason, /invalid_key/);
+    assert.equal(reason.includes("azure-key"), false);
+    assert.equal(reason.includes("tp-key"), false);
+  } finally {
+    backend.cleanup();
+    await tonePerfect.close();
+  }
+});
+
 test("the TonePerfect key is stored backend-only and settings report only whether it is configured", async () => {
   const directory = tempDirectory();
   const secret = "toneperfect-secret";

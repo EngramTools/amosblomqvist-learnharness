@@ -3,6 +3,7 @@ import type { PluginBackendContext, PluginQuestionGradingContext, PluginQuestion
 import type { AssessmentResult, CoachLocale, PronunciationJudge } from "./judge-types.ts";
 import { assess, createAzureJudge, type AzureJudgeRuntime } from "./azure-judge.ts";
 import { createTonePerfectJudge, type TonePerfectJudgeRuntime } from "./toneperfect-judge.ts";
+import { assessmentService } from "./assessment-service.ts";
 import { decodeClip, readRecording } from "./audio-input.ts";
 import { isRecord } from "./json-record.ts";
 import { definition as readAloudDefinition, type ReadAloudAnswer, type ReadAloudPayload, type ReadAloudResult } from "./read-aloud-contract.ts";
@@ -101,8 +102,12 @@ function recordWeakSounds(reviews: ReviewStore | undefined, locale: CoachLocale,
 
 function judgeFor(settings: StoredSettings, locale: CoachLocale, options: LanguageCoachBackendOptions): PronunciationJudge {
   const tonePerfectKey = settings.tonePerfectKey ?? "";
-  if (locale === "zh-CN" && tonePerfectKey) {
-    return createTonePerfectJudge({ apiKey: tonePerfectKey, ...options.tonePerfectJudge });
+  if (assessmentService(locale, Boolean(tonePerfectKey)) === "TonePerfect") {
+    return createTonePerfectJudge({
+      apiKey: tonePerfectKey,
+      redactKeys: [settings.azureSpeechKey ?? ""],
+      ...options.tonePerfectJudge,
+    });
   }
   return createAzureJudge({
     subscriptionKey: settings.azureSpeechKey ?? "",
