@@ -36,8 +36,16 @@ export type WordScore = {
   noDictionaryPronunciation?: true;
 };
 
+export type PitchCurve = { pinyin: string; learner: (number | null)[]; reference?: (number | null)[] };
+
+/** Semitones from the clip's own median at a 10 ms hop; null is an unvoiced frame. */
+export type PitchOverlay =
+  | { mode: "syllables"; syllables: PitchCurve[] }
+  | { mode: "phrase"; learner: (number | null)[]; reference?: (number | null)[] }
+  | { mode: "unavailable"; reason: string };
+
 export type ReadAloudResult =
-  | { status: "ok"; version: number; words: WordScore[] }
+  | { status: "ok"; version: number; words: WordScore[]; pitch?: PitchOverlay }
   | { status: "unavailable"; reason: string };
 
 export const readAloudInstructions = [
