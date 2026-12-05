@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { PluginBackendContext, PluginQuestionGradingContext, PluginQuestionTypeDefinition } from "learnharness-plugin-api";
+import type { SyllableTiming } from "./judge-types.ts";
 import type { AssessmentResult, CoachLocale, PronunciationJudge } from "./judge-types.ts";
 import { assess, createAzureJudge, type AzureJudgeRuntime } from "./azure-judge.ts";
 import { createTonePerfectJudge, type TonePerfectJudgeRuntime } from "./toneperfect-judge.ts";
@@ -21,7 +22,9 @@ import { ReviewStore } from "./review-store.ts";
 import { createSpokenReviewProblem } from "./spoken-review-problem.ts";
 import { spokenReviewInstructions } from "./spoken-review-contract.ts";
 import { dueSpokenReviewTool } from "./spoken-review-tool.ts";
-import { attachReferenceTimings, referenceJudgeFor } from "./reference-timings.ts";
+import { attachReferenceTimings, referenceJudgeFor, resolveReferenceTimings } from "./reference-timings.ts";
+import { acceptTimings, alignedSyllableTimings, computePitchOverlay } from "./read-aloud-pitch.ts";
+import type { PitchOverlay } from "./read-aloud-contract.ts";
 import { pronunciationFor } from "./pronunciation.ts";
 import { normalizeVoice } from "./voice-config.ts";
 import { weakObservations } from "./weak-sounds.ts";
@@ -72,6 +75,7 @@ function readLocale(input: unknown, settings: StoredSettings): CoachLocale {
 export function readAloudQuestionType(
   options: LanguageCoachBackendOptions,
   settings: () => StoredSettings,
+  dataDirectory: string,
   reviews?: ReviewStore,
 ): PluginQuestionTypeDefinition {
   return {
@@ -86,10 +90,94 @@ export function readAloudQuestionType(
       const judged = await judgeFor(settings(), locale, options).assess(clip, text, locale, gradingContext.signal);
       const result = gradeReadAloud(text, locale, judged);
       recordWeakSounds(reviews, locale, result, options.now ?? Date.now);
-      return result;
+      // Pitch is additive and only exists for a graded drill: an unavailable judge saves no pitch.
+      if (result.status !== "ok") return result;
+      const pitch = await pitchOverlayFor(gradingContext, locale, text, judged, clip, settings(), options, dataDirectory);
+      return pitch === undefined ? result : { ...result, pitch };
     },
   };
 }
+
+/** Pitch is additive: any failure on the way leaves the graded words untouched. */
+async function pitchOverlayFor(
+  context: PluginQuestionGradingContext<ReadAloudPayload, ReadAloudAnswer>,
+  locale: CoachLocale,
+  text: string,
+  judged: AssessmentResult,
+  clip: Uint8Array,
+  settings: StoredSettings,
+  options: LanguageCoachBackendOptions,
+  dataDirectory: string,
+): Promise<PitchOverlay | undefined> {
+  if (locale !== "zh-CN") return undefined;
+  // A stopped drill asks for nothing more: no reference request is started.
+  if (context.signal.aborted) return undefined;
+  try {
+    const reference = await resolveReferenceForPitch(text, locale, settings, options, dataDirectory, context.signal);
+    return computePitchOverlay({
+      learnerWav: clip,
+      referenceWav: reference?.audio,
+      learnerTimings: alignedSyllableTimings(judged, text, locale),
+      referenceTimings: reference?.timings ?? null,
+      text,
+      locale,
+    });
+  } catch {
+    return { mode: "unavailable", reason: "The pitch overlay could not be computed." };
+  }
+}
+
+/** The grading signal reaches the reference request: a stopped drill never waits for Azure. */
+function signalForwardingFetch(base: typeof fetch | undefined, signal: AbortSignal): typeof fetch {
+  const http = base ?? fetch;
+  return (input, init) => {
+    const signals = [init?.signal, signal].filter((value): value is AbortSignal => value !== undefined && value !== null);
+    return http(input, { ...init, signal: AbortSignal.any(signals) });
+  };
+}
+
+/** The cached reference clip with its #48 timings, or undefined when unavailable. */
+async function resolveReferenceForPitch(
+  text: string,
+  locale: CoachLocale,
+  settings: StoredSettings,
+  options: LanguageCoachBackendOptions,
+  dataDirectory: string,
+  signal: AbortSignal,
+): Promise<{ audio: Uint8Array; timings: SyllableTiming[] | null } | undefined> {
+  const voice = voiceFor(settings, locale);
+  const cacheDirectory = path.join(dataDirectory, "reference-audio");
+  const synthesized = await synthesizeReference({
+    subscriptionKey: settings.azureSpeechKey ?? "",
+    region: settings.azureRegion ?? "",
+    voice,
+    text,
+    locale,
+    cacheDirectory,
+    ...options.referenceTts,
+    fetch: signalForwardingFetch(options.referenceTts?.fetch, signal),
+  });
+  if (synthesized.status !== "ok") return undefined;
+  const audio = Buffer.from(synthesized.audioBase64, "base64");
+  const pronunciation = pronunciationFor(text, locale);
+  if (pronunciation.status !== "ok") return { audio, timings: null };
+  const judgeClient = judgeFor(settings, locale, options);
+  const timings = await resolveReferenceTimings(audio, {
+    text,
+    locale,
+    voice,
+    pronunciation: pronunciation.value,
+    cacheDirectory,
+    judge: referenceJudgeFor(settings, locale),
+    // The reference assessment runs under the grading signal too.
+    judgeClient: {
+      assess: (clip, referenceText, judgeLocale) => judgeClient.assess(clip, referenceText, judgeLocale, signal),
+    },
+  });
+  return { audio, timings: acceptTimings(timings, text, locale) };
+}
+
+
 
 /** Weak-sound tracking is a side effect of grading: a ledger that cannot be written never fails a graded drill. */
 function recordWeakSounds(reviews: ReviewStore | undefined, locale: CoachLocale, result: ReadAloudResult, now: () => number): void {
@@ -255,7 +343,7 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
 
   try {
     disposers.push(ctx.registerInstructions({ agents: ["teacher"], text: `${readAloudInstructions} ${pronunciationLessonInstructions}` }));
-    disposers.push(ctx.registerQuestionType(readAloudQuestionType(options, () => settings, reviews)));
+    disposers.push(ctx.registerQuestionType(readAloudQuestionType(options, () => settings, ctx.dataDirectory, reviews)));
     disposers.push(ctx.registerQuestionType(pronunciationLessonDefinition));
     if (reviews) registerSpokenReview(ctx, disposers, reviews, settings, options, now);
   } catch (error) {

@@ -198,3 +198,43 @@
   flex-wrap: wrap;
   gap: 0.5rem;
 }
+
+.lh-coach-pitch__charts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.lh-coach-pitch__chart {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.lh-coach-pitch__chart figcaption {
+  font-size: 0.85rem;
+  color: var(--lh-muted, #666);
+}
+
+.lh-coach-pitch__svg {
+  width: 160px;
+  height: 60px;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.3));
+  border-radius: 0.25rem;
+  font-size: 8px;
+}
+
+.lh-coach-pitch__learner {
+  stroke: var(--primary, #2563eb);
+}
+
+.lh-coach-pitch__reference {
+  stroke: var(--lh-muted, #888);
+  stroke-dasharray: 4 3;
+}
+
+.lh-coach-pitch__note {
+  margin: 0;
+  color: var(--lh-muted, #666);
+}
