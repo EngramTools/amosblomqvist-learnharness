@@ -20,11 +20,18 @@ const UNREACHABLE = "TonePerfect pronunciation assessment could not be reached."
 const TIMED_OUT = "TonePerfect pronunciation assessment timed out.";
 const NO_KEY = "Add a TonePerfect key in Language coach settings.";
 
+/** Provider-controlled text is capped before it reaches the learner. */
+export const PROVIDER_TEXT_MAX_LENGTH = 200;
+const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F-\u009F]/g;
+const REDACTED = "[redacted]";
+
 export type TonePerfectJudgeOptions = {
   apiKey: string;
   endpointBase?: string;
   timeoutMs?: number;
   fetch?: typeof fetch;
+  /** Additional credentials to remove from provider text; `apiKey` is always removed. */
+  redactKeys?: readonly string[];
 };
 
 export type TonePerfectJudgeRuntime = Pick<TonePerfectJudgeOptions, "endpointBase" | "timeoutMs" | "fetch">;
@@ -52,6 +59,15 @@ function readNumber(value: unknown): number | undefined {
 
 function text(value: unknown, fallback = ""): string {
   return typeof value === "string" ? value : fallback;
+}
+
+/** Provider text is untrusted: drop control characters, saved keys and anything past the display cap. */
+function displaySafe(value: unknown, secrets: readonly string[]): string {
+  let safe = text(value);
+  for (const secret of secrets) {
+    if (secret) safe = safe.replaceAll(secret, REDACTED);
+  }
+  return safe.replace(CONTROL_CHARACTERS, "").trim().slice(0, PROVIDER_TEXT_MAX_LENGTH);
 }
 
 function nullableText(value: unknown): string | null {
@@ -129,14 +145,14 @@ function mapScores(source: unknown): AssessmentScores {
   return scores;
 }
 
-function unassessableReason(reason: unknown): string {
-  const detail = text(reason).trim() || "no reason given";
+function unassessableReason(reason: unknown, secrets: readonly string[]): string {
+  const detail = displaySafe(reason, secrets) || "no reason given";
   return `TonePerfect could not assess the recording: ${detail}.`;
 }
 
-function mapBody(body: unknown, locale: CoachLocale): AssessmentResult {
+function mapBody(body: unknown, locale: CoachLocale, secrets: readonly string[]): AssessmentResult {
   if (!record(body)) throw new PayloadError();
-  if (body.assessable === false) return { status: "unavailable", reason: unassessableReason(body.reason) };
+  if (body.assessable === false) return { status: "unavailable", reason: unassessableReason(body.reason, secrets) };
   if (body.assessable !== true) throw new PayloadError();
   const words = records(body.words);
   const result: AssessmentOk = { status: "ok", words: words.map(mapWord), scores: mapScores(body.scores) };
@@ -145,9 +161,9 @@ function mapBody(body: unknown, locale: CoachLocale): AssessmentResult {
 }
 
 /** Maps a TonePerfect response to an assessment, or to the reason it could not assess the clip. */
-export function mapTonePerfectResponse(body: unknown, locale: CoachLocale): AssessmentResult {
+export function mapTonePerfectResponse(body: unknown, locale: CoachLocale, secrets: readonly string[] = []): AssessmentResult {
   try {
-    return mapBody(body, locale);
+    return mapBody(body, locale, secrets);
   } catch (error) {
     if (error instanceof PayloadError) return { status: "unavailable", reason: UNEXPECTED_PAYLOAD };
     throw error;
@@ -174,26 +190,34 @@ function readErrorDetail(error: unknown): ErrorDetail {
 }
 
 /** The provider's error code is the stable part; its message is only extra context. */
-async function failureReason(response: Response): Promise<string> {
+async function failureReason(response: Response, secrets: readonly string[]): Promise<string> {
   let detail: ErrorDetail = {};
   try {
     const body: unknown = await response.json();
     if (record(body)) detail = readErrorDetail(body.error);
   } catch { /* the status is still readable */ }
-  const parts = [detail.code, detail.message].filter((part): part is string => Boolean(part));
+  const parts = [detail.code, detail.message]
+    .filter((part): part is string => Boolean(part))
+    .map(part => displaySafe(part, secrets))
+    .filter(Boolean);
   const suffix = parts.length ? `: ${parts.join(": ")}` : "";
   return `TonePerfect pronunciation assessment failed (${response.status}${suffix}).`;
 }
 
-async function readAssessment(response: Response, locale: CoachLocale, timedOut: boolean): Promise<AssessmentResult> {
-  if (!response.ok) return unavailable(await failureReason(response));
+async function readAssessment(
+  response: Response,
+  locale: CoachLocale,
+  secrets: readonly string[],
+  timedOut: () => boolean,
+): Promise<AssessmentResult> {
+  if (!response.ok) return unavailable(await failureReason(response, secrets));
   let body: unknown;
   try {
     body = await response.json();
   } catch {
-    return unavailable(timedOut ? TIMED_OUT : UNREADABLE_PAYLOAD);
+    return unavailable(timedOut() ? TIMED_OUT : UNREADABLE_PAYLOAD);
   }
-  return mapTonePerfectResponse(body, locale);
+  return mapTonePerfectResponse(body, locale, secrets);
 }
 
 type AssessmentRequest = {
@@ -204,6 +228,7 @@ type AssessmentRequest = {
   clip: Uint8Array;
   referenceText: string;
   locale: CoachLocale;
+  redactKeys: readonly string[];
 };
 
 function requestHeaders(key: string): Record<string, string> {
@@ -229,7 +254,8 @@ async function performAssessment(request: AssessmentRequest): Promise<Assessment
       signal: controller.signal,
     }).catch(() => null);
     if (!response) return unavailable(timedOut ? TIMED_OUT : UNREACHABLE);
-    return await readAssessment(response, request.locale, timedOut);
+    const secrets = [request.key, ...request.redactKeys];
+    return await readAssessment(response, request.locale, secrets, () => timedOut);
   } finally {
     clearTimeout(timer);
   }
@@ -244,7 +270,16 @@ export function createTonePerfectJudge(options: TonePerfectJudgeOptions): Pronun
     async assess(clip, referenceText, locale) {
       const key = options.apiKey.trim();
       if (!key) return unavailable(NO_KEY);
-      return performAssessment({ http, key, endpoint, timeoutMs, clip, referenceText, locale });
+      return performAssessment({
+        http,
+        key,
+        endpoint,
+        timeoutMs,
+        clip,
+        referenceText,
+        locale,
+        redactKeys: options.redactKeys ?? [],
+      });
     },
   };
 }

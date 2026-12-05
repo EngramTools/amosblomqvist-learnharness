@@ -4,7 +4,7 @@ import path from "node:path";
 import type { ServerResponse } from "node:http";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { assess } from "../src/toneperfect-judge.ts";
+import { createTonePerfectJudge, PROVIDER_TEXT_MAX_LENGTH } from "../src/toneperfect-judge.ts";
 import type { AssessmentOk, AssessmentResult } from "../src/judge-types.ts";
 import { encodeWav16kMono } from "../src/wav-encoder.ts";
 import { sendJson, stubSpeechServer, type StubRequest, type StubServer } from "./support/http-stub.ts";
@@ -32,16 +32,24 @@ function assertUnavailable(result: AssessmentResult, reason: string | RegExp): v
   else assert.match(result.reason, reason);
 }
 
+function unavailableReason(result: AssessmentResult): string {
+  assert.ok(result.status === "unavailable");
+  return result.reason;
+}
+
+type AssessOptions = { timeoutMs?: number; redactKeys?: string[] };
+
 /** Runs one assessment against a throwaway TonePerfect stub answering with `respond`. */
-async function assessVia(respond: Responder, timeoutMs?: number): Promise<{ result: AssessmentResult; requests: StubRequest[]; clip: Uint8Array }> {
+async function assessVia(respond: Responder, options: AssessOptions = {}): Promise<{ result: AssessmentResult; requests: StubRequest[]; clip: Uint8Array }> {
   const stub = await stubSpeechServer(respond);
   stubs.push(stub);
   const clip = encodeWav16kMono(new Float32Array(1600), 16_000);
-  const result = await assess(clip, "你好", "zh-CN", {
+  const result = await createTonePerfectJudge({
     apiKey: "tp-key",
     endpointBase: stub.host,
-    timeoutMs,
-  });
+    timeoutMs: options.timeoutMs,
+    redactKeys: options.redactKeys,
+  }).assess(clip, "你好", "zh-CN");
   return { result, requests: stub.requests, clip };
 }
 
@@ -149,8 +157,49 @@ for (const [status, code] of ERROR_RESPONSES) {
 }
 
 test("a TonePerfect timeout is unavailable with a readable reason", async () => {
-  const { result } = await assessVia(() => {}, 25);
+  const { result } = await assessVia(() => {}, { timeoutMs: 25 });
   assertUnavailable(result, TIMED_OUT);
+});
+
+test("a stall while reading the body is a timeout, not an unreadable payload", async () => {
+  const { result } = await assessVia((_request, response) => {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.flushHeaders();
+    response.write('{"assessable":');
+  }, { timeoutMs: 100 });
+  assertUnavailable(result, TIMED_OUT);
+});
+
+test("an unassessable reason is stripped, capped and free of saved keys", async () => {
+  const azureKey = "azure-secret";
+  const { result } = await assessVia((_request, response) => sendJson(response, 200, {
+    assessable: false,
+    reason: `bad\u0000 reason\u0007 tp-key ${azureKey} ${"x".repeat(500)}`,
+  }), { redactKeys: [azureKey] });
+  const reason = unavailableReason(result);
+  assert.match(reason, /bad reason/);
+  assert.doesNotMatch(reason, /[\u0000-\u001F\u007F-\u009F]/);
+  assert.equal(reason.includes("tp-key"), false);
+  assert.equal(reason.includes(azureKey), false);
+  assert.ok((reason.match(/x/g) ?? []).length <= PROVIDER_TEXT_MAX_LENGTH);
+  assert.ok(reason.length <= PROVIDER_TEXT_MAX_LENGTH + 60);
+});
+
+test("provider error code and message are stripped, capped and free of saved keys", async () => {
+  const azureKey = "azure-secret";
+  const { result } = await assessVia((_request, response) => sendJson(response, 401, {
+    error: {
+      code: `invalid\u0001 key tp-key ${azureKey}`,
+      message: `\u0002${"y".repeat(500)}`,
+    },
+  }), { redactKeys: [azureKey] });
+  const reason = unavailableReason(result);
+  assert.match(reason, /401.*invalid key/);
+  assert.doesNotMatch(reason, /[\u0000-\u001F\u007F-\u009F]/);
+  assert.equal(reason.includes("tp-key"), false);
+  assert.equal(reason.includes(azureKey), false);
+  assert.equal(reason.includes("y".repeat(PROVIDER_TEXT_MAX_LENGTH + 1)), false);
+  assert.ok(reason.length <= PROVIDER_TEXT_MAX_LENGTH * 2 + 100);
 });
 
 test("an unreadable TonePerfect body is unavailable, never a zero score", async () => {
