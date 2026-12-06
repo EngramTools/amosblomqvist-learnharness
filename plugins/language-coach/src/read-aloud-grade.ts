@@ -1,6 +1,6 @@
 import type { AssessmentResult, CoachLocale, PhonemeAssessment, SyllableAssessment, WordAssessment } from "./judge-types.ts";
 import { expectedPronunciation, type ExpectedPronunciation } from "./pronunciation.ts";
-import { RESULT_VERSION, type ReadAloudResult, type WordScore } from "./read-aloud-contract.ts";
+import { RESULT_VERSION, type ReadAloudResult, type SyllableScore, type WordScore } from "./read-aloud-contract.ts";
 import { isToneSyllable, toneMarkedPinyin } from "./sapi-syllable.ts";
 
 /** Learner-visible tokens: split on whitespace, keeping the written form for display. */
@@ -126,6 +126,23 @@ function toneSyllable(syllable: SyllableAssessment): { syllable: string; pinyin:
   return { syllable: id, pinyin: toneMarkedPinyin(id) };
 }
 
+/** The mean of the syllable scores the judge actually gave; an unscored syllable is not a zero. */
+function meanScoredSyllables(syllables: SyllableAssessment[]): number | undefined {
+  const scores = syllables.flatMap(syllable => syllable.score === undefined ? [] : [syllable.score]);
+  return scores.length === 0 ? undefined : scores.reduce((sum, score) => sum + score, 0) / scores.length;
+}
+
+/** One graded syllable for the card: the judge's own label and score, or none when it did not score it. */
+function scoredSyllable(syllable: SyllableAssessment, index: number, pinyin: string): SyllableScore {
+  // A judge that names the tone of every syllable (Azure's SAPI ids) is bound as it recorded it.
+  const bound = toneSyllable(syllable);
+  const entry: SyllableScore = {
+    syllable: bound?.syllable ?? String(index + 1),
+    pinyin: bound?.pinyin ?? pinyin,
+  };
+  return syllable.score === undefined ? entry : { ...entry, score: syllable.score };
+}
+
 /** Score a token the dictionary gives pinyin for: per-syllable detail, or the run the judge aligned to it. */
 function scoreSyllableWord(word: string, judged: WordAssessment | undefined, run: SyllableAssessment[] | undefined, expected: ExpectedPronunciation & { kind: "syllables" }): WordScore {
   const own = judgedSyllablesOf(judged);
@@ -137,19 +154,11 @@ function scoreSyllableWord(word: string, judged: WordAssessment | undefined, run
     // different count, as with erhua): say so, for a word of any length.
     return judged?.score !== undefined ? { ...scored, noSyllableDetail: true } : scored;
   }
-  // A per-character provider gives no word score; the word's score is then the mean of its characters'.
-  const score = judged?.score ?? judgedSyllables.reduce((sum, syllable) => sum + syllable.score, 0) / judgedSyllables.length;
+  // A per-character provider gives no word score; the word's score is then the mean of its scored characters'.
+  const score = judged?.score ?? meanScoredSyllables(judgedSyllables);
   return {
     ...withScore(word, score),
-    syllables: judgedSyllables.map((syllable, index) => {
-      // A judge that names the tone of every syllable (Azure's SAPI ids) is bound as it recorded it.
-      const bound = toneSyllable(syllable);
-      return {
-        syllable: bound?.syllable ?? String(index + 1),
-        pinyin: bound?.pinyin ?? expected.pinyin[index]!,
-        score: syllable.score,
-      };
-    }),
+    syllables: judgedSyllables.map((syllable, index) => scoredSyllable(syllable, index, expected.pinyin[index]!)),
   };
 }
 

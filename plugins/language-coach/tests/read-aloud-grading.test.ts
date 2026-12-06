@@ -14,6 +14,7 @@ import type { ReadAloudAnswer, ReadAloudPayload, ReadAloudResult } from "../src/
 import { encodeWav16kMono } from "../src/wav-encoder.ts";
 import { azureAssessmentPayload } from "./support/azure-assessment.ts";
 import { mountReadAloudResult } from "../src/read-aloud-result-view.ts";
+import { ReviewStore } from "../src/review-store.ts";
 import { compactSapiLabel, mapSapiSyllable, toneMarkedPinyin } from "../src/sapi-syllable.ts";
 
 const fixtureRoot = import.meta.dirname;
@@ -390,6 +391,41 @@ test("a Mandarin drill the per-character judge result does not cover gets no wro
   const result = await tonePerfectGrade()(gradingContext({ text: "你好吗", language: "zh-CN" }, recordingBase64()));
   const word = result.status === "ok" ? result.words[0] : undefined;
   assert.deepEqual(word, { word: "你好吗" });
+});
+
+test("TonePerfect's partial 你 好 result saves no weak sound for the unscored 好", async () => {
+  const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "language-coach-grade-"));
+  temporaryDirectories.push(dataDirectory);
+  const body = {
+    assessable: true,
+    scores: { pronunciation: 65.6, integrity: 100 },
+    words: [
+      { word: "你", pinyin: "nǐ", score: 65.6, phones: [] },
+      { word: "好", pinyin: "hǎo", score: null, phones: [] },
+    ],
+  };
+  const definition = readAloudQuestionType(
+    { tonePerfectJudge: { fetch: async () => new Response(JSON.stringify(body), { status: 200 }) } as never },
+    () => ({ tonePerfectKey: "tp-key" }) as StoredSettings,
+    dataDirectory,
+    ReviewStore.load(dataDirectory),
+  );
+  const grade = definition.gradeAnswer as unknown as Grade;
+  const result = await grade(gradingContext({ text: "你 好", language: "zh-CN" }, recordingBase64()));
+  assert.equal(result.status, "ok");
+  const words = result.status === "ok" ? result.words : [];
+  assert.deepEqual(words.map(word => [word.word, word.score]), [["你", 65.6], ["好", undefined]]);
+  // The unscored 好 leaves nothing to record, and 你 scored above the weakness threshold: the ledger is empty.
+  const store = ReviewStore.load(dataDirectory);
+  assert.equal(store.find("zh-CN", "syllable", "hǎo"), undefined);
+  assert.equal(store.find("zh-CN", "syllable", "nǐ"), undefined);
+  const { document } = parseHTML("<!doctype html><html><body></body></html>");
+  const container = document.createElement("div");
+  mountReadAloudResult(container as unknown as HTMLElement, { result: result as never });
+  const hao = container.querySelector('[data-word="好"]');
+  assert.match(hao?.textContent ?? "", /score unavailable/);
+  assert.match(hao?.textContent ?? "", /hǎo unscored/);
+  assert.doesNotMatch(hao?.textContent ?? "", /0/);
 });
 
 /** TonePerfect's per-character shape: one judged word per spoken character, each with its own score. */

@@ -47,7 +47,11 @@ export function reviewKey(language: CoachLocale, kind: ReviewKind, sound: string
 /** The sounds of one word as (kind, sound, score, example) candidates, in spoken order. */
 function soundsOf(word: WordScore): { kind: ReviewKind; sound: string; score: number; example: string | undefined }[] {
   const phonemes = (word.phonemes ?? []).map(phoneme => ({ kind: "phoneme" as const, sound: phoneme.phoneme, score: phoneme.score, example: exampleFor(word) }));
-  const syllables = (word.syllables ?? []).map((syllable, index) => ({ kind: "syllable" as const, sound: syllable.pinyin, score: syllable.score, example: exampleFor(word, index) }));
+  // An unscored syllable is not evidence of anything: record nothing for it, never a zero.
+  const syllables = (word.syllables ?? []).flatMap((syllable, index) => {
+    if (syllable.score === undefined) return [];
+    return [{ kind: "syllable" as const, sound: syllable.pinyin, score: syllable.score, example: exampleFor(word, index) }];
+  });
   return [...phonemes, ...syllables];
 }
 

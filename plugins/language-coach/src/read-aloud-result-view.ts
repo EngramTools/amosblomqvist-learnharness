@@ -67,7 +67,7 @@ function mountWord(document: Document, list: HTMLElement, word: WordScore): void
   if (syllables.length > 0) {
     const detail = document.createElement("span");
     detail.className = "lh-coach-read-aloud__sounds";
-    detail.textContent = syllables.map(syllable => `${syllable.pinyin} ${Math.round(syllable.score)}`).join(" · ");
+    detail.textContent = syllables.map(syllable => syllable.score === undefined ? `${syllable.pinyin} unscored` : `${syllable.pinyin} ${Math.round(syllable.score)}`).join(" · ");
     item.append(detail);
   } else if (word.noSyllableDetail) {
     const detail = document.createElement("span");

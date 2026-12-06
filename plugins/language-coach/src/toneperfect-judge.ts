@@ -88,6 +88,11 @@ function requiredScore(value: unknown): number {
   return score;
 }
 
+/** A word the provider left unscored (`null`) maps to no score, never a zero; a wrong type is still an error. */
+function wordScore(value: unknown): number | undefined {
+  return value === null || value === undefined ? undefined : requiredScore(value);
+}
+
 function mapUnit(phone: Entry): SyllableUnitAssessment {
   return {
     expected: unitValue(phone.expected),
@@ -119,10 +124,11 @@ function syllableTimeBounds(phones: Entry[]): { start?: number; end?: number } {
 
 function mapSyllable(word: Entry): SyllableAssessment {
   const phoneRows = records(word.phones);
+  const score = wordScore(word.score);
   const syllable: SyllableAssessment = {
     syllable: text(word.word),
     pinyin: text(word.pinyin),
-    score: requiredScore(word.score),
+    ...(score === undefined ? {} : { score }),
     ...syllableTimeBounds(phoneRows),
   };
   for (const phone of phoneRows) applyUnit(syllable, phone);
@@ -130,7 +136,8 @@ function mapSyllable(word: Entry): SyllableAssessment {
 }
 
 function mapWord(word: Entry): WordAssessment {
-  return { word: text(word.word), score: requiredScore(word.score) };
+  const score = wordScore(word.score);
+  return score === undefined ? { word: text(word.word) } : { word: text(word.word), score };
 }
 
 function mapScores(source: unknown): AssessmentScores {
