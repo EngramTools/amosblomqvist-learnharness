@@ -164,9 +164,10 @@ test("Drill this opens a dimmed surface for that exact word, plays it, and score
     await settle();
     const assess = f.calls.find(call => call.operation === "assess-pronunciation");
     assert.ok(assess, "the clip is sent for assessment");
-    const sent = assess.input as { wavBase64: string; referenceText: string; locale: string };
+    const sent = assess.input as { wavBase64: string; referenceText: string; locale: string; recordWeakSounds?: boolean };
     assert.equal(sent.referenceText, first!.b.text);
     assert.equal(sent.locale, "en-US");
+    assert.equal(sent.recordWeakSounds, true, "the card drill feeds weak-sound review");
     assert.equal((Buffer.from(sent.wavBase64, "base64").length - 44) / 2, 800);
     assert.match(surface.textContent ?? "", /Assessment received\. Accuracy 91\./);
     assert.match(surface.textContent ?? "", /light — 88/);

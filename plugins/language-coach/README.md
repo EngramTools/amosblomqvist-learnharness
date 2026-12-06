@@ -264,12 +264,13 @@ the conversation continues, in addition to the speech provider that scores it.
 
 ## Weak-sound review
 
-Every graded read-aloud drill contributes each English phoneme or Mandarin syllable that
-scores below the weakness threshold of 60. When the same sound is weak in two graded
-drills (consecutive or not), the plugin creates one review item; a third weak drill does
-not duplicate it or move its due date. Only a graded spoken review moves the schedule;
-read-aloud drills never reschedule an existing item. The item keeps one example word from
-the drill as the spoken-review prompt.
+Every graded read-aloud drill, including a pronunciation lesson card's *Drill this*
+action, contributes each English phoneme or Mandarin syllable that scores below the
+weakness threshold of 60. When the same sound is weak in two graded drills (consecutive or
+not), the plugin creates one review item; a third weak drill does not duplicate it or move
+its due date. Only a graded spoken review moves the schedule; read-aloud drills never
+reschedule an existing item. The item keeps one example word from the drill as the
+spoken-review prompt.
 
 Items are scheduled with FSRS-6 through [ts-fsrs](https://github.com/open-spaced-repetition/ts-fsrs)
 5.2.3 (MIT) in `src/review-schedule.ts`. The scheduler uses the package defaults: a
