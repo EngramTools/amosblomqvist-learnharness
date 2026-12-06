@@ -27,7 +27,8 @@ export type SyllableUnitAssessment = {
 export type SyllableAssessment = {
   syllable: string;
   pinyin: string;
-  score: number;
+  /** Absent when the provider did not score that syllable. */
+  score?: number;
   initial?: SyllableUnitAssessment;
   final?: SyllableUnitAssessment;
   tone?: SyllableUnitAssessment;

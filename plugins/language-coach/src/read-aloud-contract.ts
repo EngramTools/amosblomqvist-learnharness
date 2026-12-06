@@ -18,7 +18,12 @@ export type ReadAloudAnswer = {
 
 /** One scored phoneme: the expected IPA sound, how well it matched, and what was heard instead when the judge said. */
 export type PhonemeScore = { phoneme: string; score: number; heard?: string };
-export type SyllableScore = { syllable: string; pinyin: string; score: number };
+export type SyllableScore = {
+  syllable: string;
+  pinyin: string;
+  /** Absent when the provider did not score that syllable. */
+  score?: number;
+};
 
 export type WordScore = {
   word: string;

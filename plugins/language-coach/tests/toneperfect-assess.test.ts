@@ -5,7 +5,7 @@ import type { ServerResponse } from "node:http";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createTonePerfectJudge, PROVIDER_TEXT_MAX_LENGTH } from "../src/toneperfect-judge.ts";
-import type { AssessmentOk, AssessmentResult } from "../src/judge-types.ts";
+import type { AssessmentOk, AssessmentResult, CoachLocale } from "../src/judge-types.ts";
 import { encodeWav16kMono } from "../src/wav-encoder.ts";
 import { sendJson, stubSpeechServer, type StubRequest, type StubServer } from "./support/http-stub.ts";
 
@@ -37,7 +37,13 @@ function unavailableReason(result: AssessmentResult): string {
   return result.reason;
 }
 
-type AssessOptions = { timeoutMs?: number; redactKeys?: string[] };
+/** Provider text must drop control characters and every saved key before the learner sees it. */
+function assertSanitized(reason: string, secrets: string[]): void {
+  assert.doesNotMatch(reason, /[\u0000-\u001F\u007F-\u009F]/);
+  for (const secret of secrets) assert.equal(reason.includes(secret), false);
+}
+
+type AssessOptions = { timeoutMs?: number; redactKeys?: string[]; text?: string; locale?: CoachLocale };
 
 /** Runs one assessment against a throwaway TonePerfect stub answering with `respond`. */
 async function assessVia(respond: Responder, options: AssessOptions = {}): Promise<{ result: AssessmentResult; requests: StubRequest[]; clip: Uint8Array }> {
@@ -49,7 +55,7 @@ async function assessVia(respond: Responder, options: AssessOptions = {}): Promi
     endpointBase: stub.host,
     timeoutMs: options.timeoutMs,
     redactKeys: options.redactKeys,
-  }).assess(clip, "你好", "zh-CN");
+  }).assess(clip, options.text ?? "你好", options.locale ?? "zh-CN");
   return { result, requests: stub.requests, clip };
 }
 
@@ -178,9 +184,7 @@ test("an unassessable reason is stripped, capped and free of saved keys", async 
   }), { redactKeys: [azureKey] });
   const reason = unavailableReason(result);
   assert.match(reason, /bad reason/);
-  assert.doesNotMatch(reason, /[\u0000-\u001F\u007F-\u009F]/);
-  assert.equal(reason.includes("tp-key"), false);
-  assert.equal(reason.includes(azureKey), false);
+  assertSanitized(reason, ["tp-key", azureKey]);
   assert.ok((reason.match(/x/g) ?? []).length <= PROVIDER_TEXT_MAX_LENGTH);
   assert.ok(reason.length <= PROVIDER_TEXT_MAX_LENGTH + 60);
 });
@@ -195,9 +199,7 @@ test("provider error code and message are stripped, capped and free of saved key
   }), { redactKeys: [azureKey] });
   const reason = unavailableReason(result);
   assert.match(reason, /401.*invalid key/);
-  assert.doesNotMatch(reason, /[\u0000-\u001F\u007F-\u009F]/);
-  assert.equal(reason.includes("tp-key"), false);
-  assert.equal(reason.includes(azureKey), false);
+  assertSanitized(reason, ["tp-key", azureKey]);
   assert.equal(reason.includes("y".repeat(PROVIDER_TEXT_MAX_LENGTH + 1)), false);
   assert.ok(reason.length <= PROVIDER_TEXT_MAX_LENGTH * 2 + 100);
 });
@@ -210,11 +212,50 @@ test("an unreadable TonePerfect body is unavailable, never a zero score", async 
   assertUnavailable(result, /unreadable pronunciation payload/i);
 });
 
-test("a word without a score is unavailable, never a zero", async () => {
+test("a TonePerfect partial 你好 keeps 你's score and leaves the unscored 好 without one", async () => {
+  const { result } = await assessVia((_request, response) => sendJson(response, 200, {
+    assessable: true,
+    scores: { pronunciation: 65.6, integrity: 100 },
+    words: [
+      { word: "你", pinyin: "nǐ", score: 65.6, phones: [] },
+      { word: "好", pinyin: "hǎo", score: null, phones: [] },
+    ],
+  }));
+  const ok = assertOk(result);
+  assert.deepEqual(ok.words, [{ word: "你", score: 65.6 }, { word: "好" }]);
+  assert.deepEqual(ok.syllables, [
+    { syllable: "你", pinyin: "nǐ", score: 65.6 },
+    { syllable: "好", pinyin: "hǎo" },
+  ]);
+});
+
+test("a TonePerfect partial en-US result keeps the scored words and drops the unscored word's score", async () => {
+  const { result } = await assessVia((_request, response) => sendJson(response, 200, {
+    assessable: true,
+    scores: { pronunciation: 90, integrity: 100 },
+    words: [
+      { word: "hello", score: 90 },
+      { word: "world", score: null },
+    ],
+  }), { text: "hello world", locale: "en-US" });
+  const ok = assertOk(result);
+  assert.deepEqual(ok.words, [{ word: "hello", score: 90 }, { word: "world" }]);
+});
+
+test("a word score that is present but not a number is an unexpected payload", async () => {
   const { result } = await assessVia((_request, response) => sendJson(response, 200, {
     assessable: true,
     scores: { pronunciation: 70, integrity: 100 },
-    words: [{ word: "你", pinyin: "ni3", score: null, phones: [] }],
+    words: [{ word: "你", pinyin: "ni3", score: "high", phones: [] }],
+  }));
+  assertUnavailable(result, /unexpected pronunciation payload/i);
+});
+
+test("a body whose scores carry neither pronunciation nor overall is an unexpected payload", async () => {
+  const { result } = await assessVia((_request, response) => sendJson(response, 200, {
+    assessable: true,
+    scores: { integrity: 100 },
+    words: [{ word: "你", pinyin: "ni3", score: 70, phones: [] }],
   }));
   assertUnavailable(result, /unexpected pronunciation payload/i);
 });
