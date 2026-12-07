@@ -94,19 +94,32 @@ function mountedFrom(registration: PluginSettingsRegistration): Mount {
   throw new Error("Unexpected settings registration.");
 }
 
-function fixture(options: FixtureOptions = {}) {
+type Notification = { topic: string; data: unknown };
+
+type FrontendFixture = {
+  document: Document;
+  get mount(): Mount | undefined;
+  get notify(): ((event: Notification) => void) | undefined;
+  cleanup: () => void;
+};
+
+/** Activation and settings registration, shared by the stubbed view tests and the real-backend ones. */
+function frontendFixture(
+  call: (operation: string, input?: unknown) => Promise<unknown>,
+  subscribe?: (listener: (event: Notification) => void) => () => void,
+): FrontendFixture {
   const { document } = parseHTML("<!doctype html><html><body></body></html>");
-  const calls: Call[] = [];
   let mount: Mount | undefined;
-  let notify: ((event: { topic: string; data: unknown }) => void) | undefined;
+  let notify: ((event: Notification) => void) | undefined;
   const cleanup = activate({
-    call: async (operation: string, input?: unknown) => {
-      calls.push({ operation, input });
-      return answer(options, operation, input);
-    },
-    onNotification(listener: (event: { topic: string; data: unknown }) => void) {
+    call,
+    onNotification(listener: (event: Notification) => void) {
       notify = listener;
-      return () => { notify = undefined; };
+      const unsubscribe = subscribe?.(listener);
+      return () => {
+        notify = undefined;
+        unsubscribe?.();
+      };
     },
     registerQuestionRenderer() {
       return () => {};
@@ -119,7 +132,22 @@ function fixture(options: FixtureOptions = {}) {
       return () => {};
     },
   } as unknown as PluginFrontendContext);
-  return { document, calls, get mount() { return mount; }, get notify() { return notify; }, cleanup };
+  return { document, get mount() { return mount; }, get notify() { return notify; }, cleanup };
+}
+
+function fixture(options: FixtureOptions = {}) {
+  const calls: Call[] = [];
+  const front = frontendFixture(async (operation, input) => {
+    calls.push({ operation, input });
+    return answer(options, operation, input);
+  });
+  return {
+    document: front.document,
+    calls,
+    get mount() { return front.mount; },
+    get notify() { return front.notify; },
+    cleanup: front.cleanup,
+  };
 }
 
 /** The frontend view over a real backend: every call reaches the handlers activation registered. */
@@ -134,7 +162,7 @@ function realFixture(): RealFixture {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "language-coach-settings-backend-"));
   temporaryDirectories.push(directory);
   const handlers = new Map<string, (input: unknown) => unknown | Promise<unknown>>();
-  const listeners = new Set<(event: { topic: string; data: unknown }) => void>();
+  const listeners = new Set<(event: Notification) => void>();
   const disposeBackend = activateBackend({
     dataDirectory: directory,
     signal: new AbortController().signal,
@@ -165,32 +193,17 @@ function realFixture(): RealFixture {
     if (!handler) throw new Error(`Missing handler ${operation}`);
     return handler(input);
   };
-  const { document } = parseHTML("<!doctype html><html><body></body></html>");
-  let mount: Mount | undefined;
-  const disposeFrontend = activate({
-    call,
-    onNotification(listener: (event: { topic: string; data: unknown }) => void) {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
-    registerQuestionRenderer() {
-      return () => {};
-    },
-    registerProblemRenderer() {
-      return () => {};
-    },
-    registerSettings(registration: PluginSettingsRegistration) {
-      mount = mountedFrom(registration);
-      return () => {};
-    },
-  } as unknown as PluginFrontendContext);
-  assert.ok(mount, "activation registers the settings mount");
+  const front = frontendFixture(call, listener => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  });
+  assert.ok(front.mount, "activation registers the settings mount");
   return {
-    document,
-    mount,
+    document: front.document,
+    mount: front.mount,
     call,
     cleanup() {
-      disposeFrontend();
+      front.cleanup();
       disposeBackend();
     },
   };
