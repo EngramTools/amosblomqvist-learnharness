@@ -17,6 +17,16 @@
   font-size: 0.9rem;
 }
 
+.lh-language-coach-settings__key-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.lh-language-coach-settings__key-row .lh-language-coach-settings__field {
+  flex: 1;
+}
+
 .lh-language-coach-settings__input {
   width: 100%;
   max-width: 28rem;

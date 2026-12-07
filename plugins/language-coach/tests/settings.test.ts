@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
 import { parseHTML } from "linkedom";
-import type { PluginCleanup, PluginFrontendContext, PluginSettingsRegistration } from "learnharness-plugin-api";
+import type { PluginBackendContext, PluginCleanup, PluginFrontendContext, PluginSettingsRegistration } from "learnharness-plugin-api";
+import { activate as activateBackend } from "../src/backend.ts";
 import { activate } from "../src/main.ts";
 import { createReferenceAudioPlayer } from "../src/reference-audio-player.ts";
 import {
@@ -15,6 +19,9 @@ import { DEFAULT_EN_VOICE, DEFAULT_ZH_VOICE } from "../src/voice-config.ts";
 type Mount = (container: HTMLElement, signal: AbortSignal) => void | PluginCleanup | Promise<void | PluginCleanup>;
 
 type Call = { operation: string; input: unknown };
+
+const temporaryDirectories: string[] = [];
+after(() => { for (const directory of temporaryDirectories) fs.rmSync(directory, { recursive: true, force: true }); });
 
 const unavailableAssessment = { status: "unavailable", reason: "The pronunciation assessment is unavailable." };
 
@@ -81,6 +88,12 @@ type FixtureOptions = {
   holdSettings?: { until: Promise<void>; region: string; fail?: boolean };
 };
 
+function mountedFrom(registration: PluginSettingsRegistration): Mount {
+  if (typeof registration === "function") return registration;
+  if (registration && typeof registration === "object" && "mount" in registration) return registration.mount as Mount;
+  throw new Error("Unexpected settings registration.");
+}
+
 function fixture(options: FixtureOptions = {}) {
   const { document } = parseHTML("<!doctype html><html><body></body></html>");
   const calls: Call[] = [];
@@ -102,13 +115,94 @@ function fixture(options: FixtureOptions = {}) {
       return () => {};
     },
     registerSettings(registration: PluginSettingsRegistration) {
-      if (typeof registration === "function") mount = registration;
-      else if (registration && typeof registration === "object" && "mount" in registration) mount = registration.mount as Mount;
-      else throw new Error("Unexpected settings registration.");
+      mount = mountedFrom(registration);
       return () => {};
     },
   } as unknown as PluginFrontendContext);
   return { document, calls, get mount() { return mount; }, get notify() { return notify; }, cleanup };
+}
+
+/** The frontend view over a real backend: every call reaches the handlers activation registered. */
+type RealFixture = {
+  document: Document;
+  mount: Mount;
+  call: (operation: string, input?: unknown) => Promise<unknown>;
+  cleanup: () => void;
+};
+
+function realFixture(): RealFixture {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "language-coach-settings-backend-"));
+  temporaryDirectories.push(directory);
+  const handlers = new Map<string, (input: unknown) => unknown | Promise<unknown>>();
+  const listeners = new Set<(event: { topic: string; data: unknown }) => void>();
+  const disposeBackend = activateBackend({
+    dataDirectory: directory,
+    signal: new AbortController().signal,
+    events: {
+      emit(topic: string, data: unknown) {
+        for (const listener of listeners) listener({ topic, data });
+      },
+    },
+    handle(name: string, handler: (input: unknown) => unknown | Promise<unknown>) {
+      handlers.set(name, handler);
+      return () => handlers.delete(name);
+    },
+    registerQuestionType() {
+      return () => {};
+    },
+    registerProblemType() {
+      return () => {};
+    },
+    registerInstructions() {
+      return () => {};
+    },
+    registerTools() {
+      return () => {};
+    },
+  } as unknown as PluginBackendContext);
+  const call = async (operation: string, input?: unknown) => {
+    const handler = handlers.get(operation);
+    if (!handler) throw new Error(`Missing handler ${operation}`);
+    return handler(input);
+  };
+  const { document } = parseHTML("<!doctype html><html><body></body></html>");
+  let mount: Mount | undefined;
+  const disposeFrontend = activate({
+    call,
+    onNotification(listener: (event: { topic: string; data: unknown }) => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    registerQuestionRenderer() {
+      return () => {};
+    },
+    registerProblemRenderer() {
+      return () => {};
+    },
+    registerSettings(registration: PluginSettingsRegistration) {
+      mount = mountedFrom(registration);
+      return () => {};
+    },
+  } as unknown as PluginFrontendContext);
+  assert.ok(mount, "activation registers the settings mount");
+  return {
+    document,
+    mount,
+    call,
+    cleanup() {
+      disposeFrontend();
+      disposeBackend();
+    },
+  };
+}
+
+async function mountedReal(f: RealFixture): Promise<{ container: HTMLElement; controller: AbortController }> {
+  const container = f.document.createElement("div");
+  f.document.body.append(container);
+  const controller = new AbortController();
+  f.mount(container, controller.signal);
+  await settle();
+  return { container, controller };
 }
 
 async function flush(): Promise<void> {
@@ -273,6 +367,66 @@ test("a save failure never echoes the key into the status", async () => {
   assert.match(container.textContent!, /The settings could not be saved\./);
   assert.equal(container.textContent!.includes(key), false);
   controller.abort();
+});
+
+test("the Remove TonePerfect key button clears the saved key through the backend and reports Azure", async () => {
+  const f = realFixture();
+  try {
+    await f.call("save-settings", {
+      key: "azure-key",
+      region: "westus",
+      targetLanguage: "zh-CN",
+      tonePerfectKey: "toneperfect-key",
+    });
+    const { container, controller } = await mountedReal(f);
+    const field = container.querySelector("#lh-language-coach-toneperfect-key") as HTMLInputElement;
+    assert.equal(field.placeholder, "Saved key — enter a new key to replace it");
+
+    click(f.document, button(container, "Remove TonePerfect key"));
+    await settle();
+
+    assert.equal(((await f.call("get-settings")) as Record<string, unknown>).tonePerfectConfigured, false);
+    assert.equal(
+      Array.from(container.querySelectorAll("button")).some(item => item.textContent === "Remove TonePerfect key"),
+      false,
+    );
+    assert.equal(field.placeholder, "Paste a TonePerfect key");
+    assert.match(container.textContent!, /TonePerfect key removed\. Mandarin clips now go to Azure\./);
+    controller.abort();
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("removing the TonePerfect key without Azure asks for an Azure key and region", async () => {
+  const f = realFixture();
+  try {
+    await f.call("save-settings", { tonePerfectKey: "toneperfect-key" });
+    const { container, controller } = await mountedReal(f);
+
+    click(f.document, button(container, "Remove TonePerfect key"));
+    await settle();
+
+    assert.equal(((await f.call("get-settings")) as Record<string, unknown>).tonePerfectConfigured, false);
+    assert.match(container.textContent!, /TonePerfect key removed\. Add an Azure key and region to assess Mandarin\./);
+    controller.abort();
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("the Remove TonePerfect key button is absent when no key is saved", async () => {
+  const f = realFixture();
+  try {
+    const { container, controller } = await mountedReal(f);
+    assert.equal(
+      Array.from(container.querySelectorAll("button")).some(item => item.textContent === "Remove TonePerfect key"),
+      false,
+    );
+    controller.abort();
+  } finally {
+    f.cleanup();
+  }
 });
 
 function setReference(container: HTMLElement, text: string): void {

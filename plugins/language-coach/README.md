@@ -62,9 +62,9 @@ plugins**).
 - **TonePerfect key** — optional; stored like the Azure key. When it is set and the target
   language is `zh-CN`, Mandarin assessment uses TonePerfect instead of Azure. TonePerfect
   covers the assessment only: `zh-CN` reference audio is still synthesized by Azure, so the
-  Azure Speech key and region stay required. A saved key can be replaced with a new one but
-  cannot be cleared from the settings row (remove it from `data/settings.json` if you need to
-  drop it entirely).
+  Azure Speech key and region stay required. A saved key can be replaced with a new one, or
+  removed with **Remove TonePerfect key**; without it, Mandarin assessment goes to Azure
+  again, so the Azure key and region are then required.
 - **English and Mandarin reference voices** — Azure neural voice names, defaulting to
   `en-US-JennyNeural` and `zh-CN-XiaoxiaoNeural`. Saving a blank voice writes the default
   voice name to settings.
