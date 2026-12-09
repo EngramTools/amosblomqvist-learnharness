@@ -226,6 +226,14 @@ from bundled dictionary data:
   `ph="ni 3 hao 3"` for 你好). The neutral tone is written `5` and ü is written `v`
   (`nv 3` for 女, `lue 4` for 略).
 
+**Azure SAPI separator.** The reference audio sends space-separated SAPI tokens (for
+example `ph="ni 3 hao 3"`). On 2026-11-29 a live Azure check with voice
+`zh-CN-XiaoxiaoNeural` applied one 4-token space-only run (`ma 1` four times over 组织关系),
+and invalid phones were rejected with HTTP 400. The check covered only that run and that
+voice. The voice is user-configurable, so another voice is not covered. The evidence is at
+<https://github.com/EngramTools/amosblomqvist-learnharness/issues/43>. If Azure behaviour
+changes, re-run the check on issue 43 and update this note.
+
 A reference word the en-US dictionary does not know, a missing Azure key or region, and a
 TTS failure all produce an `unavailable` result that names the cause in plain words. The
 play button then shows that message and stays disabled; the recorder still works.
