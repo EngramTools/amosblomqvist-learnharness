@@ -258,7 +258,7 @@ test("the language-coach README documents every desktop platform and where the l
 	const readme = fs.readFileSync(path.join(root, "plugins", "language-coach", "README.md"), "utf8");
 	for (const platform of ["### macOS", "### Windows", "### Linux"]) assert.ok(readme.includes(platform), platform);
 	assert.ok(readme.includes("language-coach/dist/LICENSE"), "the README must say where the licence ships");
-	assert.ok(readme.includes("data/settings.json"), "the key removal path must stay documented");
+	assert.ok(readme.includes("Remove TonePerfect key"), "the key removal path must stay documented");
 	const reference = readme.slice(readme.indexOf("## Settings reference"));
 	assert.doesNotMatch(reference, /^\s*-\s+Azure/m, "the settings reference must not restate the credentials bullets");
 	assert.match(reference, /#azure-and-toneperfect-credentials/, "the settings reference must link to the credentials section");

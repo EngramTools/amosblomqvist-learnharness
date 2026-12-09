@@ -214,12 +214,26 @@ function mergeSettings(settings: StoredSettings, input: Record<string, unknown>)
   const next: StoredSettings = { ...settings };
   if (input.key !== undefined) next.azureSpeechKey = readSpeechKey(input);
   if (typeof input.region === "string") next.azureRegion = normalizeRegion(input.region);
-  if (input.tonePerfectKey !== undefined) next.tonePerfectKey = readTonePerfectKey(input);
+  applyTonePerfectKey(next, input);
   if (input.targetLanguage !== undefined) next.targetLanguage = normalizeTargetLanguage(input.targetLanguage);
   if (input.firstLanguage !== undefined) next.firstLanguage = normalizeFirstLanguage(input.firstLanguage);
   if (input.enVoice !== undefined) next.enVoice = normalizeVoice(input.enVoice, "en-US");
   if (input.zhVoice !== undefined) next.zhVoice = normalizeVoice(input.zhVoice, "zh-CN");
   return next;
+}
+
+/** A removal payload may omit the key or send blanks, but never set a new key while deleting. */
+function applyTonePerfectKey(next: StoredSettings, input: Record<string, unknown>): void {
+  if (input.clearTonePerfectKey !== true) {
+    if (input.tonePerfectKey !== undefined) next.tonePerfectKey = readTonePerfectKey(input);
+    return;
+  }
+  const supplied = input.tonePerfectKey;
+  if (supplied !== undefined) {
+    if (typeof supplied !== "string") throw new Error("Expected a TonePerfect key.");
+    if (supplied.trim()) throw new Error("A TonePerfect key cannot be saved while removing the saved key.");
+  }
+  delete next.tonePerfectKey;
 }
 
 function settingsHandlers(ctx: PluginBackendContext, settings: StoredSettings, assertActive: () => void): (() => void)[] {
@@ -238,6 +252,8 @@ function settingsHandlers(ctx: PluginBackendContext, settings: StoredSettings, a
       const next = mergeSettings(settings, input);
       saveSettings(ctx.dataDirectory, next);
       Object.assign(settings, next);
+      // A cleared key is absent from `next`, so copying alone would leave the old property in place.
+      if (next.tonePerfectKey === undefined) delete settings.tonePerfectKey;
       const published: PublicSettings = publicSettings(settings);
       ctx.events.emit("settings-changed", { ...published, ...coachProfile(settings) });
       return { ...published, ...coachProfile(settings) };

@@ -4,10 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { PluginBackendContext } from "learnharness-plugin-api";
+import type { PluginBackendContext, PluginQuestionGradingContext, PluginQuestionTypeDefinition } from "learnharness-plugin-api";
 import { activate, type LanguageCoachBackendOptions } from "../src/backend.ts";
 import { acquireIndexLock } from "../src/reference-audio-cache.ts";
 import type { AssessmentOk, AssessmentResult, CoachLocale } from "../src/judge-types.ts";
+import type { ReadAloudAnswer, ReadAloudPayload, ReadAloudResult } from "../src/read-aloud-contract.ts";
 import { synthesizeReference } from "../src/reference-tts.ts";
 import { SPEECH_KEY_MAX_LENGTH, TONEPERFECT_KEY_MAX_LENGTH } from "../src/settings-store.ts";
 import { DEFAULT_EN_VOICE, DEFAULT_ZH_VOICE } from "../src/voice-config.ts";
@@ -48,11 +49,14 @@ type BackendHosts = { azure?: string; tonePerfect?: string; referenceTts?: strin
 
 type Backend = {
   call: (name: string, input?: unknown) => Promise<unknown>;
+  /** The question type activation registered, so tests can grade through the real backend wiring. */
+  readAloud: PluginQuestionTypeDefinition;
   cleanup: () => void;
 };
 
 function backendFixture(dataDirectory: string, hosts: BackendHosts = {}) {
   const handlers = new Map<string, (input: unknown) => unknown | Promise<unknown>>();
+  let readAloud: PluginQuestionTypeDefinition | undefined;
   const ctx = {
     dataDirectory,
     signal: new AbortController().signal,
@@ -61,8 +65,9 @@ function backendFixture(dataDirectory: string, hosts: BackendHosts = {}) {
       handlers.set(name, handler);
       return () => handlers.delete(name);
     },
-    registerQuestionType() {
-      return () => {};
+    registerQuestionType(value: PluginQuestionTypeDefinition) {
+      if (value.id === "read-aloud") readAloud = value;
+      return () => { if (value.id === "read-aloud") readAloud = undefined; };
     },
     registerProblemType() {
       return () => {};
@@ -86,7 +91,14 @@ function backendFixture(dataDirectory: string, hosts: BackendHosts = {}) {
     if (!handler) throw new Error(`Missing handler ${name}`);
     return handler(input);
   };
-  return { call, cleanup };
+  return {
+    call,
+    get readAloud() {
+      if (!readAloud) throw new Error("The read-aloud question type is not registered.");
+      return readAloud;
+    },
+    cleanup,
+  };
 }
 
 /** A backend with Azure credentials already saved. */
@@ -350,6 +362,98 @@ test("save-settings validates the TonePerfect key with the Azure key rules", asy
   const saved = await call("save-settings", { tonePerfectKey: "k".repeat(TONEPERFECT_KEY_MAX_LENGTH) }) as Record<string, unknown>;
   assert.equal(saved.tonePerfectConfigured, true);
   cleanup();
+});
+
+test("clearing the TonePerfect key persists across activation and sends the next zh-CN assessment to Azure", async () => {
+  const azure = await stubSpeechServer((_request, response) => sendJson(response, 200, COMPLETE_ASSESSMENT));
+  const tonePerfect = await stubSpeechServer((_request, response) => sendJson(response, 200, readTonePerfectFixture()));
+  const directory = tempDirectory();
+  try {
+    const first = backendFixture(directory, { azure: azure.host, tonePerfect: tonePerfect.host });
+    await first.call("save-settings", {
+      key: "azure-key",
+      region: "westus",
+      tonePerfectKey: "toneperfect-key",
+      targetLanguage: "zh-CN",
+      firstLanguage: "en",
+    });
+    const cleared = await first.call("save-settings", { clearTonePerfectKey: true }) as Record<string, unknown>;
+    assert.equal(cleared.tonePerfectConfigured, false);
+    assert.equal(((await first.call("get-settings")) as Record<string, unknown>).tonePerfectConfigured, false);
+    first.cleanup();
+
+    const fresh = backendFixture(directory, { azure: azure.host, tonePerfect: tonePerfect.host });
+    try {
+      assert.equal(((await fresh.call("get-settings")) as Record<string, unknown>).tonePerfectConfigured, false);
+      const result = await fresh.call("assess-pronunciation", assessInput(800, "你好", "zh-CN")) as AssessmentResult;
+      assert.equal(result.status, "ok");
+      assert.equal(azure.requests.length, 1);
+      assert.equal(tonePerfect.requests.length, 0);
+    } finally {
+      fresh.cleanup();
+    }
+  } finally {
+    await Promise.all([azure.close(), tonePerfect.close()]);
+  }
+});
+
+test("save-settings rejects clearing alongside a non-empty TonePerfect key and keeps the saved key", async () => {
+  const { call, cleanup } = backendFixture(tempDirectory());
+  await call("save-settings", { tonePerfectKey: "saved-key" });
+  await assert.rejects(
+    () => call("save-settings", { clearTonePerfectKey: true, tonePerfectKey: "  new-key  " }),
+    /cannot be saved while removing/,
+  );
+  assert.equal(((await call("get-settings")) as Record<string, unknown>).tonePerfectConfigured, true);
+  cleanup();
+});
+
+test("save-settings treats a whitespace-only key beside clearTonePerfectKey as empty and clears it", async () => {
+  const { call, cleanup } = backendFixture(tempDirectory());
+  await call("save-settings", { tonePerfectKey: "saved-key" });
+  const saved = await call("save-settings", { clearTonePerfectKey: true, tonePerfectKey: "   " }) as Record<string, unknown>;
+  assert.equal(saved.tonePerfectConfigured, false);
+  cleanup();
+});
+
+test("a zh-CN read-aloud grade after removal assesses reference timings with Azure, not TonePerfect", async () => {
+  const tts = await stubSpeechServer((_request, response) => {
+    response.writeHead(200, { "content-type": "audio/wav" });
+    response.end(REFERENCE_AUDIO);
+  });
+  const azure = await stubSpeechServer((_request, response) =>
+    sendJson(response, 200, JSON.parse(fs.readFileSync(path.join(fixtureRoot, "fixtures", "azure-zh-cn.json"), "utf8"))));
+  const tonePerfect = await stubSpeechServer((_request, response) => sendJson(response, 200, readTonePerfectFixture()));
+  const backend = backendFixture(tempDirectory(), { referenceTts: tts.host, azure: azure.host, tonePerfect: tonePerfect.host });
+  try {
+    await backend.call("save-settings", {
+      key: "azure-key",
+      region: "westus",
+      tonePerfectKey: "toneperfect-key",
+      targetLanguage: "zh-CN",
+      firstLanguage: "en",
+    });
+    await backend.call("save-settings", { clearTonePerfectKey: true });
+
+    const grade = backend.readAloud.gradeAnswer as unknown as
+      (context: PluginQuestionGradingContext<ReadAloudPayload, ReadAloudAnswer>) => Promise<ReadAloudResult>;
+    const result = await grade({
+      chatId: "chat-fixture",
+      questionId: "question-fixture",
+      variant: "teach",
+      contractVersion: 1,
+      input: { type: "check", nodeId: "node-fixture", question: "Read this aloud.", payload: { text: "你好", language: "zh-CN" } },
+      answer: { recording: Buffer.from(encodeWav16kMono(new Float32Array(800), 16_000)).toString("base64") },
+      signal: new AbortController().signal,
+    });
+    assert.equal(result.status, "ok");
+    // The learner clip plus the reference clip assessed for its timings.
+    assert.equal(azure.requests.length, 2);
+    assert.equal(tonePerfect.requests.length, 0);
+  } finally {
+    backend.cleanup();
+    await Promise.all([tts.close(), azure.close(), tonePerfect.close()]);
+  }
 });
 
 test("zh-CN reference audio sends sapi pinyin SSML with the configured voice and then serves the cache", async () => {

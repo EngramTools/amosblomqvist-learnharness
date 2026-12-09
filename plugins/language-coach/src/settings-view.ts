@@ -31,6 +31,8 @@ type FormUi = {
   save: HTMLButtonElement;
   status: HTMLParagraphElement;
   speechDescription: HTMLParagraphElement;
+  tonePerfectRow: HTMLElement;
+  removeTonePerfectKey: HTMLButtonElement;
 };
 
 type RecorderUi = {
@@ -148,10 +150,14 @@ function buildForm(document: Document): FormUi {
   status.className = "lh-language-coach-settings__status";
   status.setAttribute("role", "status");
   const speechDescription = note(document, SPEECH_KEY_DESCRIPTION);
+  const tonePerfectRow = document.createElement("div");
+  tonePerfectRow.className = "lh-language-coach-settings__key-row";
+  const removeTonePerfectKey = button(document, "button", "Remove TonePerfect key");
+  tonePerfectRow.append(fields.tonePerfectKey.field);
   form.append(
     fields.key.field,
     speechDescription,
-    fields.tonePerfectKey.field,
+    tonePerfectRow,
     note(document, TONEPERFECT_KEY_DESCRIPTION),
     fields.region.field,
     fields.enVoice.field,
@@ -161,7 +167,7 @@ function buildForm(document: Document): FormUi {
     actions,
     status,
   );
-  return { form, fields, save, status, speechDescription };
+  return { form, fields, save, status, speechDescription, tonePerfectRow, removeTonePerfectKey };
 }
 
 function buildRecorder(document: Document): RecorderUi {
@@ -206,6 +212,15 @@ function applyPublicSettings(fields: FormFields, settings: PublicSettings, profi
   fields.first.input.value = profile.firstLanguage;
 }
 
+/** The remove control exists only while a key is stored; it sits beside the field it clears. */
+function applyTonePerfectControls(form: FormUi, configured: boolean): void {
+  if (!configured) {
+    form.removeTonePerfectKey.remove();
+  } else if (form.removeTonePerfectKey.parentElement !== form.tonePerfectRow) {
+    form.tonePerfectRow.append(form.removeTonePerfectKey);
+  }
+}
+
 function settingsPayload(fields: FormFields, key: string, tonePerfectKey: string): Record<string, string> {
   return {
     region: fields.region.input.value,
@@ -232,6 +247,7 @@ type SaveDeps = {
   markNewer: () => void;
   applySettings: (settings: PublicSettings, profile: CoachProfile) => void;
   setStatus: (message: string, error?: boolean) => void;
+  busy: { saving: boolean };
 };
 
 async function saveCoachSettings(deps: SaveDeps, keys: { key: string; tonePerfectKey: string }): Promise<void> {
@@ -246,13 +262,49 @@ async function saveCoachSettings(deps: SaveDeps, keys: { key: string; tonePerfec
   deps.setStatus(savedStatus(settings, profile));
 }
 
+/** The confirmed result of a removal depends on whether Azure can take over Mandarin clips. */
+function tonePerfectRemovedStatus(settings: PublicSettings): string {
+  return settings.configured && settings.region
+    ? "TonePerfect key removed. Mandarin clips now go to Azure."
+    : "TonePerfect key removed. Add an Azure key and region to assess Mandarin.";
+}
+
+type RemoveTonePerfectKeyDeps = {
+  ctx: SettingsContext;
+  form: FormUi;
+  isLive: () => boolean;
+  markNewer: () => void;
+  applySettings: (settings: PublicSettings, profile: CoachProfile) => void;
+  setStatus: (message: string, error?: boolean) => void;
+};
+
+async function removeTonePerfectKey(deps: RemoveTonePerfectKeyDeps, busy: { saving: boolean }): Promise<void> {
+  if (busy.saving || !deps.isLive()) return;
+  busy.saving = true;
+  deps.form.removeTonePerfectKey.disabled = true;
+  try {
+    const saved = await deps.ctx.call("save-settings", { clearTonePerfectKey: true });
+    const settings = readPublicSettings(saved);
+    const profile = readCoachProfile(saved);
+    if (!deps.isLive()) return;
+    deps.form.fields.tonePerfectKey.input.value = "";
+    deps.markNewer();
+    deps.applySettings(settings, profile);
+    deps.setStatus(tonePerfectRemovedStatus(settings));
+  } catch (error) {
+    if (deps.isLive()) deps.setStatus(failureMessage(error), true);
+  } finally {
+    busy.saving = false;
+    deps.form.removeTonePerfectKey.disabled = false;
+  }
+}
+
 /** One save at a time; a failed save leaves the form ready for another attempt. */
 function createSubmitHandler(deps: SaveDeps): (event: Event) => Promise<void> {
-  let busy = false;
   return async event => {
     event.preventDefault();
-    if (busy || !deps.isLive()) return;
-    busy = true;
+    if (deps.busy.saving || !deps.isLive()) return;
+    deps.busy.saving = true;
     const key = deps.fields.key.input.value.trim();
     const tonePerfectKey = deps.fields.tonePerfectKey.input.value.trim();
     setFieldsDisabled(deps.fields, deps.save, true);
@@ -261,7 +313,7 @@ function createSubmitHandler(deps: SaveDeps): (event: Event) => Promise<void> {
     } catch (error) {
       if (deps.isLive()) deps.setStatus(failureMessage(error, key, tonePerfectKey), true);
     } finally {
-      busy = false;
+      deps.busy.saving = false;
       setFieldsDisabled(deps.fields, deps.save, false);
     }
   };
@@ -303,7 +355,8 @@ export function mountLanguageCoachSettings(container: HTMLElement, ctx: Settings
   const document = container.ownerDocument;
   const root = document.createElement("div");
   root.className = "lh-language-coach-settings";
-  const { form, fields, save, status, speechDescription } = buildForm(document);
+  const formUi = buildForm(document);
+  const { form, fields, save, status, speechDescription } = formUi;
   const recorderUi = buildRecorder(document);
   root.append(form, recorderUi.section);
   container.append(root);
@@ -338,6 +391,7 @@ export function mountLanguageCoachSettings(container: HTMLElement, ctx: Settings
   const applySettings = (settings: PublicSettings, profile: CoachProfile) => {
     appliedSettings++;
     applySavedSettings(settings, profile);
+    applyTonePerfectControls(formUi, settings.tonePerfectConfigured);
     player.setAvailable(settings);
   };
   watchEdits(
@@ -357,7 +411,9 @@ export function mountLanguageCoachSettings(container: HTMLElement, ctx: Settings
   );
   // The reference text is not a setting, so typing it only clears the player's last result.
   watchEdits([recorderUi.reference], () => { player.reset(); });
-  const onSubmit = createSubmitHandler({ ctx, fields, save, isLive, markNewer, applySettings, setStatus });
+  const saving = { saving: false };
+  const onSubmit = createSubmitHandler({ ctx, fields, save, isLive, markNewer, applySettings, setStatus, busy: saving });
+  const onRemoveTonePerfectKey = () => { void removeTonePerfectKey({ ctx, form: formUi, isLive, markNewer, applySettings, setStatus }, saving); };
   const results = createResultView(document, recorderUi.details, setStatus);
 
   const flow = createRecordingFlow({
@@ -371,6 +427,7 @@ export function mountLanguageCoachSettings(container: HTMLElement, ctx: Settings
   });
 
   form.addEventListener("submit", onSubmit);
+  formUi.removeTonePerfectKey.addEventListener("click", onRemoveTonePerfectKey);
   recorderUi.record.addEventListener("click", () => { void flow.start(); });
   recorderUi.stop.addEventListener("click", () => { void flow.stop(); });
   recorderUi.play.addEventListener("click", () => { void player.play(); });
@@ -386,6 +443,7 @@ export function mountLanguageCoachSettings(container: HTMLElement, ctx: Settings
     signal.removeEventListener("abort", dispose);
     unsubscribe();
     form.removeEventListener("submit", onSubmit);
+    formUi.removeTonePerfectKey.removeEventListener("click", onRemoveTonePerfectKey);
     fields.key.input.value = "";
     flow.dispose();
     player.dispose();
@@ -404,6 +462,7 @@ export function mountLanguageCoachSettings(container: HTMLElement, ctx: Settings
       // The saved settings decide whether Azure is usable, so the player learns them even when
       // the learner already typed something the late load must not overwrite.
       player.setAvailable(settings);
+      applyTonePerfectControls(formUi, settings.tonePerfectConfigured);
       if (!newerThanLoad) applySavedSettings(settings, profile);
     } catch {
       if (isLive() && !newerThanLoad) setStatus("The saved settings could not be read.", true);
