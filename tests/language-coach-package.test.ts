@@ -43,14 +43,25 @@ function extractZip(archive: string, pluginsDirectory: string) {
 }
 
 test("language-coach release package matches local install validation and stock app compatibility", async () => {
-	const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lh-language-coach-package-"));
+	// Real path: packaging compares the realpath of the plugin folder with its dist path (macOS tmp is a symlink).
+	const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "lh-language-coach-package-")));
 	const output = path.join(scratch, "out");
 	const pluginsDirectory = path.join(scratch, "plugins");
+	const packageRoot = path.join(scratch, "package-root");
+	const realVocab = path.join(root, "plugins", "language-coach", "dist", "vocab", "zh-CN.json");
+	const realVocabStamp = () => {
+		const stat = fs.statSync(realVocab, { throwIfNoEntry: false });
+		return stat && `${stat.ino}:${stat.mtimeMs}`;
+	};
+	const realVocabBefore = realVocabStamp();
 	try {
 		setupPlugins(root);
-		// The real vocabulary pins need network (the release workflow verifies them); package the fixture build offline.
-		await runBuild({ cacheDirectory: path.join(scratch, "vocab-cache"), pins: fixturePins, fetchFile: fixtureFetch });
-		const packaged = packageLanguageCoach({ root, outputDirectory: output, runBuild: false });
+		// The real vocabulary pins need network (the release workflow verifies them); package the fixture build offline,
+		// into a scratch root so fixture vocabulary never lands in the plugin's own dist.
+		const distDirectory = path.join(packageRoot, "plugins", "language-coach", "dist");
+		await runBuild({ distDirectory, cacheDirectory: path.join(scratch, "vocab-cache"), pins: fixturePins, fetchFile: fixtureFetch });
+		assert.equal(realVocabStamp(), realVocabBefore, "the fixture build must leave plugins/language-coach/dist untouched");
+		const packaged = packageLanguageCoach({ root: packageRoot, outputDirectory: output, runBuild: false });
 		assert.match(path.basename(packaged.archive), /^language-coach-\d+\.\d+\.\d+\.zip$/);
 		assert.equal(path.basename(packaged.archive), `language-coach-${packaged.manifest.version}.zip`);
 		fs.mkdirSync(pluginsDirectory, { recursive: true });

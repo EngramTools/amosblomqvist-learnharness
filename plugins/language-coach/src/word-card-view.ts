@@ -24,12 +24,17 @@ function playInBrowser(document: Document, source: string): Promise<void> {
   return audio.play();
 }
 
-function mountPlay(card: HTMLElement, status: HTMLElement, { call, word, locale, signal, playAudio }: WordCardOptions): void {
-  const document = card.ownerDocument;
+function playButton(document: Document): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "lh-coach-word-card__play";
   button.textContent = "Play";
+  return button;
+}
+
+function mountPlay(card: HTMLElement, status: HTMLElement, { call, word, locale, signal, playAudio }: WordCardOptions): void {
+  const document = card.ownerDocument;
+  const button = playButton(document);
   button.addEventListener("click", async () => {
     button.disabled = true;
     try {
@@ -43,7 +48,9 @@ function mountPlay(card: HTMLElement, status: HTMLElement, { call, word, locale,
       await (playAudio ?? (source => playInBrowser(document, source)))(`data:${reply.contentType};base64,${reply.audioBase64}`);
       button.disabled = false;
     } catch (error) {
-      if (!signal.aborted) status.textContent = error instanceof Error ? error.message : "The reference audio could not be played.";
+      if (signal.aborted) return;
+      status.textContent = error instanceof Error ? error.message : "The reference audio could not be played.";
+      button.disabled = false;
     }
   });
   card.append(button);
@@ -74,8 +81,11 @@ export function mountWordCard(container: HTMLElement, options: WordCardOptions):
     if (options.signal.aborted) return;
     const result = (reply ?? {}) as Record<string, unknown>;
     if (result.status === "found") renderFound(card, result, options);
-    else if (result.status === "unavailable") card.append(line(document, "status", String(result.reason)));
-    else card.append(line(document, "status", "no dictionary entry"));
+    else if (result.status === "unavailable") {
+      const play = playButton(document);
+      play.disabled = true;
+      card.append(line(document, "status", String(result.reason)), play);
+    } else card.append(line(document, "status", "no dictionary entry"));
   }, error => {
     if (!options.signal.aborted) card.append(line(document, "status", error instanceof Error ? error.message : "no dictionary entry"));
   });

@@ -92,10 +92,12 @@ code.
 ### Third-party notices
 
 - **HSK 2025 word list** — CC BY 4.0, [itsyujay/hsk3-vocabulary](https://github.com/itsyujay/hsk3-vocabulary)
-  v2026.11.7. The build downloads it (checksum-pinned) into `dist/vocab/zh-CN.json`; it is never committed.
+  v2026.11.7. That is the dataset's release tag; the word list it carries is the 2025 HSK syllabus. The build
+  downloads the pinned file (checksum-checked) and generates `dist/vocab/zh-CN.json` from it; neither is committed.
 
-- **CC-CEDICT** — CC BY-SA 4.0. The glosses subset `dist/vocab/zh-CN-glosses.json` is licensed CC BY-SA 4.0;
-  see `dist/vocab/zh-CN-glosses.NOTICE.txt`. The rest of the plugin stays AGPL-3.0-only.
+- **CC-CEDICT** — CC BY-SA 4.0. The build generates the glosses subset `dist/vocab/zh-CN-glosses.json` from the
+  pinned CC-CEDICT download; that subset is licensed CC BY-SA 4.0, see `dist/vocab/zh-CN-glosses.NOTICE.txt`. The
+  rest of the plugin stays AGPL-3.0-only.
 
 - **ts-fsrs** — MIT License, Copyright (c) 2025 Open Spaced Repetition. The plugin uses
   `ts-fsrs@5.2.3` for FSRS-6 review scheduling. The build copies the full MIT text to

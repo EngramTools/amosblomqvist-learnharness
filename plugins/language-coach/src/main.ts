@@ -25,8 +25,11 @@ export function activate(ctx: PluginFrontendContext, options: LanguageCoachFront
       mountAnswered(container, props) {
         const outcome = props.grading;
         if (!outcome) return () => {};
-        mountReadAloudResult(container, outcome, { call: ctx.call, locale: props.input.payload.language, playAudio: options.playAudio });
-        const remove = () => { container.querySelector(".lh-coach-read-aloud")?.remove(); };
+        const closeCard = mountReadAloudResult(container, outcome, { call: ctx.call, locale: props.input.payload.language, playAudio: options.playAudio });
+        const remove = () => {
+          closeCard();
+          container.querySelector(".lh-coach-read-aloud")?.remove();
+        };
         props.signal.addEventListener("abort", remove, { once: true });
         return () => {
           props.signal.removeEventListener("abort", remove);

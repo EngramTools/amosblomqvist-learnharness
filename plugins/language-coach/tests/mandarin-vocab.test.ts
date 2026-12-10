@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { isBuildEntry } from "../scripts/build.mjs";
 import { buildMandarinVocab, MANDARIN_PINS } from "../scripts/vocab-build.mjs";
 // @ts-ignore untyped repo script
 import { validateBuiltPackage } from "../../../scripts/plugin-dist-validate.mjs";
@@ -40,17 +43,42 @@ test("builds exactly the three files with lowest levels, NFC headwords and all g
   assert.ok(notice.includes("CC BY-SA 4.0") && notice.includes("CC-CEDICT"));
 });
 
-test("a wrong download under the default pins names the file and both hashes and writes nothing", async () => {
-  const root = tempFolder("vocab-bad-", temporary);
-  const outputDirectory = path.join(root, "vocab");
-  const fetchFile = async () => new TextEncoder().encode("wrong bytes");
-  await assert.rejects(
-    buildMandarinVocab({ cacheDirectory: path.join(root, "cache"), outputDirectory, fetchFile }),
-    (error: Error) => error.message.includes(MANDARIN_PINS.hsk.name) && error.message.includes(MANDARIN_PINS.hsk.sha256) && /got [0-9a-f]{64}/.test(error.message),
-  );
-  assert.equal(fs.existsSync(outputDirectory), false);
+const WRONG_BYTES = new TextEncoder().encode("wrong bytes");
+const WRONG_SHA256 = crypto.createHash("sha256").update(WRONG_BYTES).digest("hex");
+
+for (const key of ["hsk", "cedict"] as const) {
+  test(`a wrong ${key} download under its production pin names the file and both exact hashes and writes nothing`, async () => {
+    const pin = MANDARIN_PINS[key];
+    // The other source comes from the fixtures, so the build reaches this pin's download.
+    const pins = { ...fixturePins, [key]: pin };
+    const root = tempFolder("vocab-bad-", temporary);
+    const outputDirectory = path.join(root, "vocab");
+    const fetched: string[] = [];
+    const fetchFile = async (url: string) => { fetched.push(url); return url === pin.url ? WRONG_BYTES : fixtureFetch(url); };
+    await assert.rejects(
+      buildMandarinVocab({ cacheDirectory: path.join(root, "cache"), outputDirectory, fetchFile, pins }),
+      { message: `Downloaded ${pin.name} has the wrong checksum: expected sha256 ${pin.sha256}, got ${WRONG_SHA256}.` },
+    );
+    assert.ok(fetched.includes(pin.url));
+    assert.equal(fs.existsSync(outputDirectory), false);
+    assert.equal(fs.existsSync(path.join(root, "cache", pin.name)), false);
+  });
+}
+
+test("the production pins hold the recorded sha256 values", () => {
   assert.equal(MANDARIN_PINS.hsk.sha256, "9c0125b02eb2beefa41a2dc871ac29b44cb784c2b1b78b318323c1f7ed137d68");
   assert.equal(MANDARIN_PINS.cedict.sha256, "dc89df06ab949a7da7d61de3531ebfa80366b02255e42ab04c1039de08ed6d08");
+});
+
+test("build entry runs when invoked through a symlinked path", () => {
+  const script = fileURLToPath(new URL("../scripts/build.mjs", import.meta.url));
+  const folder = tempFolder("build-link-", temporary);
+  const link = path.join(folder, "build.mjs");
+  fs.symlinkSync(script, link);
+  assert.equal(isBuildEntry(link), true);
+  assert.equal(isBuildEntry(script), true);
+  assert.equal(isBuildEntry(fileURLToPath(new URL("../scripts/vocab-build.mjs", import.meta.url))), false);
+  assert.equal(isBuildEntry(path.join(folder, "missing.mjs")), false);
 });
 
 test("a bad cached file is fetched again once, and a warm cache builds offline", async () => {

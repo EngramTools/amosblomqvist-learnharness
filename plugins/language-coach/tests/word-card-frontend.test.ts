@@ -16,8 +16,12 @@ after(() => { for (const directory of temporary) fs.rmSync(directory, { recursiv
 const AUDIO = Buffer.from("RIFFfake-audio");
 const RESULT = { status: "ok", version: 1, words: [{ word: "周末", score: 90 }, { word: "你好吗", score: 80 }] };
 
-async function setup(directory: string, withKey = true) {
-  const stub = await stubSpeechServer((_request, response) => { response.writeHead(200, { "content-type": "audio/mpeg" }); response.end(AUDIO); });
+type SetupOptions = { withKey?: boolean; playAudio?: (source: string) => Promise<void>; audioDelayMs?: number };
+
+async function setup(directory: string, { withKey = true, playAudio, audioDelayMs = 0 }: SetupOptions = {}) {
+  const stub = await stubSpeechServer((_request, response) => {
+    setTimeout(() => { response.writeHead(200, { "content-type": "audio/mpeg" }); response.end(AUDIO); }, audioDelayMs);
+  });
   const handlers = new Map<string, (input: unknown) => unknown>();
   const ctx = {
     directory, dataDirectory: tempFolder("wc-data-", temporary), signal: new AbortController().signal, events: { emit() {} },
@@ -36,19 +40,22 @@ async function setup(directory: string, withKey = true) {
     registerQuestionRenderer(value: PluginQuestionRenderer) { if (value.id === "read-aloud") renderer = value; return () => {}; },
     registerProblemRenderer: () => () => {},
     registerSettings: () => () => {},
-  } as unknown as PluginFrontendContext, { playAudio: async source => { played.push(source); } });
+  } as unknown as PluginFrontendContext, { playAudio: playAudio ?? (async source => { played.push(source); }) });
   const container = document.createElement("div");
   document.body.append(container);
-  renderer!.mountAnswered!(container, {
+  const view = new AbortController();
+  const cleanup = renderer!.mountAnswered!(container, {
     input: { question: "Read", type: "check", nodeId: "n", payload: { text: "周末 你好吗", language: "zh-CN" } },
-    grading: { result: RESULT }, signal: new AbortController().signal,
-  } as never);
+    grading: { result: RESULT }, signal: view.signal,
+  } as never) as () => void;
   const tap = async (word: string) => {
     (container.querySelector(`button[data-word="${word}"]`) as HTMLElement).click();
     await new Promise(resolve => setTimeout(resolve, 20));
   };
-  return { container, stub, played, tap };
+  return { container, stub, played, tap, view, cleanup };
 }
+
+const playButton = (container: HTMLElement) => container.querySelector(".lh-coach-word-card__play") as HTMLButtonElement | null;
 
 test("tapping a word shows its card and Play sends the word to the TTS stub", async () => {
   const { container, stub, played, tap } = await setup(await buildFixtureDist(temporary));
@@ -71,7 +78,7 @@ test("tapping a word shows its card and Play sends the word to the TTS stub", as
 });
 
 test("Play without a saved key shows the reason and calls nothing", async () => {
-  const { container, stub, played, tap } = await setup(await buildFixtureDist(temporary), false);
+  const { container, stub, played, tap } = await setup(await buildFixtureDist(temporary), { withKey: false });
   try {
     await tap("周末");
     (container.querySelector(".lh-coach-word-card__play") as HTMLElement).click();
@@ -79,6 +86,7 @@ test("Play without a saved key shows the reason and calls nothing", async () => 
     assert.ok(container.textContent!.includes("Add an Azure Speech key in Language coach settings."));
     assert.equal(stub.requests.length, 0);
     assert.equal(played.length, 0);
+    assert.equal(playButton(container)?.disabled, true);
   } finally { await stub.close(); }
 });
 
@@ -90,6 +98,51 @@ test("a truncated vocabulary shows that it is unreadable", async () => {
   try {
     await tap("周末");
     assert.ok(container.textContent!.includes("vocabulary data is unreadable"));
+    assert.equal(playButton(container)?.disabled, true);
+  } finally { await stub.close(); }
+});
+
+test("disposing the answered view before reference audio arrives aborts the open card and plays nothing", async () => {
+  const dist = await buildFixtureDist(temporary);
+  const disposals: [string, (view: { view: AbortController; cleanup: () => void }) => void][] = [
+    ["renderer signal", view => view.view.abort()],
+    ["cleanup", view => view.cleanup()],
+  ];
+  for (const [how, dispose] of disposals) {
+    const view = await setup(dist, { audioDelayMs: 100 });
+    try {
+      await view.tap("周末");
+      playButton(view.container)!.click();
+      await new Promise(resolve => setTimeout(resolve, 20));
+      dispose(view);
+      await new Promise(resolve => setTimeout(resolve, 250));
+      assert.equal(view.stub.requests.length, 1, how);
+      assert.equal(view.played.length, 0, how);
+      assert.equal(view.container.querySelector(".lh-coach-word-card"), null, how);
+    } finally { await view.stub.close(); }
+  }
+});
+
+test("a failed playback re-enables Play and a retry plays", async () => {
+  const played: string[] = [];
+  let attempts = 0;
+  const playAudio = async (source: string) => {
+    attempts++;
+    if (attempts === 1) throw new Error("playback was blocked");
+    played.push(source);
+  };
+  const { container, stub, tap } = await setup(await buildFixtureDist(temporary), { playAudio });
+  try {
+    await tap("周末");
+    playButton(container)!.click();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.ok(container.textContent!.includes("playback was blocked"));
+    assert.equal(playButton(container)!.disabled, false);
+    playButton(container)!.click();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(attempts, 2);
+    assert.equal(played.length, 1);
+    assert.equal(playButton(container)!.disabled, false);
   } finally { await stub.close(); }
 });
 

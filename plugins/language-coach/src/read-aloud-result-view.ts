@@ -92,16 +92,18 @@ function mountWord(document: Document, list: HTMLElement, word: WordScore, tap?:
   list.append(item);
 }
 
-/** One card at a time: tapping the open row again, or another row, collapses it. */
-function wordCardOpener(access: WordCardAccess): (row: HTMLElement, word: string) => void {
+/** One card at a time: tapping the open row again, or another row, collapses it; `close` aborts the open card. */
+function wordCardOpener(access: WordCardAccess): { tap: (row: HTMLElement, word: string) => void; close: () => void } {
   let open: { row: HTMLElement; card: HTMLElement; abort: AbortController } | undefined;
-  return (row, word) => {
+  const close = () => {
+    if (!open) return;
+    open.abort.abort();
+    open.card.remove();
+    open = undefined;
+  };
+  const tap = (row: HTMLElement, word: string) => {
     const same = open?.row === row;
-    if (open) {
-      open.abort.abort();
-      open.card.remove();
-      open = undefined;
-    }
+    close();
     if (same) return;
     const card = row.ownerDocument.createElement("div");
     card.className = "lh-coach-read-aloud__word-card";
@@ -110,29 +112,31 @@ function wordCardOpener(access: WordCardAccess): (row: HTMLElement, word: string
     open = { row, card, abort };
     mountWordCard(card, { ...access, word, signal: abort.signal });
   };
+  return { tap, close };
 }
 
-/** Render a saved read-aloud result; returns nothing, mounts into `container`. */
-export function mountReadAloudResult(container: HTMLElement, grading: PluginQuestionGradingOutcome, cards?: WordCardAccess): void {
+/** Render a saved read-aloud result into `container`; the returned function aborts any open word card. */
+export function mountReadAloudResult(container: HTMLElement, grading: PluginQuestionGradingOutcome, cards?: WordCardAccess): () => void {
   const document = container.ownerDocument;
   const root = document.createElement("div");
   root.className = "lh-coach-read-aloud";
   container.append(root);
   if ("error" in grading) {
     mountUnavailable(document, root, grading.error);
-    return;
+    return () => {};
   }
   const result: ReadAloudResult = grading.result as ReadAloudResult;
   if (result.status !== "ok") {
     mountUnavailable(document, root, result.reason);
-    return;
+    return () => {};
   }
   const words = section(document, "lh-coach-read-aloud__words", "Each word");
   const list = document.createElement("ul");
   list.className = "lh-coach-read-aloud__word-list";
-  const tap = cards && wordCardOpener(cards);
-  for (const word of result.words) mountWord(document, list, word, tap);
+  const opener = cards && wordCardOpener(cards);
+  for (const word of result.words) mountWord(document, list, word, opener?.tap);
   words.append(list);
   root.append(words);
   if (result.pitch) root.append(mountPitchOverlay(document, result.pitch));
+  return opener?.close ?? (() => {});
 }

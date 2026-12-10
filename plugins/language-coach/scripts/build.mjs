@@ -38,4 +38,15 @@ export async function runBuild({
   console.log(`Built ${output}`);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await runBuild();
+/** Whether `scriptPath` (process.argv[1]) names this file, also through a symlink: Node resolves symlinks for import.meta.url only. */
+export function isBuildEntry(scriptPath = process.argv[1]) {
+  if (!scriptPath) return false;
+  try {
+    return fs.realpathSync(scriptPath) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+if (isBuildEntry()) await runBuild();
