@@ -58,10 +58,10 @@ test("tapping a word shows its card and Play sends the word to the TTS stub", as
     (container.querySelector(".lh-coach-word-card__play") as HTMLElement).click();
     await new Promise(resolve => setTimeout(resolve, 100));
     assert.equal(stub.requests.length, 1);
-    assert.ok(stub.requests[0].body.toString("utf8").includes("周末"));
+    assert.ok(stub.requests[0]!.body.toString("utf8").includes("周末"));
     assert.equal(played.length, 1);
-    assert.ok(played[0].startsWith("data:audio/"));
-    assert.deepEqual(Buffer.from(played[0].split(",")[1], "base64"), AUDIO);
+    assert.ok(played[0]!.startsWith("data:audio/"));
+    assert.deepEqual(Buffer.from(played[0]!.split(",")[1]!, "base64"), AUDIO);
     await tap("周末");
     assert.equal(container.querySelector(".lh-coach-word-card"), null);
     await tap("你好吗");

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { after, test } from "node:test";
 import { buildMandarinVocab, MANDARIN_PINS } from "../scripts/vocab-build.mjs";
+// @ts-ignore untyped repo script
 import { validateBuiltPackage } from "../../../scripts/plugin-dist-validate.mjs";
 import { buildFixtureDist, fixtureFetch, fixturePins, tempFolder } from "./support/vocab-fixture.ts";
 import { activate } from "../src/backend.ts";
