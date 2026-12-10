@@ -243,8 +243,9 @@ async function setFont(page, stack, size) {
 				document.head.appendChild(rule);
 			}
 			// The matrix reads every plan block, including offscreen ones. Keep
-			// those older rows laid out at every size so their probes observe font
-			// and size changes before the labels are compared with their boxes.
+			// those older rows laid out for every font and size: a skipped row
+			// keeps its last layout until it is shown, so its probe must observe
+			// the new metrics before we compare the labels with their boxes.
 			rule.textContent = `
 				[data-older-transcript-row]:has([data-testid="plan-block-full"]) { content-visibility: visible; }
 				${z ? `:is(svg[aria-label="Plan diagram"], svg[data-plan-probe]) .text-xs { font-size: ${z} !important; }` : ""}
