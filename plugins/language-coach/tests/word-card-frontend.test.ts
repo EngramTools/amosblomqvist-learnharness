@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { after, test } from "node:test";
+import { parseHTML } from "linkedom";
+import type { PluginBackendContext, PluginFrontendContext, PluginQuestionRenderer } from "learnharness-plugin-api";
+import { activate as activateBackend } from "../src/backend.ts";
+import { activate as activateFrontend } from "../src/main.ts";
+import { mountReadAloudResult } from "../src/read-aloud-result-view.ts";
+import { sendJson, stubSpeechServer } from "./support/http-stub.ts";
+import { buildFixtureDist, tempFolder } from "./support/vocab-fixture.ts";
+
+const temporary: string[] = [];
+after(() => { for (const directory of temporary) fs.rmSync(directory, { recursive: true, force: true }); });
+
+const AUDIO = Buffer.from("RIFFfake-audio");
+const RESULT = { status: "ok", version: 1, words: [{ word: "周末", score: 90 }, { word: "你好吗", score: 80 }] };
+
+async function setup(directory: string, withKey = true) {
+  const stub = await stubSpeechServer((_request, response) => { response.writeHead(200, { "content-type": "audio/mpeg" }); response.end(AUDIO); });
+  const handlers = new Map<string, (input: unknown) => unknown>();
+  const ctx = {
+    directory, dataDirectory: tempFolder("wc-data-", temporary), signal: new AbortController().signal, events: { emit() {} },
+    handle(name: string, handler: (input: unknown) => unknown) { handlers.set(name, handler); return () => {}; },
+    registerQuestionType: () => () => {}, registerProblemType: () => () => {}, registerInstructions: () => () => {}, registerTools: () => () => {},
+  } as unknown as PluginBackendContext;
+  activateBackend(ctx, { referenceTts: { endpointBase: stub.host } });
+  const call = async (name: string, input?: unknown) => handlers.get(name)!(input);
+  if (withKey) await call("save-settings", { key: "azure-key", region: "westus", targetLanguage: "zh-CN", firstLanguage: "en" });
+  const { document } = parseHTML("<!doctype html><html><body></body></html>");
+  let renderer: PluginQuestionRenderer | undefined;
+  const played: string[] = [];
+  activateFrontend({
+    ui: {}, call,
+    onNotification: () => () => {},
+    registerQuestionRenderer(value: PluginQuestionRenderer) { if (value.id === "read-aloud") renderer = value; return () => {}; },
+    registerProblemRenderer: () => () => {},
+    registerSettings: () => () => {},
+  } as unknown as PluginFrontendContext, { playAudio: async source => { played.push(source); } });
+  const container = document.createElement("div");
+  document.body.append(container);
+  renderer!.mountAnswered!(container, {
+    input: { question: "Read", type: "check", nodeId: "n", payload: { text: "周末 你好吗", language: "zh-CN" } },
+    grading: { result: RESULT }, signal: new AbortController().signal,
+  } as never);
+  const tap = async (word: string) => {
+    (container.querySelector(`button[data-word="${word}"]`) as HTMLElement).click();
+    await new Promise(resolve => setTimeout(resolve, 20));
+  };
+  return { container, stub, played, tap };
+}
+
+test("tapping a word shows its card and Play sends the word to the TTS stub", async () => {
+  const { container, stub, played, tap } = await setup(await buildFixtureDist(temporary));
+  try {
+    await tap("周末");
+    for (const text of ["zhōumò", "weekend", "HSK 3"]) assert.ok(container.textContent!.includes(text), text);
+    (container.querySelector(".lh-coach-word-card__play") as HTMLElement).click();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(stub.requests.length, 1);
+    assert.ok(stub.requests[0].body.toString("utf8").includes("周末"));
+    assert.equal(played.length, 1);
+    assert.ok(played[0].startsWith("data:audio/"));
+    assert.deepEqual(Buffer.from(played[0].split(",")[1], "base64"), AUDIO);
+    await tap("周末");
+    assert.equal(container.querySelector(".lh-coach-word-card"), null);
+    await tap("你好吗");
+    assert.ok(container.textContent!.includes("no dictionary entry"));
+    assert.equal(container.querySelector(".lh-coach-word-card__play"), null);
+  } finally { await stub.close(); }
+});
+
+test("Play without a saved key shows the reason and calls nothing", async () => {
+  const { container, stub, played, tap } = await setup(await buildFixtureDist(temporary), false);
+  try {
+    await tap("周末");
+    (container.querySelector(".lh-coach-word-card__play") as HTMLElement).click();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.ok(container.textContent!.includes("Add an Azure Speech key in Language coach settings."));
+    assert.equal(stub.requests.length, 0);
+    assert.equal(played.length, 0);
+  } finally { await stub.close(); }
+});
+
+test("a truncated vocabulary shows that it is unreadable", async () => {
+  const dist = await buildFixtureDist(temporary);
+  const file = path.join(dist, "vocab", "zh-CN.json");
+  fs.writeFileSync(file, fs.readFileSync(file, "utf8").slice(0, 20));
+  const { container, stub, tap } = await setup(dist);
+  try {
+    await tap("周末");
+    assert.ok(container.textContent!.includes("vocabulary data is unreadable"));
+  } finally { await stub.close(); }
+});
+
+test("without the third argument rows are not buttons", () => {
+  const { document } = parseHTML("<!doctype html><html><body></body></html>");
+  const container = document.createElement("div");
+  mountReadAloudResult(container, { result: RESULT } as never);
+  assert.equal(container.querySelectorAll("button").length, 0);
+  assert.equal(container.querySelectorAll("li").length, 2);
+});

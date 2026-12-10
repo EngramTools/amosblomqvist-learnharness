@@ -1,3 +1,4 @@
 .sdk/
 dist/
 node_modules/
+.vocab-cache/

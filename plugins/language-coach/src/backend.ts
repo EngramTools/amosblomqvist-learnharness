@@ -29,6 +29,7 @@ import { acceptTimings, alignedSyllableTimings, computePitchOverlay } from "./re
 import type { PitchOverlay } from "./read-aloud-contract.ts";
 import { pronunciationFor } from "./pronunciation.ts";
 import { normalizeVoice } from "./voice-config.ts";
+import { loadVocabulary, lookupWord } from "./vocab-lookup.ts";
 import { weakObservations } from "./weak-sounds.ts";
 import {
   loadSettings,
@@ -341,6 +342,18 @@ function assessmentHandlers(deps: AssessmentHandlerDeps): (() => void)[] {
   ];
 }
 
+function vocabularyHandlers(ctx: PluginBackendContext, assertActive: () => void): (() => void)[] {
+  const vocabulary = loadVocabulary(ctx.directory);
+  return [
+    ctx.handle("lookup-word", input => {
+      assertActive();
+      const word = isRecord(input) ? input.word : undefined;
+      if (typeof word !== "string" || !word.trim()) throw new Error("Expected a word.");
+      return lookupWord(vocabulary, normalizeTargetLanguage(isRecord(input) ? input.locale : undefined), word);
+    }),
+  ];
+}
+
 /** The weak-sound ledger, or nothing when its file is unreadable: spoken review is then off, but the coach still works. */
 function loadReviews(directory: string): ReviewStore | undefined {
   try {
@@ -383,6 +396,7 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
   const disposers = [
     ...settingsHandlers(ctx, settings, assertActive),
     ...learnerHandlers(ctx, settings, assertActive),
+    ...vocabularyHandlers(ctx, assertActive),
     ...assessmentHandlers({ ctx, settings, options, assertActive, reviews, now }),
   ];
   const disposeAll = () => {

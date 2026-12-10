@@ -1,0 +1,119 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+
+/** Pinned downloads for the Mandarin word data; sha256 values were computed from the downloads on 2026-12-10. */
+export const MANDARIN_PINS = {
+  hsk: {
+    name: "hsk3_words.json",
+    url: "https://raw.githubusercontent.com/itsyujay/hsk3-vocabulary/15154d4eaecfe9e98dc7700f0d7ffd295c08480b/dist/hsk3_words.json",
+    sha256: "9c0125b02eb2beefa41a2dc871ac29b44cb784c2b1b78b318323c1f7ed137d68",
+  },
+  cedict: {
+    name: "cedict.json",
+    url: "https://cdn.jsdelivr.net/npm/cedict-json@1.3.20251213/cedict.json",
+    sha256: "dc89df06ab949a7da7d61de3531ebfa80366b02255e42ab04c1039de08ed6d08",
+  },
+};
+
+const NOTICE = `CC-CEDICT glosses (zh-CN-glosses.json)
+
+This file is derived from CC-CEDICT, a community-maintained Chinese-English dictionary
+(https://cc-cedict.org), taken from the npm release cedict-json@1.3.20251213 (a dated
+snapshot declared CC-BY-SA-4.0). It keeps only the entries whose simplified form is an
+HSK headword in zh-CN.json.
+
+This file is licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/).
+The rest of the language-coach plugin stays licensed AGPL-3.0-only.
+`;
+
+const sha256 = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
+
+function readCached(file, pin) {
+  try {
+    const bytes = fs.readFileSync(file);
+    return sha256(bytes) === pin.sha256 ? bytes : undefined;
+  } catch (error) {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+/** A cached file is verified on every read; a stale one is discarded and fetched once more. */
+async function pinnedBytes(pin, cacheDirectory, fetchFile) {
+  const file = path.join(cacheDirectory, pin.name);
+  const cached = readCached(file, pin);
+  if (cached) return cached;
+  fs.rmSync(file, { force: true });
+  const bytes = Buffer.from(await fetchFile(pin.url));
+  const actual = sha256(bytes);
+  if (actual !== pin.sha256) {
+    throw new Error(`Downloaded ${pin.name} has the wrong checksum: expected sha256 ${pin.sha256}, got ${actual}.`);
+  }
+  fs.mkdirSync(cacheDirectory, { recursive: true });
+  fs.writeFileSync(file, bytes);
+  return bytes;
+}
+
+/** One entry per distinct headword: lowest level, first pinyin, in first-seen order. */
+function headwordTable(entries) {
+  const table = new Map();
+  for (const entry of entries) {
+    const hanzi = entry.hanzi.normalize("NFC");
+    const known = table.get(hanzi);
+    if (!known) table.set(hanzi, [hanzi, entry.pinyin.normalize("NFC"), entry.level]);
+    else if (entry.level < known[2]) known[2] = entry.level;
+  }
+  return [...table.values()];
+}
+
+function glossTable(cedict, headwords) {
+  const glosses = {};
+  for (const entry of cedict) {
+    const word = entry.simplified.normalize("NFC");
+    if (headwords.has(word)) (glosses[word] ??= []).push(...entry.english);
+  }
+  return glosses;
+}
+
+/** Swap the folder in: a rename onto a non-empty folder fails, so the old one moves aside first. */
+function replaceFolder(temporary, output) {
+  const aside = `${output}.old-${process.pid}`;
+  const hadOld = fs.existsSync(output);
+  if (hadOld) fs.renameSync(output, aside);
+  try {
+    fs.renameSync(temporary, output);
+  } catch (error) {
+    if (hadOld) fs.renameSync(aside, output);
+    throw error;
+  }
+  fs.rmSync(aside, { recursive: true, force: true });
+}
+
+function logCounts(table) {
+  const counts = new Map();
+  for (const [, , level] of table) counts.set(level, (counts.get(level) ?? 0) + 1);
+  for (const level of [...counts.keys()].sort((a, b) => a - b)) {
+    console.log(`HSK ${level === 7 ? "7-9" : level}: ${counts.get(level)} headwords`);
+  }
+}
+
+export async function buildMandarinVocab({ cacheDirectory, outputDirectory, fetchFile, pins = MANDARIN_PINS }) {
+  const hskBytes = await pinnedBytes(pins.hsk, cacheDirectory, fetchFile);
+  const cedictBytes = await pinnedBytes(pins.cedict, cacheDirectory, fetchFile);
+  const table = headwordTable(JSON.parse(hskBytes.toString("utf8")));
+  const glosses = glossTable(JSON.parse(cedictBytes.toString("utf8")), new Set(table.map(row => row[0])));
+  logCounts(table);
+  const temporary = `${outputDirectory}.tmp-${process.pid}`;
+  fs.rmSync(temporary, { recursive: true, force: true });
+  fs.mkdirSync(temporary, { recursive: true });
+  try {
+    fs.writeFileSync(path.join(temporary, "zh-CN.json"), JSON.stringify(table));
+    fs.writeFileSync(path.join(temporary, "zh-CN-glosses.json"), JSON.stringify(glosses));
+    fs.writeFileSync(path.join(temporary, "zh-CN-glosses.NOTICE.txt"), NOTICE);
+    replaceFolder(temporary, outputDirectory);
+  } catch (error) {
+    fs.rmSync(temporary, { recursive: true, force: true });
+    throw error;
+  }
+}
