@@ -7,7 +7,7 @@ import type { PluginBackendContext, PluginFrontendContext, PluginQuestionRendere
 import { activate as activateBackend } from "../src/backend.ts";
 import { activate as activateFrontend } from "../src/main.ts";
 import { mountReadAloudResult } from "../src/read-aloud-result-view.ts";
-import { sendJson, stubSpeechServer } from "./support/http-stub.ts";
+import { stubSpeechServer } from "./support/http-stub.ts";
 import { buildFixtureDist, tempFolder } from "./support/vocab-fixture.ts";
 
 const temporary: string[] = [];
