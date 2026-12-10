@@ -12,6 +12,9 @@ import { packageLanguageCoach } from "../scripts/package-language-coach.mjs";
 import { createStoredZip } from "../scripts/create-stored-zip.mjs";
 import { validateBuiltManifest, validateBuiltPackage } from "../scripts/plugin-dist-validate.mjs";
 import { setupPlugins } from "../scripts/setup-plugins.mjs";
+// @ts-ignore untyped plugin build script
+import { runBuild } from "../plugins/language-coach/scripts/build.mjs";
+import { fixtureFetch, fixturePins } from "../plugins/language-coach/tests/support/vocab-fixture.ts";
 import { parsePluginManifest } from "../src/core/plugins.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -39,13 +42,26 @@ function extractZip(archive: string, pluginsDirectory: string) {
 	}
 }
 
-test("language-coach release package matches local install validation and stock app compatibility", () => {
-	const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lh-language-coach-package-"));
+test("language-coach release package matches local install validation and stock app compatibility", async () => {
+	// Real path: packaging compares the realpath of the plugin folder with its dist path (macOS tmp is a symlink).
+	const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "lh-language-coach-package-")));
 	const output = path.join(scratch, "out");
 	const pluginsDirectory = path.join(scratch, "plugins");
+	const packageRoot = path.join(scratch, "package-root");
+	const realVocab = path.join(root, "plugins", "language-coach", "dist", "vocab", "zh-CN.json");
+	const realVocabStamp = () => {
+		const stat = fs.statSync(realVocab, { throwIfNoEntry: false });
+		return stat && `${stat.ino}:${stat.mtimeMs}`;
+	};
+	const realVocabBefore = realVocabStamp();
 	try {
 		setupPlugins(root);
-		const packaged = packageLanguageCoach({ root, outputDirectory: output, runBuild: true });
+		// The real vocabulary pins need network (the release workflow verifies them); package the fixture build offline,
+		// into a scratch root so fixture vocabulary never lands in the plugin's own dist.
+		const distDirectory = path.join(packageRoot, "plugins", "language-coach", "dist");
+		await runBuild({ distDirectory, cacheDirectory: path.join(scratch, "vocab-cache"), pins: fixturePins, fetchFile: fixtureFetch });
+		assert.equal(realVocabStamp(), realVocabBefore, "the fixture build must leave plugins/language-coach/dist untouched");
+		const packaged = packageLanguageCoach({ root: packageRoot, outputDirectory: output, runBuild: false });
 		assert.match(path.basename(packaged.archive), /^language-coach-\d+\.\d+\.\d+\.zip$/);
 		assert.equal(path.basename(packaged.archive), `language-coach-${packaged.manifest.version}.zip`);
 		fs.mkdirSync(pluginsDirectory, { recursive: true });

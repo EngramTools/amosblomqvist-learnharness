@@ -9,7 +9,9 @@ import { CONTRACT_VERSION as LESSON_CONTRACT_VERSION, QUESTION_TYPE_ID as LESSON
 import { mountLanguageCoachSettings } from "./settings-view.ts";
 import { spokenReviewRenderer } from "./spoken-review-renderer.ts";
 
-export function activate(ctx: PluginFrontendContext): () => void {
+export type LanguageCoachFrontendOptions = { /** Test seam for the word card Play button. */ playAudio?: (source: string) => Promise<void> };
+
+export function activate(ctx: PluginFrontendContext, options: LanguageCoachFrontendOptions = {}): () => void {
   const cleanups = [
     ctx.registerQuestionRenderer({
       id: QUESTION_TYPE_ID,
@@ -23,8 +25,11 @@ export function activate(ctx: PluginFrontendContext): () => void {
       mountAnswered(container, props) {
         const outcome = props.grading;
         if (!outcome) return () => {};
-        mountReadAloudResult(container, outcome);
-        const remove = () => { container.querySelector(".lh-coach-read-aloud")?.remove(); };
+        const closeCard = mountReadAloudResult(container, outcome, { call: ctx.call, locale: props.input.payload.language, playAudio: options.playAudio });
+        const remove = () => {
+          closeCard();
+          container.querySelector(".lh-coach-read-aloud")?.remove();
+        };
         props.signal.addEventListener("abort", remove, { once: true });
         return () => {
           props.signal.removeEventListener("abort", remove);

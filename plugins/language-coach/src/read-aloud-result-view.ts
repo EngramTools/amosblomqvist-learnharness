@@ -1,6 +1,11 @@
 import type { PluginQuestionGradingOutcome } from "learnharness-plugin-api";
 import type { PhonemeScore, ReadAloudResult, WordScore } from "./read-aloud-contract.ts";
 import { mountPitchOverlay } from "./read-aloud-pitch-view.ts";
+import type { CoachLocale } from "./judge-types.ts";
+import { mountWordCard, type WordCardOptions } from "./word-card-view.ts";
+
+/** Tapping a word row opens its dictionary card; without this the rows are plain items. */
+export type WordCardAccess = Pick<WordCardOptions, "call" | "playAudio"> & { locale: CoachLocale };
 
 /** The answered card: one row per word, with per-sound (en-US) or per-syllable (zh-CN) detail. */
 
@@ -43,7 +48,7 @@ function wordScoreText(word: WordScore): string {
   return word.score === undefined ? "score unavailable" : `${Math.round(word.score)}`;
 }
 
-function mountWord(document: Document, list: HTMLElement, word: WordScore): void {
+function mountWord(document: Document, list: HTMLElement, word: WordScore, tap?: (row: HTMLElement, word: string) => void): void {
   const item = document.createElement("li");
   item.className = "lh-coach-read-aloud__word";
   item.dataset.word = word.word;
@@ -75,29 +80,63 @@ function mountWord(document: Document, list: HTMLElement, word: WordScore): void
     detail.textContent = "no syllable detail";
     item.append(detail);
   }
+  if (tap) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "lh-coach-read-aloud__word-button";
+    button.dataset.word = word.word;
+    button.append(...item.childNodes);
+    button.addEventListener("click", () => tap(item, word.word));
+    item.append(button);
+  }
   list.append(item);
 }
 
-/** Render a saved read-aloud result; returns nothing, mounts into `container`. */
-export function mountReadAloudResult(container: HTMLElement, grading: PluginQuestionGradingOutcome): void {
+/** One card at a time: tapping the open row again, or another row, collapses it; `close` aborts the open card. */
+function wordCardOpener(access: WordCardAccess): { tap: (row: HTMLElement, word: string) => void; close: () => void } {
+  let open: { row: HTMLElement; card: HTMLElement; abort: AbortController } | undefined;
+  const close = () => {
+    if (!open) return;
+    open.abort.abort();
+    open.card.remove();
+    open = undefined;
+  };
+  const tap = (row: HTMLElement, word: string) => {
+    const same = open?.row === row;
+    close();
+    if (same) return;
+    const card = row.ownerDocument.createElement("div");
+    card.className = "lh-coach-read-aloud__word-card";
+    row.append(card);
+    const abort = new AbortController();
+    open = { row, card, abort };
+    mountWordCard(card, { ...access, word, signal: abort.signal });
+  };
+  return { tap, close };
+}
+
+/** Render a saved read-aloud result into `container`; the returned function aborts any open word card. */
+export function mountReadAloudResult(container: HTMLElement, grading: PluginQuestionGradingOutcome, cards?: WordCardAccess): () => void {
   const document = container.ownerDocument;
   const root = document.createElement("div");
   root.className = "lh-coach-read-aloud";
   container.append(root);
   if ("error" in grading) {
     mountUnavailable(document, root, grading.error);
-    return;
+    return () => {};
   }
   const result: ReadAloudResult = grading.result as ReadAloudResult;
   if (result.status !== "ok") {
     mountUnavailable(document, root, result.reason);
-    return;
+    return () => {};
   }
   const words = section(document, "lh-coach-read-aloud__words", "Each word");
   const list = document.createElement("ul");
   list.className = "lh-coach-read-aloud__word-list";
-  for (const word of result.words) mountWord(document, list, word);
+  const opener = cards && wordCardOpener(cards);
+  for (const word of result.words) mountWord(document, list, word, opener?.tap);
   words.append(list);
   root.append(words);
   if (result.pitch) root.append(mountPitchOverlay(document, result.pitch));
+  return opener?.close ?? (() => {});
 }
