@@ -183,8 +183,9 @@ tool to read the profile; they also use it before asking what the learner likes 
 listen about. When `learner_profile` reports `needsInterests: true`, the teacher or practice
 agent asks once what the learner likes to read and listen about, then stores the answer with
 `save_interests`. After a list is saved they stop asking; later changes can be saved with
-`save_interests`, or by editing the interests in the **Learning profile** section and
-selecting **Save**.
+`save_interests`, which replaces the saved list, so the agent reads the profile first and
+sends the complete updated list. The learner can also edit the interests in the
+**Learning profile** section and select **Save**.
 
 The profile lives in `learner.json` in this plugin's data directory
 (`<plugins-directory>/language-coach/data/`), beside the other plugin data.

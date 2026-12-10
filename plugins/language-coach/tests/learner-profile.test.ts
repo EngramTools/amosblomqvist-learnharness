@@ -54,6 +54,7 @@ type ToolResult = {
 
 type Tool = {
   name: string;
+  description: string;
   execute: (toolCallId: string, params: unknown, signal?: AbortSignal) => Promise<ToolResult>;
 };
 
@@ -256,10 +257,27 @@ test("a save changes only the fields it sends, and null clears the level", async
   }
 });
 
+test("the interest limits accept exactly 60 characters and 10 distinct interests", async () => {
+  const backend = backendFixture();
+  try {
+    const longest = "x".repeat(60);
+    const saved = profile(await backend.call("save-learner-profile", { locale: "en-US", interests: [longest] }));
+    assert.deepEqual(saved.interests, [longest]);
+
+    const ten = Array.from({ length: 10 }, (_, index) => `hobby ${index}`);
+    const withDuplicate = profile(await backend.call("save-learner-profile", { locale: "en-US", interests: [...ten, "HOBBY 0"] }));
+    assert.deepEqual(withDuplicate.interests, ten);
+  } finally {
+    backend.cleanup();
+  }
+});
+
 for (const [label, content] of [
   ["invalid JSON", '{"version":1,"locales":'],
   ["an invalid locale profile", '{"version":1,"locales":{"en-US":{"interests":"football","words":[],"passages":[]}}}'],
   ["a newer store version", '{"version":2,"locales":{}}'],
+  ["a words field that is not a list", '{"version":1,"locales":{"en-US":{"interests":[],"words":{},"passages":[]}}}'],
+  ["a stored level outside the bands", '{"version":1,"locales":{"zh-CN":{"workingLevel":7,"interests":[],"words":[],"passages":[]}}}'],
 ] as const) {
   test(`a learner file with ${label} makes both handlers reject without rewriting it`, async () => {
     const directory = tempDirectory();
@@ -294,6 +312,11 @@ test("teacher and practice see the learner profile tools and instructions", asyn
       assert.match(backend.instructionsFor(agent), /call learner_profile before choosing a passage topic/);
       assert.match(backend.instructionsFor(agent), /ask the learner once/);
       assert.match(backend.instructionsFor(agent), /save_interests/);
+      assert.match(
+        backend.instructionsFor(agent),
+        /call learner_profile, then call save_interests with the complete updated list/,
+      );
+      assert.match(backend.tool(agent, "save_interests").description, /Replaces the saved list: send the complete list/);
     }
   } finally {
     backend.cleanup();
@@ -315,6 +338,25 @@ test("save_interests normalizes duplicates and rejects an empty list", async () 
     assert.equal(empty.isError, true);
     assert.match(empty.content[0]?.text ?? "", /at least one interest/i);
     assert.deepEqual(profile(await backend.call("get-learner-profile", { locale: "en-US" })).interests, ["hiking"]);
+  } finally {
+    backend.cleanup();
+  }
+});
+
+test("the learner tools read and save the saved target language's profile", async () => {
+  const backend = backendFixture();
+  try {
+    await backend.call("save-settings", { targetLanguage: "zh-CN" });
+    await backend.call("save-learner-profile", { locale: "en-US", interests: ["chess"] });
+
+    const read = await backend.tool("teacher", "learner_profile").execute("call-4", {});
+    assert.equal(profile(read.details).locale, "zh-CN");
+    assert.equal(profile(read.details).needsInterests, true);
+
+    const saved = await backend.tool("practice", "save_interests").execute("call-5", { interests: ["calligraphy"] });
+    assert.equal(saved.isError, undefined);
+    assert.deepEqual(profile(await backend.call("get-learner-profile", { locale: "zh-CN" })).interests, ["calligraphy"]);
+    assert.deepEqual(profile(await backend.call("get-learner-profile", { locale: "en-US" })).interests, ["chess"]);
   } finally {
     backend.cleanup();
   }
