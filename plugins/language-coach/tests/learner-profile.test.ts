@@ -291,6 +291,7 @@ test("teacher and practice see the learner profile tools and instructions", asyn
       const text = result.content[0]?.text ?? "";
       assert.ok(text.startsWith(LEARNER_DATA_NOTICE), `${agent} profile text starts with the data notice`);
       assert.match(text, /chess/);
+      assert.match(backend.instructionsFor(agent), /call learner_profile before choosing a passage topic/);
       assert.match(backend.instructionsFor(agent), /ask the learner once/);
       assert.match(backend.instructionsFor(agent), /save_interests/);
     }
@@ -386,6 +387,12 @@ async function submitLearnerForm(mounted: Mounted): Promise<void> {
   await settle();
 }
 
+function learnerSaveButton(container: HTMLElement): HTMLButtonElement {
+  const button = container.querySelector(`${LEARNER_FORM} button[type="submit"]`) as HTMLButtonElement | null;
+  assert.ok(button, "the learning profile save button is missing");
+  return button;
+}
+
 test("the settings view shows and saves the learning profile", async () => {
   const backend = backendFixture();
   try {
@@ -473,11 +480,170 @@ test("changing the target language reloads the section for that locale", async (
     const target = mounted.container.querySelector("#lh-language-coach-target") as HTMLSelectElement;
     selectOption(target, "zh-CN");
     fire(mounted.document, target, "change");
+    assert.equal(learnerSaveButton(mounted.container).disabled, true, "Save waits for the new locale's profile");
     await settle();
 
+    assert.equal(learnerSaveButton(mounted.container).disabled, false);
     assert.equal(interestsInput(mounted.container).value, "茶");
     assert.equal(selectedLabel(levelSelect(mounted.container)), "HSK 2");
     assert.deepEqual(optionLabels(levelSelect(mounted.container)), ["Not set", "HSK 1", "HSK 2", "HSK 3", "HSK 4", "HSK 5", "HSK 6"]);
+  } finally {
+    backend.cleanup();
+  }
+});
+
+test("Save waits for the target locale's profile and an early submit changes nothing", async () => {
+  const backend = backendFixture();
+  try {
+    await backend.call("save-settings", { targetLanguage: "en-US" });
+    await backend.call("save-learner-profile", { locale: "en-US", interests: ["Chess"], workingLevel: 2 });
+
+    const gate = Promise.withResolvers<void>();
+    let gated = false;
+    const call = async (operation: string, input?: unknown) => {
+      if (operation === "get-learner-profile" && !gated) {
+        gated = true;
+        await gate.promise;
+      }
+      return backend.call(operation, input);
+    };
+    const mounted = await mountView(call);
+    assert.equal(learnerSaveButton(mounted.container).disabled, true);
+
+    await submitLearnerForm(mounted);
+    assert.equal(
+      profile(await backend.call("get-learner-profile", { locale: "en-US" })).workingLevel,
+      2,
+      "an early submit must not clear the saved level",
+    );
+
+    gate.resolve();
+    await settle();
+    assert.equal(learnerSaveButton(mounted.container).disabled, false);
+    assert.equal(interestsInput(mounted.container).value, "Chess");
+    assert.equal(selectedLabel(levelSelect(mounted.container)), "A2");
+  } finally {
+    backend.cleanup();
+  }
+});
+
+test("the learner profile still loads when a settings edit lands before the initial load", async () => {
+  const backend = backendFixture();
+  try {
+    await backend.call("save-settings", { targetLanguage: "en-US" });
+    await backend.call("save-learner-profile", { locale: "en-US", interests: ["Chess"], workingLevel: 2 });
+
+    const gate = Promise.withResolvers<void>();
+    const call = async (operation: string, input?: unknown) => {
+      if (operation === "get-settings") await gate.promise;
+      return backend.call(operation, input);
+    };
+    const mounted = await mountView(call);
+    const region = mounted.container.querySelector("#lh-language-coach-region") as HTMLInputElement;
+    region.value = "eastus";
+    fire(mounted.document, region, "input");
+    gate.resolve();
+    await settle();
+
+    assert.equal(interestsInput(mounted.container).value, "Chess");
+    assert.equal(selectedLabel(levelSelect(mounted.container)), "A2");
+    assert.equal(learnerSaveButton(mounted.container).disabled, false);
+  } finally {
+    backend.cleanup();
+  }
+});
+
+test("a level-only save keeps a comma-containing interest intact", async () => {
+  const backend = backendFixture();
+  try {
+    await backend.call("save-settings", { targetLanguage: "en-US" });
+    await backend.call("save-learner-profile", { locale: "en-US", interests: ["Cooking, at home"], workingLevel: 2 });
+
+    const mounted = await mountView(backend.call);
+    assert.equal(interestsInput(mounted.container).value, "Cooking, at home");
+    selectOption(levelSelect(mounted.container), "3");
+    await submitLearnerForm(mounted);
+
+    const saved = profile(await backend.call("get-learner-profile", { locale: "en-US" }));
+    assert.deepEqual(saved.interests, ["Cooking, at home"]);
+    assert.equal(saved.workingLevel, 3);
+  } finally {
+    backend.cleanup();
+  }
+});
+
+test("saving settings keeps unsaved learner profile edits for the same locale", async () => {
+  const backend = backendFixture();
+  try {
+    await backend.call("save-settings", { targetLanguage: "en-US" });
+    await backend.call("save-learner-profile", { locale: "en-US", interests: ["Chess"], workingLevel: 2 });
+
+    const mounted = await mountView(backend.call);
+    interestsInput(mounted.container).value = "Chess, music";
+    selectOption(levelSelect(mounted.container), "3");
+
+    const settingsForm = mounted.container.querySelector(".lh-language-coach-settings__form");
+    assert.ok(settingsForm, "the settings form is missing");
+    fire(mounted.document, settingsForm, "submit");
+    await settle();
+
+    assert.equal(interestsInput(mounted.container).value, "Chess, music");
+    assert.equal(selectedLabel(levelSelect(mounted.container)), "B1");
+
+    await submitLearnerForm(mounted);
+    const saved = profile(await backend.call("get-learner-profile", { locale: "en-US" }));
+    assert.deepEqual(saved.interests, ["Chess", "music"]);
+    assert.equal(saved.workingLevel, 3);
+  } finally {
+    backend.cleanup();
+  }
+});
+
+test("learner handlers use the saved target language when the locale is omitted", async () => {
+  const backend = backendFixture();
+  try {
+    await backend.call("save-settings", { targetLanguage: "zh-CN" });
+    const saved = profile(await backend.call("save-learner-profile", { interests: ["茶"], workingLevel: 3 }));
+    assert.equal(saved.locale, "zh-CN");
+    assert.deepEqual(saved.interests, ["茶"]);
+
+    const read = profile(await backend.call("get-learner-profile"));
+    assert.equal(read.locale, "zh-CN");
+    assert.deepEqual(read.interests, ["茶"]);
+    assert.equal(read.workingLevel, 3);
+
+    const english = profile(await backend.call("get-learner-profile", { locale: "en-US" }));
+    assert.deepEqual(english.interests, []);
+    assert.equal(english.workingLevel, null);
+  } finally {
+    backend.cleanup();
+  }
+});
+
+test("the README matches the learner store, settings routes, and agent ordering", async () => {
+  const backend = backendFixture();
+  try {
+    await backend.call("save-settings", { targetLanguage: "en-US" });
+    const before = new Set(fs.readdirSync(backend.directory));
+    await backend.call("save-learner-profile", { locale: "en-US", interests: ["Cooking, at home"] });
+    const created = fs.readdirSync(backend.directory).filter(name => !before.has(name));
+    assert.deepEqual(created, ["learner.json"]);
+
+    const readme = fs.readFileSync(path.join(import.meta.dirname, "../README.md"), "utf8");
+    const start = readme.indexOf("## Learning profile");
+    assert.ok(start >= 0, "the README documents the learning profile");
+    const section = readme.slice(start, readme.indexOf("## Development", start));
+    assert.match(section, /\*\*Working level\*\*/);
+    assert.match(section, /\*\*Save\*\*/);
+    assert.ok(section.includes(`\`${created[0]}\``), "the README names the stored file");
+    assert.match(section, /plugin's data directory/);
+    assert.match(section, /[Bb]efore choosing a passage topic/);
+    assert.match(section, /`learner_profile`/);
+    assert.match(section, /needsInterests/);
+    assert.match(section, /`save_interests`/);
+
+    const disclosure = readme.slice(readme.indexOf("Plugin recordings and assessment results"), readme.indexOf("## Settings reference"));
+    assert.match(disclosure, /configured model provider/);
   } finally {
     backend.cleanup();
   }

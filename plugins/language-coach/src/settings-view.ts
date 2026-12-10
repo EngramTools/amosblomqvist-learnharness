@@ -475,10 +475,10 @@ export function mountLanguageCoachSettings(container: HTMLElement, ctx: Settings
       // the learner already typed something the late load must not overwrite.
       player.setAvailable(settings);
       applyTonePerfectControls(formUi, settings.tonePerfectConfigured);
-      if (!newerThanLoad) {
-        applySavedSettings(settings, profile);
-        learner.reload(profile.targetLanguage);
-      }
+      if (!newerThanLoad) applySavedSettings(settings, profile);
+      // The learner profile keeps loading even when an early settings edit made this load stale:
+      // it is a separate form, and reload keeps any unsaved learner edits for the same locale.
+      learner.reload();
     } catch {
       if (isLive() && !newerThanLoad) setStatus("The saved settings could not be read.", true);
     }

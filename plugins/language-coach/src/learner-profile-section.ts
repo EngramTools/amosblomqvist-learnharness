@@ -98,9 +98,12 @@ function applyProfile(document: Document, ui: SectionUi, profile: LearnerProfile
   applyLevelOptions(document, ui.level, profile.levelOptions, profile.workingLevel);
 }
 
+function selectedValue(select: HTMLSelectElement): string {
+  return Array.from(select.options).find(item => item.selected)?.value ?? "";
+}
+
 function selectedLevel(select: HTMLSelectElement): number | null {
-  const option = Array.from(select.options).find(item => item.selected);
-  const level = Number(option?.value ?? select.value);
+  const level = Number(selectedValue(select));
   return Number.isInteger(level) && level > 0 ? level : null;
 }
 
@@ -109,10 +112,15 @@ function selectedLocale(current: LearnerProfileView | undefined, target: string)
   return current?.locale ?? "en-US";
 }
 
-/** A blank field on a never-saved profile omits interests, so setting a level does not suppress the one-time ask. */
-function interestsPayload(text: string, needsInterests: boolean): { interests?: string[] } {
+/**
+ * Untouched text equals the loaded interests joined for display, so omit it instead of splitting
+ * commas a single saved interest may contain. A blank field on a never-saved profile is also omitted,
+ * so setting a level does not suppress the one-time ask.
+ */
+function interestsPayload(text: string, profile: LearnerProfileView | undefined): { interests?: string[] } {
+  if (profile && text === profile.interests.join(", ")) return {};
   const parts = text.split(",");
-  if (needsInterests && parts.every(part => !part.trim())) return {};
+  if ((profile?.needsInterests ?? true) && parts.every(part => !part.trim())) return {};
   return { interests: parts };
 }
 
@@ -126,6 +134,9 @@ export function mountLearnerProfileSection(container: HTMLElement, options: Lear
   container.append(ui.form);
 
   let profile: LearnerProfileView | undefined;
+  // The form text last written by a load or save: a difference means the learner has an unsaved edit.
+  let loadedInterests = "";
+  let loadedLevel = "";
   let saving = false;
   let request = 0;
 
@@ -134,14 +145,43 @@ export function mountLearnerProfileSection(container: HTMLElement, options: Lear
     ui.status.classList.toggle("lh-language-coach-settings__status-error", error);
   };
 
+  /** Save acts on the target locale, so it waits until that locale's profile has loaded. */
+  const ready = () => {
+    const target = options.targetLanguage();
+    return profile !== undefined && (!isLocale(target) || profile.locale === target);
+  };
+  const refreshSave = () => { ui.save.disabled = saving || !ready(); };
+
+  const showProfile = (next: LearnerProfileView) => {
+    profile = next;
+    applyProfile(document, ui, next);
+    loadedInterests = ui.interests.value;
+    loadedLevel = selectedValue(ui.level);
+    refreshSave();
+  };
+
   const reload = (locale?: CoachLocale) => {
     const current = ++request;
+    // A pending locale switch must not leave Save pointing at the old locale's values.
+    refreshSave();
     const requested = locale ?? options.targetLanguage();
     const input = isLocale(requested) ? { locale: requested } : undefined;
     void options.call("get-learner-profile", input).then(value => {
       if (!options.isLive() || current !== request) return;
-      profile = readProfile(value);
-      applyProfile(document, ui, profile);
+      const next = readProfile(value);
+      // Until the first profile arrives there is no locale to switch away from, so early edits survive.
+      const sameLocale = profile === undefined || profile.locale === next.locale;
+      const interestsText = ui.interests.value;
+      const levelValue = selectedValue(ui.level);
+      const keepInterests = sameLocale && interestsText !== loadedInterests;
+      const keepLevel = sameLocale && levelValue !== loadedLevel;
+      const preservedLevel = keepLevel ? selectedLevel(ui.level) : next.workingLevel;
+      profile = next;
+      ui.interests.value = keepInterests ? interestsText : next.interests.join(", ");
+      applyLevelOptions(document, ui.level, next.levelOptions, preservedLevel);
+      if (!keepInterests) loadedInterests = ui.interests.value;
+      if (!keepLevel) loadedLevel = selectedValue(ui.level);
+      refreshSave();
       setStatus("");
     }).catch((error: unknown) => {
       if (!options.isLive() || current !== request) return;
@@ -150,27 +190,27 @@ export function mountLearnerProfileSection(container: HTMLElement, options: Lear
   };
 
   const save = async () => {
-    if (saving || !options.isLive()) return;
+    const current = profile;
+    if (saving || !current || !ready() || !options.isLive()) return;
     saving = true;
-    ui.save.disabled = true;
+    refreshSave();
     try {
-      const locale = selectedLocale(profile, options.targetLanguage());
+      const locale = selectedLocale(current, options.targetLanguage());
       const payload = {
         locale,
         workingLevel: selectedLevel(ui.level),
-        ...interestsPayload(ui.interests.value, profile?.needsInterests ?? true),
+        ...interestsPayload(ui.interests.value, current),
       };
       const saved = await options.call("save-learner-profile", payload);
       // A target change while the save was in flight makes this response stale.
       if (!options.isLive() || selectedLocale(profile, options.targetLanguage()) !== locale) return;
-      profile = readProfile(saved);
-      applyProfile(document, ui, profile);
+      showProfile(readProfile(saved));
       setStatus(SAVED);
     } catch (error) {
       if (options.isLive()) setStatus(errorMessage(error), true);
     } finally {
       saving = false;
-      if (options.isLive()) ui.save.disabled = false;
+      if (options.isLive()) refreshSave();
     }
   };
 
@@ -179,5 +219,6 @@ export function mountLearnerProfileSection(container: HTMLElement, options: Lear
     void save();
   });
 
+  refreshSave();
   return { element: ui.form, reload };
 }
