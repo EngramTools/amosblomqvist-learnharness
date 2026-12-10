@@ -228,11 +228,12 @@ from bundled dictionary data:
 
 **Azure SAPI separator.** The reference audio sends space-separated SAPI tokens (for
 example `ph="ni 3 hao 3"`). On 2026-11-29 a live Azure check with voice
-`zh-CN-XiaoxiaoNeural` applied one 4-token space-only run (`ma 1` four times over 组织关系),
-and invalid phones were rejected with HTTP 400. The check covered only that run and that
-voice. The voice is user-configurable, so another voice is not covered. The evidence is at
+`zh-CN-XiaoxiaoNeural` applied one run of tokens separated only by spaces (`ma 1` four times
+over 组织关系, 8 tokens), and invalid phones were rejected with HTTP 400. The positive
+result covers only that run and that voice. The voice is user-configurable, so another
+voice is not covered. The evidence is at
 <https://github.com/EngramTools/amosblomqvist-learnharness/issues/43>. If Azure behaviour
-changes, re-run the check on issue 43 and update this note.
+changes, re-run the check documented in issue 43 and update this note.
 
 A reference word the en-US dictionary does not know, a missing Azure key or region, and a
 TTS failure all produce an `unavailable` result that names the cause in plain words. The
