@@ -161,11 +161,34 @@ code.
 
 Plugin recordings and assessment results stay in `<plugins-directory>/language-coach/data/`.
 They are not sent except to the speech providers you configure (Azure and/or TonePerfect).
+The learner profile is stored there too; it is not sent to those speech providers, but when
+the teacher or practice agent calls `learner_profile`, the profile becomes tool output in
+the conversation and is sent to the configured model provider like any other message.
 
 ## Settings reference
 
 Every settings row is described under
 [Azure and TonePerfect credentials](#azure-and-toneperfect-credentials).
+
+## Learning profile
+
+The **Learning profile** section of the settings view stores, per target language, the
+learner's interests (up to 10, comma-separated) and working level. Choose a band with the
+**Working level** select — `HSK 1` to `HSK 6` for `zh-CN`, `A1` to `B2` for `en-US` — and
+select **Save**; the chosen level is stored for that target language and selected again
+when the settings view reloads. **Not set** clears the stored level.
+
+Before choosing a passage topic, the teacher and practice agents call the `learner_profile`
+tool to read the profile; they also use it before asking what the learner likes to read and
+listen about. When `learner_profile` reports `needsInterests: true`, the teacher or practice
+agent asks once what the learner likes to read and listen about, then stores the answer with
+`save_interests`. After a list is saved they stop asking; later changes can be saved with
+`save_interests`, which replaces the saved list, so the agent reads the profile first and
+sends the complete updated list. The learner can also edit the interests in the
+**Learning profile** section and select **Save**.
+
+The profile lives in `learner.json` in this plugin's data directory
+(`<plugins-directory>/language-coach/data/`), beside the other plugin data.
 
 ## Development
 

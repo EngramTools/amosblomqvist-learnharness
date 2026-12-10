@@ -18,6 +18,8 @@ import {
   type ReferenceAudioResult,
   type ReferenceTtsRuntime,
 } from "./reference-tts.ts";
+import { LearnerStore } from "./learner-store.ts";
+import { LEARNER_PROFILE_INSTRUCTIONS, learnerProfileTools } from "./learner-profile-tools.ts";
 import { ReviewStore } from "./review-store.ts";
 import { createSpokenReviewProblem } from "./spoken-review-problem.ts";
 import { spokenReviewInstructions } from "./spoken-review-contract.ts";
@@ -236,6 +238,20 @@ function applyTonePerfectKey(next: StoredSettings, input: Record<string, unknown
   delete next.tonePerfectKey;
 }
 
+/** The learner profile is read from disk per call, so a damaged file rejects instead of being overwritten. */
+function learnerHandlers(ctx: PluginBackendContext, settings: StoredSettings, assertActive: () => void): (() => void)[] {
+  return [
+    ctx.handle("get-learner-profile", input => {
+      assertActive();
+      return LearnerStore.load(ctx.dataDirectory).read(readLocale(input, settings));
+    }),
+    ctx.handle("save-learner-profile", input => {
+      assertActive();
+      return LearnerStore.load(ctx.dataDirectory).save(readLocale(input, settings), isRecord(input) ? input : {});
+    }),
+  ];
+}
+
 function settingsHandlers(ctx: PluginBackendContext, settings: StoredSettings, assertActive: () => void): (() => void)[] {
   return [
     ctx.handle("get-settings", () => {
@@ -366,6 +382,7 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
 
   const disposers = [
     ...settingsHandlers(ctx, settings, assertActive),
+    ...learnerHandlers(ctx, settings, assertActive),
     ...assessmentHandlers({ ctx, settings, options, assertActive, reviews, now }),
   ];
   const disposeAll = () => {
@@ -376,6 +393,11 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
     disposers.push(ctx.registerInstructions({ agents: ["teacher"], text: `${readAloudInstructions} ${pronunciationLessonInstructions}` }));
     disposers.push(ctx.registerQuestionType(readAloudQuestionType(options, () => settings, ctx.dataDirectory, reviews)));
     disposers.push(ctx.registerQuestionType(pronunciationLessonDefinition));
+    disposers.push(ctx.registerInstructions({ agents: ["teacher", "practice"], text: LEARNER_PROFILE_INSTRUCTIONS }));
+    disposers.push(ctx.registerTools({
+      agents: ["teacher", "practice"],
+      create: () => learnerProfileTools(ctx.dataDirectory, () => coachProfile(settings).targetLanguage),
+    }));
     if (reviews) registerSpokenReview(ctx, disposers, reviews, settings, options, now);
   } catch (error) {
     disposeAll();

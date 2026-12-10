@@ -5,6 +5,7 @@ import { assessmentLines, assessmentSummary } from "./assessment-details.ts";
 import { RECORDING_LIMIT_MS } from "./recorder.ts";
 import { createRecordingFlow } from "./recording-flow.ts";
 import { createReferenceAudioPlayer } from "./reference-audio-player.ts";
+import { mountLearnerProfileSection } from "./learner-profile-section.ts";
 import { button, note, passwordField, selectField, textField } from "./settings-fields.ts";
 import { DEFAULT_EN_VOICE, DEFAULT_ZH_VOICE } from "./voice-config.ts";
 
@@ -372,6 +373,11 @@ export function mountLanguageCoachSettings(container: HTMLElement, ctx: Settings
     status.textContent = message;
     status.classList.toggle("lh-language-coach-settings__status-error", error);
   };
+  const learner = mountLearnerProfileSection(root, {
+    call: (operation, input) => ctx.call(operation, input),
+    isLive,
+    targetLanguage: () => fields.target.input.value,
+  });
   const player = createReferenceAudioPlayer({
     call: (operation, input) => ctx.call(operation, input),
     isLive,
@@ -393,6 +399,7 @@ export function mountLanguageCoachSettings(container: HTMLElement, ctx: Settings
     applySavedSettings(settings, profile);
     applyTonePerfectControls(formUi, settings.tonePerfectConfigured);
     player.setAvailable(settings);
+    learner.reload(profile.targetLanguage);
   };
   watchEdits(
     [
@@ -411,6 +418,11 @@ export function mountLanguageCoachSettings(container: HTMLElement, ctx: Settings
   );
   // The reference text is not a setting, so typing it only clears the player's last result.
   watchEdits([recorderUi.reference], () => { player.reset(); });
+  // The learner profile is per locale, so the target select reloads the section.
+  watchEdits([fields.target.input], () => {
+    const locale = fields.target.input.value;
+    learner.reload(isLocale(locale) ? locale : "en-US");
+  });
   const saving = { saving: false };
   const onSubmit = createSubmitHandler({ ctx, fields, save, isLive, markNewer, applySettings, setStatus, busy: saving });
   const onRemoveTonePerfectKey = () => { void removeTonePerfectKey({ ctx, form: formUi, isLive, markNewer, applySettings, setStatus }, saving); };
@@ -464,6 +476,9 @@ export function mountLanguageCoachSettings(container: HTMLElement, ctx: Settings
       player.setAvailable(settings);
       applyTonePerfectControls(formUi, settings.tonePerfectConfigured);
       if (!newerThanLoad) applySavedSettings(settings, profile);
+      // The learner profile keeps loading even when an early settings edit made this load stale:
+      // it is a separate form, and reload keeps any unsaved learner edits for the same locale.
+      learner.reload();
     } catch {
       if (isLive() && !newerThanLoad) setStatus("The saved settings could not be read.", true);
     }

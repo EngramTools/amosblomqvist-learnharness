@@ -41,6 +41,14 @@ async function settingsReply(hold: FixtureOptions["holdSettings"]): Promise<unkn
 const READ_OPERATIONS: Record<string, (options: FixtureOptions) => unknown> = {
   "get-settings": options => settingsReply(options.holdSettings),
   "get-coach-profile": options => ({ targetLanguage: options.targetLanguage ?? "en-US", firstLanguage: "en" }),
+  "get-learner-profile": options => ({
+    locale: options.targetLanguage ?? "en-US",
+    workingLevel: null,
+    levelLabel: null,
+    interests: [],
+    needsInterests: true,
+    levelOptions: [],
+  }),
   "get-reference-audio": options => options.referenceAudio ?? { status: "unavailable", reason: "Reference audio is unavailable." },
 };
 
@@ -319,8 +327,11 @@ test("the settings row masks the key and exposes only configured and region", as
   container.querySelector("form")!.dispatchEvent(submit);
   await flush();
 
-  assert.deepEqual(f.calls[2]?.operation, "save-settings");
-  assert.equal((f.calls[2]?.input as { key?: string }).key, "speech-secret");
+  const save = f.calls.find(call => call.operation === "save-settings");
+  assert.ok(save, "the settings form saves through the backend");
+  const savedInput = save.input;
+  assert.ok(savedInput !== null && typeof savedInput === "object" && "key" in savedInput);
+  assert.equal(savedInput.key, "speech-secret");
   assert.equal(container.textContent!.includes("speech-secret"), false);
 
   f.notify!({ topic: "settings-changed", data: { configured: true, region: "westus", tonePerfectConfigured: false, targetLanguage: "zh-CN", firstLanguage: "en" } });
