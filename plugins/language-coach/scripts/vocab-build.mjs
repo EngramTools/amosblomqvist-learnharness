@@ -55,14 +55,24 @@ async function pinnedBytes(pin, cacheDirectory, fetchFile) {
   return bytes;
 }
 
+/** hsk3_words.json stores bands 1-6 as numbers and the top band as the string "7-9"; zh-CN.json stores it as 7. */
+const LEVELS = new Map([[1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], ["7-9", 7]]);
+
+function levelOf(entry) {
+  const level = LEVELS.get(entry.level);
+  if (level === undefined) throw new Error(`hsk3_words.json: unexpected level ${JSON.stringify(entry.level)} for ${entry.hanzi}.`);
+  return level;
+}
+
 /** One entry per distinct headword: lowest level, first pinyin, in first-seen order. */
 function headwordTable(entries) {
   const table = new Map();
   for (const entry of entries) {
     const hanzi = entry.hanzi.normalize("NFC");
+    const level = levelOf(entry);
     const known = table.get(hanzi);
-    if (!known) table.set(hanzi, [hanzi, entry.pinyin.normalize("NFC"), entry.level]);
-    else if (entry.level < known[2]) known[2] = entry.level;
+    if (!known) table.set(hanzi, [hanzi, entry.pinyin.normalize("NFC"), level]);
+    else if (level < known[2]) known[2] = level;
   }
   return [...table.values()];
 }

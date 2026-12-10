@@ -65,6 +65,22 @@ for (const key of ["hsk", "cedict"] as const) {
   });
 }
 
+// hsk3_words.json stores the top band as "7-9"; anything else, the bare number 7 included, is a changed source.
+for (const level of [7, "7–9", "3", 0]) {
+  test(`an unknown HSK level ${JSON.stringify(level)} fails the build, names the headword and writes nothing`, async () => {
+    const bytes = new TextEncoder().encode(JSON.stringify([{ hanzi: "瓶颈", pinyin: "píngjǐng", level, en: "bottleneck" }]));
+    const hsk = { ...fixturePins.hsk, sha256: crypto.createHash("sha256").update(bytes).digest("hex") };
+    const root = tempFolder("vocab-level-", temporary);
+    const outputDirectory = path.join(root, "vocab");
+    const fetchFile = async (url: string) => (url === hsk.url ? bytes : fixtureFetch(url));
+    await assert.rejects(
+      buildMandarinVocab({ cacheDirectory: path.join(root, "cache"), outputDirectory, fetchFile, pins: { ...fixturePins, hsk } }),
+      { message: `hsk3_words.json: unexpected level ${JSON.stringify(level)} for 瓶颈.` },
+    );
+    assert.equal(fs.existsSync(outputDirectory), false);
+  });
+}
+
 test("the production pins hold the recorded sha256 values", () => {
   assert.equal(MANDARIN_PINS.hsk.sha256, "9c0125b02eb2beefa41a2dc871ac29b44cb784c2b1b78b318323c1f7ed137d68");
   assert.equal(MANDARIN_PINS.cedict.sha256, "dc89df06ab949a7da7d61de3531ebfa80366b02255e42ab04c1039de08ed6d08");

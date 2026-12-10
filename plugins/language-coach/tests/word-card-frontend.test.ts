@@ -14,7 +14,16 @@ const temporary: string[] = [];
 after(() => { for (const directory of temporary) fs.rmSync(directory, { recursive: true, force: true }); });
 
 const AUDIO = Buffer.from("RIFFfake-audio");
-const RESULT = { status: "ok", version: 1, words: [{ word: "周末", score: 90 }, { word: "你好吗", score: 80 }] };
+const RESULT = { status: "ok", version: 1, words: [{ word: "周末", score: 90 }, { word: "你好吗", score: 80 }, { word: "水", score: 70 }] };
+
+/** Polls until the condition holds, so a busy host only slows the test down; fails after a bounded wait. */
+async function waitFor(condition: () => boolean, what: string, timeoutMs = 10_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition()) {
+    if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+}
 
 type SetupOptions = { withKey?: boolean; playAudio?: (source: string) => Promise<void>; audioDelayMs?: number };
 
@@ -45,12 +54,13 @@ async function setup(directory: string, { withKey = true, playAudio, audioDelayM
   document.body.append(container);
   const view = new AbortController();
   const cleanup = renderer!.mountAnswered!(container, {
-    input: { question: "Read", type: "check", nodeId: "n", payload: { text: "周末 你好吗", language: "zh-CN" } },
+    input: { question: "Read", type: "check", nodeId: "n", payload: { text: "周末 你好吗 水", language: "zh-CN" } },
     grading: { result: RESULT }, signal: view.signal,
   } as never) as () => void;
   const tap = async (word: string) => {
     (container.querySelector(`button[data-word="${word}"]`) as HTMLElement).click();
-    await new Promise(resolve => setTimeout(resolve, 20));
+    const card = () => container.querySelector(".lh-coach-word-card");
+    await waitFor(() => !card() || card()!.childElementCount > 0, `the ${word} card to settle`);
   };
   return { container, stub, played, tap, view, cleanup };
 }
@@ -63,7 +73,7 @@ test("tapping a word shows its card and Play sends the word to the TTS stub", as
     await tap("周末");
     for (const text of ["zhōumò", "weekend", "HSK 3"]) assert.ok(container.textContent!.includes(text), text);
     (container.querySelector(".lh-coach-word-card__play") as HTMLElement).click();
-    await new Promise(resolve => setTimeout(resolve, 100));
+    await waitFor(() => played.length === 1 && !playButton(container)!.disabled, "playback to finish");
     assert.equal(stub.requests.length, 1);
     assert.ok(stub.requests[0]!.body.toString("utf8").includes("周末"));
     assert.equal(played.length, 1);
@@ -82,7 +92,7 @@ test("Play without a saved key shows the reason and calls nothing", async () => 
   try {
     await tap("周末");
     (container.querySelector(".lh-coach-word-card__play") as HTMLElement).click();
-    await new Promise(resolve => setTimeout(resolve, 100));
+    await waitFor(() => container.textContent!.includes("Add an Azure Speech key"), "the missing-key reason");
     assert.ok(container.textContent!.includes("Add an Azure Speech key in Language coach settings."));
     assert.equal(stub.requests.length, 0);
     assert.equal(played.length, 0);
@@ -135,14 +145,22 @@ test("a failed playback re-enables Play and a retry plays", async () => {
   try {
     await tap("周末");
     playButton(container)!.click();
-    await new Promise(resolve => setTimeout(resolve, 100));
+    await waitFor(() => container.textContent!.includes("playback was blocked") && !playButton(container)!.disabled, "the failed playback");
     assert.ok(container.textContent!.includes("playback was blocked"));
     assert.equal(playButton(container)!.disabled, false);
     playButton(container)!.click();
-    await new Promise(resolve => setTimeout(resolve, 100));
+    await waitFor(() => played.length === 1 && !playButton(container)!.disabled, "the retry to play");
     assert.equal(attempts, 2);
     assert.equal(played.length, 1);
     assert.equal(playButton(container)!.disabled, false);
+  } finally { await stub.close(); }
+});
+
+test("a card shows only the first three glosses, joined by semicolons", async () => {
+  const { container, stub, tap } = await setup(await buildFixtureDist(temporary));
+  try {
+    await tap("水");
+    assert.equal(container.querySelector(".lh-coach-word-card__glosses")!.textContent, "water; river; liquid");
   } finally { await stub.close(); }
 });
 
@@ -151,5 +169,5 @@ test("without the third argument rows are not buttons", () => {
   const container = document.createElement("div");
   mountReadAloudResult(container, { result: RESULT } as never);
   assert.equal(container.querySelectorAll("button").length, 0);
-  assert.equal(container.querySelectorAll("li").length, 2);
+  assert.equal(container.querySelectorAll("li").length, 3);
 });
