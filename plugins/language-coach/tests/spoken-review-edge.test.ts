@@ -89,7 +89,8 @@ for (const [label, content] of [
     assert.ok(await backend.call("get-lesson-pairs", { language: "en-US", contrast: "l-r" }), "the lesson pairs handle still registers");
     assert.ok(backend.question.gradeAnswer, "read-aloud still registers");
     assert.equal(backend.problem, undefined);
-    assert.equal(backend.tools, undefined);
+    const practiceTools = backend.tools?.create({ chatId: "fixture", agent: "practice" }) ?? [];
+    assert.equal(practiceTools.some(tool => tool.name === "spoken_review_queue"), false);
     const graded = await backend.grade({ text: "think", language: "en-US" }, "question-1") as { status: string };
     assert.equal(graded.status, "ok");
     now = START + MINUTE;

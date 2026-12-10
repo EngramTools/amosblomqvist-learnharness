@@ -167,6 +167,15 @@ They are not sent except to the speech providers you configure (Azure and/or Ton
 Every settings row is described under
 [Azure and TonePerfect credentials](#azure-and-toneperfect-credentials).
 
+## Learning profile
+
+The **Learning profile** section of the settings view stores, per target language, the
+learner's interests (up to 10, comma-separated) and working level (`HSK 1` to `HSK 6` for
+`zh-CN`, `A1` to `B2` for `en-US`). The teacher and practice agents read the profile through
+the `learner_profile` tool. When no interests are saved they ask once what the learner likes
+to read and listen about, then record the answer with `save_interests`; later changes are
+saved the same way. The profile lives in `data/learner.json` beside the other plugin data.
+
 ## Development
 
 This plugin lives in a checkout of the LearnHarness app, under `plugins/language-coach`.
