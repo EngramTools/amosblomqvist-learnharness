@@ -161,6 +161,25 @@ test("a failed runBuild keeps the previous dist and every file it had", async ()
   for (const [name, bytes] of before) assert.deepEqual(after.get(name), bytes, name);
 });
 
+test("a headword with no matching reading keeps CC-CEDICT file order", async () => {
+  const hsk = Buffer.from(JSON.stringify([{ hanzi: "都", pinyin: "dōu", pinyin_numbered: "zzz9", level: 1, en: "all" }]));
+  const cedict = Buffer.from(JSON.stringify([
+    { traditional: "都", simplified: "都", pinyin: "Du1", english: ["surname Du"] },
+    { traditional: "都", simplified: "都", pinyin: "dou1", english: ["all"] },
+  ]));
+  const sha = (bytes: Buffer) => crypto.createHash("sha256").update(bytes).digest("hex");
+  const pins = {
+    hsk: { name: "hsk.json", url: "u:hsk", sha256: sha(hsk) },
+    cedict: { name: "cedict.json", url: "u:cedict", sha256: sha(cedict) },
+  };
+  const out = path.join(tempFolder("vocab-unmatched-", temporary), "vocab");
+  await buildMandarinVocab({
+    cacheDirectory: tempFolder("vocab-unmatched-cache-", temporary), outputDirectory: out, pins,
+    fetchFile: async (url: string) => (url === "u:hsk" ? hsk : cedict),
+  });
+  assert.deepEqual(read(out, "zh-CN-glosses.json")["都"], ["surname Du", "all"]);
+});
+
 function backendAt(directory: string) {
   const handlers = new Map<string, (input: unknown) => unknown>();
   const ctx = {

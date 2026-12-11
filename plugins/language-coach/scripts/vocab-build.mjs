@@ -107,7 +107,9 @@ function glossTable(cedict, hskEntries) {
   const glosses = {};
   for (const [word, entries] of readings) {
     const hsk = hskReading.get(word);
-    const ordered = entries
+    // No CC-CEDICT reading matches the HSK reading: keep file order rather than guess.
+    const matched = entries.some(entry => readingKey(entry.pinyin) === hsk);
+    const ordered = !matched ? entries : entries
       .map(entry => ({ entry, band: senseBand(entry, hsk) }))
       .sort((a, b) => a.band - b.band)
       .map(sense => sense.entry);
