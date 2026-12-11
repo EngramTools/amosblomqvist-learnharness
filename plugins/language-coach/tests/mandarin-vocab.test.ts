@@ -142,6 +142,26 @@ test("glosses are ordered by reading: the HSK reading first, then lowercase, the
   assert.deepEqual(found.glosses, glosses["都"]);
 });
 
+// hsk3_words.json writes "pian2yi5"; CC-CEDICT spaces its syllables, "pian2 yi5".
+test("a multi-syllable HSK reading matches CC-CEDICT's spaced syllables, so 便宜 leads with cheap", async () => {
+  const { outputDirectory } = await build();
+  assert.deepEqual(read(outputDirectory, "zh-CN-glosses.json")["便宜"], [
+    "cheap; inexpensive", "small advantages", "to let sb off lightly",
+    "convenient",
+  ]);
+});
+
+test("a headword with two HSK readings orders its glosses by the first row's reading, the one its card shows", async () => {
+  const { outputDirectory } = await build();
+  const rows: [string, string, number][] = read(outputDirectory, "zh-CN.json");
+  assert.deepEqual(rows.find(row => row[0] === "中"), ["中", "zhōng", 1]);
+  assert.deepEqual(read(outputDirectory, "zh-CN-glosses.json")["中"], [
+    "within; among; in", "middle; center",
+    "to hit (the mark)", "to be hit by", "to win (a prize, a lottery)",
+    "China", "Chinese", "surname Zhong",
+  ]);
+});
+
 test("a failed runBuild keeps the previous dist and every file it had", async () => {
   const root = tempFolder("vocab-dist-keep-", temporary);
   const distDirectory = path.join(root, "dist");

@@ -83,7 +83,7 @@ test("tapping a word shows its card and Play sends the word to the TTS stub", as
     assert.ok(container.querySelector(".lh-coach-word-card") === null, "card collapsed");
     await tap("你好吗");
     assert.ok(container.textContent!.includes("no dictionary entry"));
-    assert.equal(container.querySelector(".lh-coach-word-card__play"), null);
+    assert.ok(container.querySelector(".lh-coach-word-card__play") === null, "no Play button for a word without an entry");
   } finally { await stub.close(); }
 });
 
