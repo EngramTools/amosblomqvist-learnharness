@@ -11,8 +11,8 @@
     "test": "tsx --test tests/*.test.ts"
   },
   "devDependencies": {
-    "@earendil-works/pi-agent-core": "1.5.2",
-    "@earendil-works/pi-ai": "1.5.2",
+    "@earendil-works/pi-agent-core": "1.7.0",
+    "@earendil-works/pi-ai": "1.7.0",
     "@types/node": "24.13.3",
     "esbuild": "0.28.2",
     "learnharness-plugin-api": "file:.sdk",
