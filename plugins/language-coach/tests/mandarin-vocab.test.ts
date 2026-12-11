@@ -9,6 +9,7 @@ import { buildMandarinVocab, MANDARIN_PINS } from "../scripts/vocab-build.mjs";
 // @ts-ignore untyped repo script
 import { validateBuiltPackage } from "../../../scripts/plugin-dist-validate.mjs";
 import { buildFixtureDist, fixtureFetch, fixturePins, tempFolder } from "./support/vocab-fixture.ts";
+import { runBuild } from "../scripts/build.mjs";
 import { activate } from "../src/backend.ts";
 import type { PluginBackendContext } from "learnharness-plugin-api";
 
@@ -123,6 +124,41 @@ test("a rebuild replaces stale output atomically; a failed build leaves it untou
   await assert.rejects(buildMandarinVocab({ ...options, cacheDirectory, fetchFile: async () => new Uint8Array([1]) }), /checksum/);
   assert.deepEqual(fs.readdirSync(folder).sort(), ["stale.txt", ...FILES].sort());
   assert.deepEqual(snapshot(), before);
+});
+
+test("glosses are ordered by reading: the HSK reading first, then lowercase, then proper nouns", async () => {
+  const dist = await buildFixtureDist(temporary);
+  const glosses = read(path.join(dist, "vocab"), "zh-CN-glosses.json");
+  assert.deepEqual(glosses["都"], [
+    "all; both; entirely", "(used in negative constructions) even", "already", "even", "also",
+    "capital city", "metropolis",
+    "surname Du",
+  ]);
+  assert.deepEqual(glosses["椅子"], ["stool", "chair", "seat"]);
+  assert.deepEqual(glosses["学习"], ["to learn", "to study", "(literary) practice"]);
+  const lookup = backendAt(dist);
+  const found = await lookup("都") as { status: string; glosses?: string[] };
+  assert.equal(found.status, "found");
+  assert.deepEqual(found.glosses, glosses["都"]);
+});
+
+test("a failed runBuild keeps the previous dist and every file it had", async () => {
+  const root = tempFolder("vocab-dist-keep-", temporary);
+  const distDirectory = path.join(root, "dist");
+  const common = { distDirectory, cacheDirectory: path.join(root, "cache"), pins: fixturePins };
+  await runBuild({ ...common, fetchFile: fixtureFetch });
+  const snapshot = () => new Map(
+    fs.readdirSync(distDirectory, { recursive: true, withFileTypes: true })
+      .filter(entry => entry.isFile())
+      .map(entry => [path.join(entry.parentPath, entry.name), fs.readFileSync(path.join(entry.parentPath, entry.name))]),
+  );
+  const before = snapshot();
+  const offline = async () => { throw new Error("offline"); };
+  await assert.rejects(runBuild({ ...common, cacheDirectory: path.join(root, "cold"), fetchFile: offline }), /offline/);
+  await assert.rejects(runBuild({ ...common, fetchFile: async () => new Uint8Array([1]), cacheDirectory: path.join(root, "cold2") }), /checksum/);
+  const after = snapshot();
+  assert.deepEqual([...after.keys()].sort(), [...before.keys()].sort());
+  for (const [name, bytes] of before) assert.deepEqual(after.get(name), bytes, name);
 });
 
 function backendAt(directory: string) {

@@ -77,11 +77,41 @@ function headwordTable(entries) {
   return [...table.values()];
 }
 
-function glossTable(cedict, headwords) {
-  const glosses = {};
+/** "dou1" and "du:1" compare as "dou1"/"dv1"; spaces go, case stays so "Du1" never matches the reading du1. */
+function readingKey(pinyin) {
+  return pinyin.replace(/u:|ü/g, "v").replaceAll(" ", "");
+}
+
+/** 0 = the HSK reading, 1 = another lowercase reading, 2 = a capitalised proper noun; file order wins inside a band. */
+function senseBand(entry, hskReading) {
+  if (readingKey(entry.pinyin) === hskReading) return 0;
+  return /^[a-z]/.test(entry.pinyin) ? 1 : 2;
+}
+
+function glossTable(cedict, hskEntries) {
+  const headwords = new Set();
+  const hskReading = new Map();
+  for (const { hanzi, pinyin_numbered: numbered } of hskEntries) {
+    const word = hanzi.normalize("NFC");
+    if (!headwords.has(word)) hskReading.set(word, readingKey(numbered));
+    headwords.add(word);
+  }
+  const readings = new Map();
   for (const entry of cedict) {
     const word = entry.simplified.normalize("NFC");
-    if (headwords.has(word)) (glosses[word] ??= []).push(...entry.english);
+    if (!headwords.has(word)) continue;
+    let list = readings.get(word);
+    if (!list) readings.set(word, list = []);
+    list.push(entry);
+  }
+  const glosses = {};
+  for (const [word, entries] of readings) {
+    const hsk = hskReading.get(word);
+    const ordered = entries
+      .map(entry => ({ entry, band: senseBand(entry, hsk) }))
+      .sort((a, b) => a.band - b.band)
+      .map(sense => sense.entry);
+    glosses[word] = ordered.flatMap(entry => entry.english);
   }
   return glosses;
 }
@@ -111,8 +141,9 @@ function logCounts(table) {
 export async function buildMandarinVocab({ cacheDirectory, outputDirectory, fetchFile, pins = MANDARIN_PINS }) {
   const hskBytes = await pinnedBytes(pins.hsk, cacheDirectory, fetchFile);
   const cedictBytes = await pinnedBytes(pins.cedict, cacheDirectory, fetchFile);
-  const table = headwordTable(JSON.parse(hskBytes.toString("utf8")));
-  const glosses = glossTable(JSON.parse(cedictBytes.toString("utf8")), new Set(table.map(row => row[0])));
+  const hskEntries = JSON.parse(hskBytes.toString("utf8"));
+  const table = headwordTable(hskEntries);
+  const glosses = glossTable(JSON.parse(cedictBytes.toString("utf8")), hskEntries);
   logCounts(table);
   const temporary = `${outputDirectory}.tmp-${process.pid}`;
   fs.rmSync(temporary, { recursive: true, force: true });

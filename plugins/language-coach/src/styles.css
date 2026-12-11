@@ -248,3 +248,65 @@
   margin: 0;
   color: var(--lh-muted, #666);
 }
+
+.lh-coach-read-aloud__word-button {
+  appearance: none;
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.lh-coach-read-aloud__word-button:hover {
+  text-decoration: underline;
+}
+
+.lh-coach-read-aloud__word-card {
+  flex-basis: 100%;
+}
+
+.lh-coach-word-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0.25rem 0;
+  padding: 0.75rem;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.3));
+  border-radius: 0.5rem;
+  background: var(--card, var(--background, #fff));
+  font-size: 0.9rem;
+}
+
+.lh-coach-word-card__headword {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.lh-coach-word-card__level,
+.lh-coach-word-card__pronunciation,
+.lh-coach-word-card__glosses,
+.lh-coach-word-card__status {
+  margin: 0;
+}
+
+.lh-coach-word-card__level {
+  color: var(--lh-muted, #666);
+}
+
+.lh-coach-word-card__play {
+  align-self: flex-start;
+}
+
+.lh-coach-word-card__status {
+  min-height: 1em;
+  font-size: 0.85rem;
+  color: var(--lh-muted, #666);
+}
