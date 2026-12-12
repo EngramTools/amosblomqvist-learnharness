@@ -12,6 +12,13 @@ const readme = read("README.md");
 const readmeFlat = squash(readme);
 const dependencies = Object.keys(JSON.parse(read("package.json")).dependencies as Record<string, string>);
 
+const BUILD_TIMEOUT_MS = 300_000;
+
+/** Runs a node script under a wall-clock bound, so a stalled child fails the run instead of hanging it. */
+function runNodeScript(args: string[], timeout: number = BUILD_TIMEOUT_MS) {
+  return execFileSync("node", args, { cwd: root, stdio: "pipe", timeout, killSignal: "SIGKILL" });
+}
+
 function installedLicence(name: string): string {
   const dir = path.join(root, "node_modules", name);
   const file = fs.readdirSync(dir).find((f) => /^licen[cs]e(\.md)?$/i.test(f));
@@ -57,8 +64,17 @@ describe("third-party notices", () => {
     ]) assert.ok(readmeFlat.includes(text), `README lacks: ${text}`);
   });
 
+  // Deliberate real-time check: the wall-clock bound of a child process is the behaviour under
+  // test, and fake timers cannot drive a subprocess.
+  it("bounds the build subprocess so a stalled download fails instead of hanging the run", () => {
+    assert.throws(
+      () => runNodeScript(["-e", "setTimeout(() => {}, 5000)"], 500),
+      (error: NodeJS.ErrnoException) => error.code === "ETIMEDOUT",
+    );
+  });
+
   it("the build ships the notices in dist", { timeout: 300_000 }, () => {
-    execFileSync("node", ["scripts/build.mjs"], { cwd: root, stdio: "pipe" });
+    runNodeScript(["scripts/build.mjs"]);
     for (const file of ["README.md", "LICENSE", "FSRS-LICENSE.txt"]) {
       assert.ok(fs.existsSync(path.join(root, "dist", file)), `dist/${file} missing`);
     }
