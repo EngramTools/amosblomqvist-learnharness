@@ -1,0 +1,160 @@
+import type {
+  PluginQuestionAnswerValidationContext,
+  PluginQuestionGradingContext,
+  PluginQuestionTypeDefinition,
+  PluginQuestionValidationContext,
+} from "learnharness-plugin-api";
+import { isRecord } from "./json-record.ts";
+import type { CoachLocale } from "./judge-types.ts";
+import { LearnerStore, LEARNER_PROFILE_UNREADABLE } from "./learner-store.ts";
+import { checkPassage, type PassageSegmenter } from "./passage-coverage.ts";
+import {
+  definition as passageDefinition,
+  PASSAGE_RECORD_UNAVAILABLE,
+  RESULT_VERSION,
+  type PassageAnswer,
+  type PassagePayload,
+  type PassageResult,
+} from "./passage-contract.ts";
+import { loadVocabulary, lookupWord, type LanguageVocabulary, type Vocabulary } from "./vocab-lookup.ts";
+
+/** The backend options the passage question type reads; the rest of the backend options are irrelevant to it. */
+export type PassageQuestionOptions = { segmenter?: PassageSegmenter; now?: () => number };
+
+const PASSAGE_NO_LEVEL = "The learner has no working level yet. Pose placement_check first.";
+const WORD_DATA_UNAVAILABLE = "The word data is unavailable.";
+
+/** Structural payload checks that a malformed passage names before the checker looks at the text. */
+function passagePayloadProblems(payload: unknown): string[] {
+  if (!isRecord(payload)) return ["The passage payload must be an object."];
+  const problems: string[] = [];
+  if (payload.language !== "en-US" && payload.language !== "zh-CN") problems.push("The language must be en-US or zh-CN.");
+  if (typeof payload.text !== "string" || !payload.text.trim()) problems.push("The passage text must not be empty.");
+  const planned = payload.plannedWords;
+  if (!Array.isArray(planned) || !planned.every(word => typeof word === "string")) problems.push("Planned words must be a list of words.");
+  const names = payload.names;
+  if (!Array.isArray(names) || !names.every(name => typeof name === "string")) problems.push("Names must be a list of up to 4 names.");
+  else if (names.length > 4) problems.push(`Plan 0 to 4 names, got ${names.length}.`);
+  const questions = payload.questions;
+  if (!Array.isArray(questions)) {
+    problems.push("Three questions are required.");
+  } else {
+    if (questions.length !== 3) problems.push(`Three questions are required, got ${questions.length}.`);
+    for (const question of questions) {
+      if (!isRecord(question) || typeof question.question !== "string" || !question.question.trim()) {
+        problems.push("Each question must have text.");
+        continue;
+      }
+      const options = question.options;
+      if (!Array.isArray(options) || options.length !== 4) {
+        problems.push(`Each question needs 4 options, got ${Array.isArray(options) ? options.length : 0}.`);
+      } else if (!options.every(option => typeof option === "string")) {
+        problems.push("Each option must be text.");
+      }
+      const correctIndex = question.correctIndex;
+      if (typeof correctIndex !== "number" || !Number.isInteger(correctIndex) || correctIndex < 0 || correctIndex > 3) {
+        problems.push("Each correctIndex must be a whole number from 0 to 3.");
+      }
+    }
+  }
+  if (payload.mode !== "read-first") problems.push("The passage mode must be read-first.");
+  return problems;
+}
+
+/** Every list word below the working band, plus the bank's known words, minus the bank's learning words. */
+function knownHeadwords(language: LanguageVocabulary, workingLevel: number, store: LearnerStore, locale: CoachLocale): Set<string> {
+  const known = new Set<string>();
+  if (language.status === "ready") {
+    for (const [headword, data] of language.words) {
+      if (data.band < workingLevel) known.add(headword);
+    }
+  }
+  for (const word of store.knownWords(locale)) known.add(word);
+  for (const word of store.learningWords(locale)) known.delete(word);
+  return known;
+}
+
+function validatePassageQuestion(
+  payload: unknown,
+  vocabulary: Vocabulary,
+  dataDirectory: string,
+  segmenter?: PassageSegmenter,
+): string[] | undefined {
+  const shapeProblems = passagePayloadProblems(payload);
+  if (shapeProblems.length > 0) return shapeProblems;
+  const record = payload as PassagePayload;
+  const locale = record.language;
+  let store: LearnerStore;
+  try {
+    store = LearnerStore.load(dataDirectory);
+  } catch {
+    return [LEARNER_PROFILE_UNREADABLE];
+  }
+  const workingLevel = store.read(locale).workingLevel;
+  if (workingLevel === null) return [PASSAGE_NO_LEVEL];
+  const language = vocabulary[locale];
+  if (language.status !== "ready") return [WORD_DATA_UNAVAILABLE];
+  const result = checkPassage({
+    locale,
+    text: record.text,
+    plannedWords: record.plannedWords,
+    names: record.names,
+    known: knownHeadwords(language, workingLevel, store, locale),
+    lookup: surface => lookupWord(vocabulary, locale, surface),
+    workingLevel,
+    segmenter,
+  });
+  return result.accepted ? undefined : result.problems;
+}
+
+function validatePassageAnswer(answer: unknown): string[] | undefined {
+  if (!isRecord(answer) || !Array.isArray(answer.choices)) return ["3 choices from 0 to 3 are required."];
+  const choices = answer.choices;
+  if (choices.length !== 3) return [`3 choices are required, got ${choices.length}.`];
+  if (!choices.every(choice => typeof choice === "number" && Number.isInteger(choice) && choice >= 0 && choice <= 3)) {
+    return ["Each choice must be a whole number from 0 to 3."];
+  }
+  return undefined;
+}
+
+function gradePassageAnswer(
+  payload: PassagePayload,
+  answer: PassageAnswer,
+  vocabulary: Vocabulary,
+  dataDirectory: string,
+  now: () => number,
+): PassageResult {
+  const locale = payload.language;
+  const headwords = payload.plannedWords.map(surface => {
+    const entry = lookupWord(vocabulary, locale, surface);
+    return entry.status === "found" ? entry.headword : surface;
+  });
+  const correct = payload.questions.map((question, index) => answer.choices[index] === question.correctIndex);
+  const score = correct.filter(Boolean).length / 3;
+  try {
+    LearnerStore.load(dataDirectory).recordPassage(locale, { mode: "read-first", score, at: now() }, headwords);
+  } catch {
+    return { status: "unavailable", reason: PASSAGE_RECORD_UNAVAILABLE };
+  }
+  return { status: "ok", version: RESULT_VERSION, score, correct, plannedWords: headwords };
+}
+
+/** The registered graded-passage question: validateQuestion runs the coverage checker and gradeAnswer banks the headwords. */
+export function passageQuestionType(
+  options: PassageQuestionOptions,
+  dataDirectory: string,
+  directory: string,
+): PluginQuestionTypeDefinition {
+  const vocabulary = loadVocabulary(directory);
+  return {
+    ...passageDefinition,
+    validateQuestion: (context: PluginQuestionValidationContext<unknown>) =>
+      validatePassageQuestion(context.input.payload, vocabulary, dataDirectory, options.segmenter),
+    validateAnswer: (context: PluginQuestionAnswerValidationContext<unknown, unknown>) => validatePassageAnswer(context.answer),
+    gradeAnswer: (gradingContext: PluginQuestionGradingContext<unknown, unknown>) => {
+      gradingContext.signal.throwIfAborted();
+      const context = gradingContext as PluginQuestionGradingContext<PassagePayload, PassageAnswer>;
+      return gradePassageAnswer(context.input.payload, context.answer, vocabulary, dataDirectory, options.now ?? Date.now);
+    },
+  };
+}

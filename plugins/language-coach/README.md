@@ -148,6 +148,22 @@ code.
   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
   DEALINGS IN THE SOFTWARE.
 
+- **@pinyin-pro/data** — ISC License, from [chinese-data/pinyin-pro-data](https://github.com/chinese-data/pinyin-pro-data);
+  the package ships no copyright line and declares `"license": "ISC"`. Only the `modern`
+  segmentation dictionary entry (about 2 MB of the 55 MB unpacked package) is bundled, for the
+  graded-passage coverage check.
+
+  Permission to use, copy, modify, and/or distribute this software for any purpose with or
+  without fee is hereby granted, provided that the above copyright notice and this
+  permission notice appear in all copies.
+
+  THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO
+  THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT
+  SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR
+  ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
+  OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE
+  USE OR PERFORMANCE OF THIS SOFTWARE.
+
 - **cmu-pronouncing-dictionary** — ISC License, Copyright (c) 2015 Zeke Sikelianos.
 
   Permission to use, copy, modify, and/or distribute this software for any purpose with or
@@ -237,7 +253,41 @@ the agents stop asking the one-time interests question; on a profile whose inter
 never saved, saving a blank field leaves the question open.
 
 The profile lives in `learner.json` in this plugin's data directory
-(`<plugins-directory>/language-coach/data/`), beside the other plugin data.
+(`<plugins-directory>/language-coach/data/`), beside the other plugin data. The same file
+holds the learner's **word bank** — each graded word as `learning` or `known` — and the
+graded-passage history.
+
+## Graded passage
+
+The teacher agent can pose a **graded passage** with the `graded_passage` tool: a short
+reading text written at the learner's working level from their interests, plus exactly three
+comprehension questions with four options each. The passage introduces 3 to 5 planned words
+that the word list places at or above the learner's band, and each planned word appears at
+least twice in the text. Before posing it, the plugin checks the passage against the word
+list:
+
+- **Length**: 120 to 200 words for `en-US` (digit runs do not count), or 100 to 200 Han
+  characters for `zh-CN` (punctuation, digits and Latin letters do not count).
+- **Coverage**: at least 95% of the passage's tokens must be known to the learner. Every
+  list word below the working band, the bank's `known` words (minus its `learning` words),
+  declared proper names and numbers count as known; planned-word occurrences are exempt
+  from the count. Declared names are matched before segmentation: up to 4 names, exact in
+  `en-US` (case-sensitive, `Ana's` matches `Ana`), plain substrings in `zh-CN`.
+- **Planned words**: 3 to 5, mapped to their headwords (so `ferries` is `ferry`), no
+  duplicates after mapping, each at or above the working band, none already `known`.
+
+When a passage fails the check, `graded_passage` rejects with one problem per line naming
+exactly what to fix (for example `Coverage is 92%, needs 95%.` with the unknown tokens);
+the teacher agent corrects the listed offenders and calls the tool again. `zh-CN` passages
+are segmented with pinyin-pro and the pinned `modern` dictionary from `@pinyin-pro/data`;
+segments the HSK list does not hold are re-split by greedy longest match against the list.
+
+When the learner answers, the plugin scores the three questions (`score` is correct answers
+divided by 3), records the passage in the history as `{ "mode": "read-first", score, at }`,
+and banks each planned **headword** as `learning` — never as `known`, because a word needs
+about 10 to 12 meaningful encounters before it counts as learned. A word already `learning`
+or `known` is not duplicated or downgraded, so grading the same passage again adds nothing
+to the bank.
 
 ## Development
 

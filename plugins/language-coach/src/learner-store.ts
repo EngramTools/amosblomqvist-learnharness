@@ -35,13 +35,18 @@ export type LearnerProfileView = LearnerProfile & {
 type StoredLocaleProfile = {
   workingLevel?: number;
   interests?: string[];
-  words: Record<string, unknown>[];
-  passages: Record<string, unknown>[];
+  words: BankWord[];
+  passages: PassageRecord[];
 };
 
 type StoredLocales = Partial<Record<CoachLocale, StoredLocaleProfile>>;
 
 export type LearnerProfilePatch = { interests?: unknown; workingLevel?: unknown };
+
+export type WordBankStatus = "learning" | "known";
+export type BankWord = { word: string; status: WordBankStatus };
+/** One graded passage in the learner's history; later question types widen `mode`. */
+export type PassageRecord = { mode: string; score: number; at: number };
 
 function unreadable(): never {
   throw new Error(LEARNER_PROFILE_UNREADABLE);
@@ -58,16 +63,23 @@ export function levelOptions(locale: CoachLocale): LevelOption[] {
   });
 }
 
+/** One saved interest: trimmed, inner whitespace collapsed; blanks return undefined so the caller drops them. */
+function interestText(entry: unknown): string | undefined {
+  if (typeof entry !== "string") throw new Error("Expected a list of interests.");
+  const text = entry.trim().replace(/\s+/g, " ");
+  if (!text) return undefined;
+  if (text.length > MAX_INTEREST_LENGTH) throw new Error("An interest must be at most 60 characters.");
+  return text;
+}
+
 /** Trim, collapse inner whitespace, drop blanks, then deduplicate case-insensitively. */
 export function normalizeInterests(value: unknown): string[] {
   if (!Array.isArray(value)) throw new Error("Expected a list of interests.");
   const seen = new Set<string>();
   const interests: string[] = [];
   for (const entry of value) {
-    if (typeof entry !== "string") throw new Error("Expected a list of interests.");
-    const text = entry.trim().replace(/\s+/g, " ");
-    if (!text) continue;
-    if (text.length > MAX_INTEREST_LENGTH) throw new Error("An interest must be at most 60 characters.");
+    const text = interestText(entry);
+    if (text === undefined) continue;
     const key = text.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -81,7 +93,8 @@ export function normalizeInterests(value: unknown): string[] {
 function readWorkingLevel(value: unknown, locale: CoachLocale): number | undefined {
   if (value === null) return undefined;
   const count = BAND_COUNT[locale];
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > count) {
+  const validLevel = typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= count;
+  if (!validLevel) {
     throw new Error(`Working level must be a whole number from 1 to ${count}.`);
   }
   return value;
@@ -105,14 +118,24 @@ function storedWorkingLevel(value: unknown, locale: CoachLocale): number | undef
   }
 }
 
-function storedRecords(value: unknown): Record<string, unknown>[] {
+function storedBankWords(value: unknown): BankWord[] {
   if (!Array.isArray(value)) unreadable();
-  const records: Record<string, unknown>[] = [];
+  const words: BankWord[] = [];
   for (const entry of value) {
-    if (!isRecord(entry)) unreadable();
-    records.push({ ...entry });
+    if (!isRecord(entry) || typeof entry.word !== "string" || (entry.status !== "learning" && entry.status !== "known")) unreadable();
+    words.push({ word: entry.word, status: entry.status });
   }
-  return records;
+  return words;
+}
+
+function storedPassages(value: unknown): PassageRecord[] {
+  if (!Array.isArray(value)) unreadable();
+  const passages: PassageRecord[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry) || typeof entry.mode !== "string" || typeof entry.score !== "number" || typeof entry.at !== "number") unreadable();
+    passages.push({ mode: entry.mode, score: entry.score, at: entry.at });
+  }
+  return passages;
 }
 
 function storedLocale(value: unknown, locale: CoachLocale): StoredLocaleProfile {
@@ -122,8 +145,8 @@ function storedLocale(value: unknown, locale: CoachLocale): StoredLocaleProfile 
   return {
     ...(workingLevel === undefined ? {} : { workingLevel }),
     ...(interests === undefined ? {} : { interests }),
-    words: storedRecords(value.words),
-    passages: storedRecords(value.passages),
+    words: storedBankWords(value.words),
+    passages: storedPassages(value.passages),
   };
 }
 
@@ -199,6 +222,39 @@ export class LearnerStore {
     return viewOf(locale, profileOf(locale, this.locales[locale]));
   }
 
+  /** The banked headwords the learner already knows. */
+  knownWords(locale: CoachLocale): Set<string> {
+    return new Set(this.locales[locale]?.words.filter(word => word.status === "known").map(word => word.word));
+  }
+
+  /** The banked headwords the learner is still learning. */
+  learningWords(locale: CoachLocale): Set<string> {
+    return new Set(this.locales[locale]?.words.filter(word => word.status === "learning").map(word => word.word));
+  }
+
+  /** Bank a headword as `learning`; a word already banked (learning or known) keeps its status. */
+  addLearning(locale: CoachLocale, word: string): void {
+    const stored = this.locales[locale] ?? { words: [], passages: [] };
+    if (stored.words.some(entry => entry.word === word)) return;
+    this.commit(locale, { ...stored, words: [...stored.words, { word, status: "learning" }] });
+  }
+
+  /** Append one graded passage to the history and bank its planned headwords as `learning`, in one write. */
+  recordPassage(locale: CoachLocale, passage: PassageRecord, learning: string[]): void {
+    const stored = this.locales[locale] ?? { words: [], passages: [] };
+    const words = [...stored.words];
+    for (const word of learning) {
+      if (!words.some(entry => entry.word === word)) words.push({ word, status: "learning" });
+    }
+    this.commit(locale, { ...stored, words, passages: [...stored.passages, passage] });
+  }
+
+  private commit(locale: CoachLocale, next: StoredLocaleProfile): void {
+    const locales = { ...this.locales, [locale]: next };
+    writeStoredFile(this.directory, locales);
+    this.locales = locales;
+  }
+
   /** Apply only the fields the caller sent; an untouched profile is not rewritten. */
   save(locale: CoachLocale, patch: LearnerProfilePatch): LearnerProfileView {
     const stored = this.locales[locale] ?? { words: [], passages: [] };
@@ -214,11 +270,7 @@ export class LearnerStore {
       else next.workingLevel = workingLevel;
       changed = true;
     }
-    if (changed) {
-      const locales = { ...this.locales, [locale]: next };
-      writeStoredFile(this.directory, locales);
-      this.locales = locales;
-    }
+    if (changed) this.commit(locale, next);
     return viewOf(locale, profileOf(locale, next));
   }
 }

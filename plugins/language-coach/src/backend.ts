@@ -53,6 +53,8 @@ export type LanguageCoachBackendOptions = {
   referenceTts?: ReferenceTtsRuntime;
   /** Injectable clock for tests; production uses Date.now. */
   now?: () => number;
+  /** Overrides the zh-CN passage segmenter (tests only); production uses pinyin-pro with the modern dictionary. */
+  segmenter?: PassageSegmenter;
 };
 
 /** Azure assesses at most 30 s of speech, so a longer reference text can never be read in one clip. */
@@ -404,9 +406,10 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
   };
 
   try {
-    disposers.push(ctx.registerInstructions({ agents: ["teacher"], text: `${readAloudInstructions} ${pronunciationLessonInstructions}` }));
+    disposers.push(ctx.registerInstructions({ agents: ["teacher"], text: `${readAloudInstructions} ${pronunciationLessonInstructions} ${passageInstructions}` }));
     disposers.push(ctx.registerQuestionType(readAloudQuestionType(options, () => settings, ctx.dataDirectory, reviews)));
     disposers.push(ctx.registerQuestionType(pronunciationLessonDefinition));
+    disposers.push(ctx.registerQuestionType(passageQuestionType(options, ctx.dataDirectory, ctx.directory)));
     disposers.push(ctx.registerInstructions({ agents: ["teacher", "practice"], text: LEARNER_PROFILE_INSTRUCTIONS }));
     disposers.push(ctx.registerTools({
       agents: ["teacher", "practice"],
