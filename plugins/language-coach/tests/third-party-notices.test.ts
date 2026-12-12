@@ -36,8 +36,9 @@ describe("third-party notices", () => {
   for (const name of ["pinyin-pro", "cmu-pronouncing-dictionary"]) {
     it(`README carries the installed ${name} licence text and copyright`, () => {
       const licence = installedLicence(name);
-      const body = licence.slice(licence.indexOf("Permission"));
-      assert.ok(body.length > 0 && licence.includes("Permission"), "no Permission paragraph");
+      const start = licence.indexOf("Permission");
+      assert.ok(start >= 0, "no Permission paragraph");
+      const body = licence.slice(start);
       assert.ok(readmeFlat.includes(squash(body)), `README drifted from ${name} licence`);
       assert.ok(readmeFlat.includes(squash(copyrightLine(licence))), `README lacks ${name} copyright`);
     });
