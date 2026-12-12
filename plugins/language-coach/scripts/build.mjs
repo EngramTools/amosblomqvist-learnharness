@@ -26,6 +26,10 @@ export async function runBuild({
     try { fs.lstatSync(path.join(output, "data")); throw new Error("Refusing to build over plugin data. Move it to a safe location first."); }
     catch (error) { if (error.code !== "ENOENT") throw error; }
   } catch (error) { if (error.code !== "ENOENT") throw error; }
+  // Vocabulary first, outside dist: a failed download or pin must leave the previous dist intact.
+  const staging = `${output}.vocab-staging`;
+  fs.rmSync(staging, { recursive: true, force: true });
+  await buildMandarinVocab({ cacheDirectory, outputDirectory: staging, fetchFile, pins });
   fs.rmSync(output, { recursive: true, force: true });
   fs.mkdirSync(output, { recursive: true });
   const common = { bundle: true, target: "es2022", minify: true, legalComments: "eof", logLevel: "warning", absWorkingDir: root };
@@ -34,7 +38,8 @@ export async function runBuild({
   for (const [from, to] of [["manifest.json", "manifest.json"], ["src/styles.css", "styles.css"], ["README.md", "README.md"], ["LICENSE", "LICENSE"], ["FSRS-LICENSE.txt", "FSRS-LICENSE.txt"]]) {
     fs.copyFileSync(path.join(root, from), path.join(output, to));
   }
-  await buildMandarinVocab({ cacheDirectory, outputDirectory: path.join(output, "vocab"), fetchFile, pins });
+  fs.rmSync(path.join(output, "vocab"), { recursive: true, force: true });
+  fs.renameSync(staging, path.join(output, "vocab"));
   console.log(`Built ${output}`);
 }
 
