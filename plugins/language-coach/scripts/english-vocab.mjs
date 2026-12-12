@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
-import { replaceFolder } from "./vocab-folder.mjs";
+import { stageAndSwap } from "./vocab-folder.mjs";
 import { parseCsv } from "./vocab-csv.mjs";
 
 /** Pinned downloads for the English word data; sha256 values were computed from the downloads on 2026-12-10. */
@@ -22,9 +22,14 @@ const LEVEL_NAMES = ["", "A1", "A2", "B1", "B2"];
 /** Inflected forms in the ECDICT exchange column: past, past participle, -ing, third person, plural, comparative, superlative. */
 const FORM_KEYS = ["p", "d", "i", "3", "s", "r", "t"];
 
+/** The case-folded spelling ECDICT rows and CEFR-J variants are matched on; punctuation stays, so "cat-" never matches "cat". */
+function matchKey(surface) {
+  return surface.normalize("NFC").toLowerCase().replaceAll("’", "'");
+}
+
 /** The same normalisation a lookup applies to a surface, so stored and looked-up keys always agree. */
 export function normalizeSurface(surface) {
-  return surface.normalize("NFC").toLowerCase().replaceAll("’", "'").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+  return matchKey(surface).replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
 }
 
 function unzip(buffer) {
@@ -98,11 +103,13 @@ function sheetXmlByName(files, sheetName) {
   throw new Error(`The CEFR-J workbook has no sheet named "${sheetName}".`);
 }
 
+/** Phonetic runs (<rPh>, <phoneticPr>) hold furigana whose <t> text is not part of the cell value. */
 function sharedStrings(files) {
   const part = [...files.keys()].find(name => name.endsWith("/sharedStrings.xml"));
   if (!part) return [];
   return [...String(files.get(part)).matchAll(/<si(?:\s[^>]*)?>([\s\S]*?)<\/si>/g)]
-    .map(([, item]) => xmlText([...item.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map(([, t]) => t).join("")));
+    .map(([, item]) => item.replace(/<rPh\b[\s\S]*?<\/rPh>|<phoneticPr\b[^>]*>/g, ""))
+    .map(item => xmlText([...item.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map(([, t]) => t).join("")));
 }
 
 function cellValue(cell, shared, row) {
@@ -146,9 +153,12 @@ function bandOf(level) {
   return band;
 }
 
-/** "a.m./A.M./am/AM" becomes variants of one row; a variant with a space can never match a single token. */
+/** "a.m./A.M./am/AM" becomes variants of one row, each kept as written and as its lookup key;
+ *  a variant with a space can never match a single token. */
 function variantsOf(cell) {
-  return cell.split("/").map(normalizeSurface).filter(variant => variant !== "" && !/\s/u.test(variant));
+  return cell.split("/").map(text => text.normalize("NFC").trim())
+    .map(text => ({ text, key: normalizeSurface(text) }))
+    .filter(({ text, key }) => key !== "" && !/\s/u.test(text));
 }
 
 function formsOf(exchange) {
@@ -171,18 +181,38 @@ function glossesOf(translation) {
   return translation.split("\\n").map(sense => sense.trim()).filter(sense => sense !== "").slice(0, 3);
 }
 
-
 /** ECDICT rows reduced to what the build uses; the file itself is read at build time only and never shipped. */
 export function parseEcdict(csv) {
-  return parseCsv(csv).map(row => {
-    const word = row.word ?? "";
-    return {
-      key: normalizeSurface(word),
-      phonetic: phoneticOf(row.phonetic ?? ""),
-      glosses: glossesOf(row.translation ?? ""),
-      forms: formsOf(row.exchange ?? ""),
-    };
-  }).filter(row => row.key !== "");
+  return parseCsv(csv).map(row => ({
+    word: (row.word ?? "").normalize("NFC"),
+    phonetic: phoneticOf(row.phonetic ?? ""),
+    glosses: glossesOf(row.translation ?? ""),
+    forms: formsOf(row.exchange ?? ""),
+  })).filter(row => normalizeSurface(row.word) !== "");
+}
+
+/** ECDICT rows grouped by case-folded word, in file order, for the words some variant can match. */
+function rowsByWord(ecdictRows, entries) {
+  const wanted = new Set(entries.flatMap(({ variants }) => variants.map(({ text }) => matchKey(text))));
+  const rows = new Map();
+  for (const row of ecdictRows) {
+    const word = matchKey(row.word);
+    if (!wanted.has(word)) continue;
+    if (!rows.has(word)) rows.set(word, []);
+    rows.get(word).push(row);
+  }
+  return rows;
+}
+
+/** The row spelled exactly as the variant wins; otherwise the first case-insensitive match in file order. */
+function rowFor(text, dictionary) {
+  const matches = dictionary.get(matchKey(text)) ?? [];
+  return matches.find(row => row.word === text) ?? matches[0];
+}
+
+/** The lower band wins a shared alias or form; on a tie the first claim stays. */
+function claim(map, surface, headword, band) {
+  if (band < (map.get(surface)?.band ?? Infinity)) map.set(surface, { headword, band });
 }
 
 /** One entry per CEFR-J headword: lowest band, ECDICT data of the first variant that has a row. */
@@ -191,36 +221,30 @@ export function buildEnglishTable(rows, ecdictRows) {
   const entries = [];
   for (const [cell, level] of rows) {
     const variants = variantsOf(cell);
-    const key = variants[0];
-    const headword = cell.split("/")[0];
-    if (!key) continue;
+    if (variants.length === 0) continue;
+    const { text: headword, key } = variants[0];
     const band = bandOf(level);
     if (!bands.has(key)) {
       bands.set(key, band);
       entries.push({ key, headword, variants });
     } else if (band < bands.get(key)) bands.set(key, band);
   }
-  const dictionary = new Map(ecdictRows.map(row => [row.key, row]));
+  const dictionary = rowsByWord(ecdictRows, entries);
   const formBands = new Map();
-  const headwords = new Map(entries.map(({ key, headword }) => [key, headword]));
-  for (const row of ecdictRows) {
-    const band = bands.get(row.key);
-    if (band === undefined) continue;
-    for (const form of row.forms) {
-      if (band < (formBands.get(form)?.band ?? Infinity)) formBands.set(form, { headword: headwords.get(row.key), band });
-    }
+  const owners = new Map(entries.map(entry => [matchKey(entry.headword), entry]));
+  // Every row matching a headword as written contributes its forms, not only the row the card shows.
+  for (const [word, matches] of dictionary) {
+    const owner = owners.get(word);
+    if (!owner) continue;
+    for (const row of matches) for (const form of row.forms) claim(formBands, form, owner.headword, bands.get(owner.key));
   }
   const aliases = new Map();
   const json = entries.map(({ key, headword, variants }) => {
     const band = bands.get(key);
-    const row = variants.map(variant => dictionary.get(variant)).find(Boolean);
-    for (const alias of variants.filter(alias => alias !== headword)) {
-      if (band < (aliases.get(alias)?.band ?? Infinity)) aliases.set(alias, { headword, band });
-    }
+    const row = variants.map(({ text }) => rowFor(text, dictionary)).find(Boolean);
+    for (const { key: alias } of variants) if (alias !== headword) claim(aliases, alias, headword, band);
     if (!row) return [headword, band, "", []];
-    for (const form of row.forms) {
-      if (band < (formBands.get(form)?.band ?? Infinity)) formBands.set(form, { headword, band });
-    }
+    for (const form of row.forms) claim(formBands, form, headword, band);
     return [headword, band, row.phonetic, row.glosses];
   });
   return { json, aliases, inflections: formBands };
@@ -234,20 +258,9 @@ export async function buildEnglishVocab({ cacheDirectory, outputDirectory, stagi
   const cefrjBytes = await read(pins.cefrj, cacheDirectory, fetchFile);
   const ecdictBytes = await read(pins.ecdict, cacheDirectory, fetchFile);
   const table = buildEnglishTable(readCefrWorkbook(Buffer.from(cefrjBytes)), parseEcdict(Buffer.from(ecdictBytes).toString("utf8")));
-  if (stagingDirectory !== undefined) {
-    stageEnglish(stagingDirectory, table);
-    return;
-  }
-  const temporary = `${outputDirectory}.tmp-${process.pid}`;
-  fs.rmSync(temporary, { recursive: true, force: true });
-  fs.mkdirSync(temporary, { recursive: true });
-  try {
-    stageEnglish(temporary, table);
-    replaceFolder(temporary, outputDirectory);
-  } catch (error) {
-    fs.rmSync(temporary, { recursive: true, force: true });
-    throw error;
-  }
+  const stage = directory => stageEnglish(directory, table);
+  if (stagingDirectory !== undefined) stage(stagingDirectory);
+  else await stageAndSwap(outputDirectory, stage);
 }
 
 function stageEnglish(stagingDirectory, table) {

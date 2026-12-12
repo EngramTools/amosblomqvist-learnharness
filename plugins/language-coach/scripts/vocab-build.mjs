@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { buildEnglishVocab, ENGLISH_PINS } from "./english-vocab.mjs";
-import { replaceFolder } from "./vocab-folder.mjs";
+import { stageAndSwap } from "./vocab-folder.mjs";
 
 export { buildEnglishVocab, ENGLISH_PINS };
 export const MANDARIN_PINS = {
@@ -129,33 +129,15 @@ function logCounts(table) {
 }
 
 export async function buildMandarinVocab({ cacheDirectory, outputDirectory, fetchFile, pins = MANDARIN_PINS }) {
-  const hskBytes = await pinnedBytes(pins.hsk, cacheDirectory, fetchFile);
-  const cedictBytes = await pinnedBytes(pins.cedict, cacheDirectory, fetchFile);
-  const hskEntries = JSON.parse(hskBytes.toString("utf8"));
-  const table = headwordTable(hskEntries);
-  const glosses = glossTable(JSON.parse(cedictBytes.toString("utf8")), hskEntries);
-  logCounts(table);
-  await stageAndSwap(outputDirectory, temporary => {
-    fs.writeFileSync(path.join(temporary, "zh-CN.json"), JSON.stringify(table));
-    fs.writeFileSync(path.join(temporary, "zh-CN-glosses.json"), JSON.stringify(glosses));
-    fs.writeFileSync(path.join(temporary, "zh-CN-glosses.NOTICE.txt"), NOTICE);
-  });
+  await stageAndSwap(outputDirectory, temporary => stageMandarin({ cacheDirectory, fetchFile, pins }, temporary));
 }
-
 
 /** One publication for both languages: every language stages into the same folder, which is swapped in once. */
 export async function buildVocab({ cacheDirectory, outputDirectory, fetchFile, pins = MANDARIN_PINS, englishPins = ENGLISH_PINS }) {
-  const temporary = `${outputDirectory}.tmp-${process.pid}`;
-  fs.rmSync(temporary, { recursive: true, force: true });
-  fs.mkdirSync(temporary, { recursive: true });
-  try {
+  await stageAndSwap(outputDirectory, async temporary => {
     await stageMandarin({ cacheDirectory, fetchFile, pins }, temporary);
     await buildEnglishVocab({ cacheDirectory, fetchFile, pins: englishPins, pinnedBytes, stagingDirectory: temporary });
-    replaceFolder(temporary, outputDirectory);
-  } catch (error) {
-    fs.rmSync(temporary, { recursive: true, force: true });
-    throw error;
-  }
+  });
 }
 
 async function stageMandarin({ cacheDirectory, fetchFile, pins }, temporary) {
@@ -168,17 +150,4 @@ async function stageMandarin({ cacheDirectory, fetchFile, pins }, temporary) {
   fs.writeFileSync(path.join(temporary, "zh-CN.json"), JSON.stringify(table));
   fs.writeFileSync(path.join(temporary, "zh-CN-glosses.json"), JSON.stringify(glosses));
   fs.writeFileSync(path.join(temporary, "zh-CN-glosses.NOTICE.txt"), NOTICE);
-}
-
-async function stageAndSwap(outputDirectory, stage) {
-  const temporary = `${outputDirectory}.tmp-${process.pid}`;
-  fs.rmSync(temporary, { recursive: true, force: true });
-  fs.mkdirSync(temporary, { recursive: true });
-  try {
-    stage(temporary);
-    replaceFolder(temporary, outputDirectory);
-  } catch (error) {
-    fs.rmSync(temporary, { recursive: true, force: true });
-    throw error;
-  }
 }

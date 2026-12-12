@@ -102,12 +102,12 @@ code.
 - **CEFR-J Wordlist Version 1.6** — The CEFR-J Wordlist Version 1.6. Compiled by Yukio Tono, Tokyo University of
   Foreign Studies. Retrieved from <https://www.cefr-j.org/download.html> on 2026-12-10. The build downloads the
   pinned workbook (checksum-checked), which supplies the headwords, alias variants and CEFR-J levels
-  in `dist/vocab/en-US.json`; neither is committed. Used
-  with a proper acknowledgement of the source, as its terms require.
+  in `dist/vocab/en-US.json`; neither the downloaded workbook nor `en-US.json` is committed. Used with a proper
+  acknowledgement of the source, as the CEFR-J terms of use at <https://www.cefr-j.org/download.html> require.
 
 - **ECDICT** — MIT License, Copyright (c) 2025 Linwei. The build generates the pronunciation, Chinese-gloss and inflected-form
-  columns of `dist/vocab/en-US.json` from the pinned ECDICT download; neither is committed. The rest of the
-  plugin stays AGPL-3.0-only.
+  columns of `dist/vocab/en-US.json` from the pinned ECDICT download; neither the downloaded `ecdict.csv` nor
+  `en-US.json` is committed. The rest of the plugin stays AGPL-3.0-only.
 
   Permission is hereby granted, free of charge, to any person obtaining a copy of this
   software and associated documentation files (the "Software"), to deal in the Software

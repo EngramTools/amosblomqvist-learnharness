@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 // @ts-ignore untyped repo script
 import { validateBuiltPackage } from "../../../scripts/plugin-dist-validate.mjs";
 import { runBuild } from "../scripts/build.mjs";
-import { buildEnglishTable, buildEnglishVocab, ENGLISH_PINS, readCefrWorkbook } from "../scripts/english-vocab.mjs";
+import { buildEnglishTable, buildEnglishVocab, ENGLISH_PINS, parseEcdict, readCefrWorkbook } from "../scripts/english-vocab.mjs";
 import { activate } from "../src/backend.ts";
 import { buildFixtureDist, fixtureFetch, fixturePins, tempFolder } from "./support/vocab-fixture.ts";
 import type { PluginBackendContext } from "learnharness-plugin-api";
@@ -51,8 +51,10 @@ test("builds en-US.json with lowest bands, alias variants, forms, phonetics and 
   // The pinned phonetics: ә → ə, apostrophe → ˈ, secondary-stress comma kept.
   assert.deepEqual(find("ability")?.[2], "əˈbiliti");
   assert.deepEqual(find("opposition")?.[2], "ˌɒpəˈziʃn");
-  // Glosses cap at 3 senses.
+  // Glosses cap at 3 senses; the later "cat-" prefix row never replaces the word "cat".
   assert.deepEqual(find("cat")?.[3], ["猫", "猫科动物", "恶毒的女人"]);
+  // The later abbreviation row "But." never replaces the word "but".
+  assert.deepEqual(find("but"), ["but", 1, "bʌt", ["但是；然而", "除了"]]);
   // A headword missing from ECDICT keeps its level with an empty phonetic and gloss.
   assert.deepEqual(find("dolphin"), ["dolphin", 2, "", []]);
 });
@@ -177,6 +179,8 @@ test("the workbook reader finds the ALL sheet through the relationships, whateve
   const headwords = rows.map(([cell]) => cell);
   assert.ok(headwords.includes("go") && headwords.includes("a.m./A.M./am/AM"));
   assert.ok(!headwords.some(cell => cell.startsWith("headword")), "header row included");
+  // The furigana run (<rPh>) on "go" is not part of the cell text.
+  assert.deepEqual(rows.filter(([cell]) => cell.startsWith("go")), [["go", "A1"], ["go", "B1"]]);
 });
 
 import { parseHTML } from "linkedom";
@@ -333,9 +337,8 @@ test("buildEnglishVocab unwraps the downloaded ZIP's single workbook", async () 
 });
 
 test("later variants supply dictionary data and missing dictionary rows retain aliases", () => {
-  const table = buildEnglishTable([["colour/color", "A2"], ["dolphin/porpoise", "A2"]], [
-    { key: "color", phonetic: "IPA", glosses: ["颜色"], forms: ["colors"] },
-  ]);
+  const table = buildEnglishTable([["colour/color", "A2"], ["dolphin/porpoise", "A2"]],
+    parseEcdict("word,phonetic,translation,exchange\ncolor,IPA,颜色,s:colors\n"));
   assert.deepEqual(table.json, [["colour", 2, "IPA", ["颜色"]], ["dolphin", 2, "", []]]);
   assert.deepEqual(table.aliases.get("color"), { headword: "colour", band: 2 });
   assert.deepEqual(table.aliases.get("porpoise"), { headword: "dolphin", band: 2 });
@@ -377,9 +380,21 @@ test("README attributes English columns to their sources", () => {
 });
 
 test("duplicate ECDICT rows retain every headword inflection", () => {
-  const table = buildEnglishTable([["go", "A1"]], [
-    { key: "go", phonetic: "", glosses: [], forms: ["went"] },
-    { key: "go", phonetic: "", glosses: [], forms: ["gone"] },
-  ]);
+  const table = buildEnglishTable([["go", "A1"]], parseEcdict("word,phonetic,translation,exchange\ngo,,,p:went\ngo,,,d:gone\n"));
   for (const form of ["went", "gone"]) assert.deepEqual(table.inflections.get(form), { headword: "go", band: 1 });
+});
+
+test("the ECDICT row spelled exactly as the variant wins, then file order; punctuated rows never match", () => {
+  const csv = [
+    "word,phonetic,translation,exchange",
+    'i,ai,"字母 I",', 'I,ai,"我",', 'i.,,"[医] 不旋光的",',
+    'In,,"[化] 铟",', 'in,in,"在……里",', 'in.,,"[医] 英寸",',
+    'March,mɑːtʃ,"三月",', 'MARCH,,"行军",', 'march.,,"[医] 行军",',
+  ].join("\n");
+  const table = buildEnglishTable([["I", "A1"], ["in", "A1"], ["march", "A2"]], parseEcdict(csv));
+  assert.deepEqual(table.json, [["I", 1, "ai", ["我"]], ["in", 1, "in", ["在……里"]], ["march", 2, "mɑːtʃ", ["三月"]]]);
+});
+
+test("the headword is the first variant that survives the space filter", () => {
+  assert.deepEqual(buildEnglishTable([["modal verb/modal", "B1"]], []).json, [["modal", 3, "", []]]);
 });

@@ -13,3 +13,17 @@ export function replaceFolder(temporary, output) {
   }
   fs.rmSync(aside, { recursive: true, force: true });
 }
+
+/** Stage a fresh folder beside `output`, then swap it in; a failed stage leaves `output` untouched. */
+export async function stageAndSwap(output, stage) {
+  const temporary = `${output}.tmp-${process.pid}`;
+  fs.rmSync(temporary, { recursive: true, force: true });
+  fs.mkdirSync(temporary, { recursive: true });
+  try {
+    await stage(temporary);
+    replaceFolder(temporary, output);
+  } catch (error) {
+    fs.rmSync(temporary, { recursive: true, force: true });
+    throw error;
+  }
+}
