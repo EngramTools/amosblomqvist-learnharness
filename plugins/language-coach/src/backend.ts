@@ -13,6 +13,9 @@ import { isPronunciationContrast } from "./pronunciation-contrasts.ts";
 import { generateLessonPairs } from "./pronunciation-pairs.ts";
 import { gradeReadAloud, splitWords } from "./read-aloud-grade.ts";
 import { readAloudInstructions } from "./read-aloud-contract.ts";
+import { definition as passageDefinition, passageInstructions } from "./passage-contract.ts";
+import { type PassageSegmenter } from "./passage-coverage.ts";
+import { passageQuestionType } from "./passage-question.ts";
 import {
   synthesizeReference,
   type ReferenceAudioResult,
