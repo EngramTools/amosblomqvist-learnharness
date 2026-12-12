@@ -9,16 +9,21 @@ const fixtures = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "
 const sha = (bytes: Buffer) => crypto.createHash("sha256").update(bytes).digest("hex");
 const hskBytes = fs.readFileSync(path.join(fixtures, "hsk3_words.json"));
 const cedictBytes = fs.readFileSync(path.join(fixtures, "cedict.json"));
+const cefrjBytes = fs.readFileSync(path.join(fixtures, "cefrj.xlsx"));
+const ecdictBytes = fs.readFileSync(path.join(fixtures, "ecdict.csv"));
 
 export const fixturePins = {
   hsk: { name: "hsk3_words.json", url: "https://fixture.invalid/hsk", sha256: sha(hskBytes) },
   cedict: { name: "cedict.json", url: "https://fixture.invalid/cedict", sha256: sha(cedictBytes) },
+  cefrj: { name: "cefrj.xlsx", url: "https://fixture.invalid/cefrj", sha256: sha(cefrjBytes) },
+  ecdict: { name: "ecdict.csv", url: "https://fixture.invalid/ecdict", sha256: sha(ecdictBytes) },
 };
 
 /** Serves the committed fixtures by URL; any other URL is an error. */
 export const fixtureFetch = async (url: string): Promise<Uint8Array> => {
-  if (url === fixturePins.hsk.url) return hskBytes;
-  if (url === fixturePins.cedict.url) return cedictBytes;
+  for (const pin of Object.values(fixturePins)) if (url === pin.url) {
+    return fs.readFileSync(path.join(fixtures, pin.name));
+  }
   throw new Error(`unexpected download ${url}`);
 };
 
@@ -32,6 +37,6 @@ export function tempFolder(prefix: string, cleanup: string[]): string {
 export async function buildFixtureDist(cleanup: string[]): Promise<string> {
   const root = tempFolder("vocab-dist-", cleanup);
   const distDirectory = path.join(root, "dist");
-  await runBuild({ distDirectory, cacheDirectory: path.join(root, "cache"), pins: fixturePins, fetchFile: fixtureFetch });
+  await runBuild({ distDirectory, cacheDirectory: path.join(root, "cache"), pins: fixturePins, englishPins: fixturePins, fetchFile: fixtureFetch });
   return distDirectory;
 }

@@ -59,11 +59,13 @@ function mountPlay(card: HTMLElement, status: HTMLElement, { call, word, locale,
 function renderFound(card: HTMLElement, reply: Record<string, unknown>, options: WordCardOptions): void {
   const document = card.ownerDocument;
   const glosses = (Array.isArray(reply.glosses) ? reply.glosses : []).slice(0, MAX_GLOSSES);
+  const emptyGloss = options.locale === "en-US" ? "no Chinese gloss" : "no English gloss";
   card.append(
-    line(document, "headword", String(reply.headword)),
+    line(document, "headword", typeof reply.form === "string" && reply.form !== reply.headword
+      ? `${reply.form} → ${String(reply.headword)}` : String(reply.headword)),
     line(document, "level", String(reply.level)),
     line(document, "pronunciation", String(reply.pronunciation)),
-    line(document, "glosses", glosses.length > 0 ? glosses.join("; ") : "no English gloss"),
+    line(document, "glosses", glosses.length > 0 ? glosses.join("; ") : emptyGloss),
   );
   const status = line(document, "status", "");
   status.setAttribute("role", "status");

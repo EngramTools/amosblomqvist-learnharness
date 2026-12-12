@@ -16,7 +16,7 @@ import type { PluginBackendContext } from "learnharness-plugin-api";
 const temporary: string[] = [];
 after(() => { for (const directory of temporary) fs.rmSync(directory, { recursive: true, force: true }); });
 
-const FILES = ["zh-CN-glosses.NOTICE.txt", "zh-CN-glosses.json", "zh-CN.json"];
+const MANDARIN_FILES = ["zh-CN-glosses.NOTICE.txt", "zh-CN-glosses.json", "zh-CN.json"];
 const read = (directory: string, name: string) => JSON.parse(fs.readFileSync(path.join(directory, name), "utf8"));
 
 async function build(extra: { cacheDirectory?: string; outputDirectory?: string; fetchFile?: typeof fixtureFetch } = {}) {
@@ -28,7 +28,7 @@ async function build(extra: { cacheDirectory?: string; outputDirectory?: string;
 
 test("builds exactly the three files with lowest levels, NFC headwords and all glosses", async () => {
   const { outputDirectory } = await build();
-  assert.deepEqual(fs.readdirSync(outputDirectory).sort(), FILES);
+  assert.deepEqual(fs.readdirSync(outputDirectory).sort(), MANDARIN_FILES);
   const rows: [string, string, number][] = read(outputDirectory, "zh-CN.json");
   const words = rows.map(row => row[0]);
   assert.equal(new Set(words).size, words.length);
@@ -115,14 +115,14 @@ test("a rebuild replaces stale output atomically; a failed build leaves it untou
   const folder = options.outputDirectory;
   fs.writeFileSync(path.join(folder, "stale.txt"), "old");
   await buildMandarinVocab(options);
-  assert.deepEqual(fs.readdirSync(folder).sort(), FILES);
+  assert.deepEqual(fs.readdirSync(folder).sort(), MANDARIN_FILES);
   assert.deepEqual(fs.readdirSync(path.dirname(folder)).sort(), ["cache", "vocab"]);
   fs.writeFileSync(path.join(folder, "stale.txt"), "old");
-  const snapshot = () => ["stale.txt", ...FILES].sort().map(name => fs.readFileSync(path.join(folder, name), "utf8"));
+  const snapshot = () => ["stale.txt", ...MANDARIN_FILES].sort().map(name => fs.readFileSync(path.join(folder, name), "utf8"));
   const before = snapshot();
   const cacheDirectory = path.join(path.dirname(folder), "fresh");
   await assert.rejects(buildMandarinVocab({ ...options, cacheDirectory, fetchFile: async () => new Uint8Array([1]) }), /checksum/);
-  assert.deepEqual(fs.readdirSync(folder).sort(), ["stale.txt", ...FILES].sort());
+  assert.deepEqual(fs.readdirSync(folder).sort(), ["stale.txt", ...MANDARIN_FILES].sort());
   assert.deepEqual(snapshot(), before);
 });
 
@@ -165,7 +165,7 @@ test("a headword with two HSK readings orders its glosses by the first row's rea
 test("a failed runBuild keeps the previous dist and every file it had", async () => {
   const root = tempFolder("vocab-dist-keep-", temporary);
   const distDirectory = path.join(root, "dist");
-  const common = { distDirectory, cacheDirectory: path.join(root, "cache"), pins: fixturePins };
+  const common = { distDirectory, cacheDirectory: path.join(root, "cache"), pins: fixturePins, englishPins: fixturePins };
   await runBuild({ ...common, fetchFile: fixtureFetch });
   const snapshot = () => new Map(
     fs.readdirSync(distDirectory, { recursive: true, withFileTypes: true })
@@ -213,7 +213,7 @@ function backendAt(directory: string) {
 
 test("runBuild writes dist/vocab and the backend serves lookup-word from it", async () => {
   const dist = await buildFixtureDist(temporary);
-  assert.deepEqual(fs.readdirSync(path.join(dist, "vocab")).sort(), FILES);
+  assert.deepEqual(fs.readdirSync(path.join(dist, "vocab")).sort(), ["en-US.json", ...MANDARIN_FILES]);
   validateBuiltPackage(path.dirname(dist), dist);
   const lookup = backendAt(dist);
   const found = { status: "found", headword: "周末", band: 3, level: "HSK 3", pronunciation: "zhōumò", glosses: ["weekend"] };

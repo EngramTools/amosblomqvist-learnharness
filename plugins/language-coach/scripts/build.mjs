@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { buildMandarinVocab, MANDARIN_PINS } from "./vocab-build.mjs";
+import { buildVocab, ENGLISH_PINS, MANDARIN_PINS } from "./vocab-build.mjs";
 
 const pluginRoot = fileURLToPath(new URL("../", import.meta.url));
 
@@ -17,6 +17,7 @@ export async function runBuild({
   distDirectory = path.join(rootDirectory, "dist"),
   cacheDirectory = path.join(rootDirectory, ".vocab-cache"),
   pins = MANDARIN_PINS,
+  englishPins = ENGLISH_PINS,
   fetchFile = downloadFile,
 } = {}) {
   const root = rootDirectory;
@@ -29,7 +30,7 @@ export async function runBuild({
   // Vocabulary first, outside dist: a failed download or pin must leave the previous dist intact.
   const staging = `${output}.vocab-staging`;
   fs.rmSync(staging, { recursive: true, force: true });
-  await buildMandarinVocab({ cacheDirectory, outputDirectory: staging, fetchFile, pins });
+  await buildVocab({ cacheDirectory, outputDirectory: staging, fetchFile, pins, englishPins });
   fs.rmSync(output, { recursive: true, force: true });
   fs.mkdirSync(output, { recursive: true });
   const common = { bundle: true, target: "es2022", minify: true, legalComments: "eof", logLevel: "warning", absWorkingDir: root };
