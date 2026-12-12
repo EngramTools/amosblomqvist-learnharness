@@ -80,10 +80,10 @@ test("tapping a word shows its card and Play sends the word to the TTS stub", as
     assert.ok(played[0]!.startsWith("data:audio/"));
     assert.deepEqual(Buffer.from(played[0]!.split(",")[1]!, "base64"), AUDIO);
     await tap("周末");
-    assert.equal(container.querySelector(".lh-coach-word-card"), null);
+    assert.ok(container.querySelector(".lh-coach-word-card") === null, "card collapsed");
     await tap("你好吗");
     assert.ok(container.textContent!.includes("no dictionary entry"));
-    assert.equal(container.querySelector(".lh-coach-word-card__play"), null);
+    assert.ok(container.querySelector(".lh-coach-word-card__play") === null, "no Play button for a word without an entry");
   } finally { await stub.close(); }
 });
 
@@ -123,12 +123,12 @@ test("disposing the answered view before reference audio arrives aborts the open
     try {
       await view.tap("周末");
       playButton(view.container)!.click();
-      await new Promise(resolve => setTimeout(resolve, 20));
+      await waitFor(() => view.stub.requests.length === 1, "the TTS request");
       dispose(view);
       await new Promise(resolve => setTimeout(resolve, 250));
       assert.equal(view.stub.requests.length, 1, how);
       assert.equal(view.played.length, 0, how);
-      assert.equal(view.container.querySelector(".lh-coach-word-card"), null, how);
+      assert.ok(view.container.querySelector(".lh-coach-word-card") === null, "card collapsed");
     } finally { await view.stub.close(); }
   }
 });
@@ -161,6 +161,22 @@ test("a card shows only the first three glosses, joined by semicolons", async ()
   try {
     await tap("水");
     assert.equal(container.querySelector(".lh-coach-word-card__glosses")!.textContent, "water; river; liquid");
+  } finally { await stub.close(); }
+});
+
+test("the word button reports its expanded state and names the card", async () => {
+  const { container, stub, tap } = await setup(await buildFixtureDist(temporary));
+  try {
+    const button = () => container.querySelector(".lh-coach-read-aloud__word-button") as HTMLElement;
+    assert.equal(button().getAttribute("aria-expanded"), "false");
+    await tap("周末");
+    assert.equal(button().getAttribute("aria-expanded"), "true");
+    const card = container.querySelector(".lh-coach-read-aloud__word-card") as HTMLElement;
+    assert.ok(card.id, "card has an id");
+    assert.equal(button().getAttribute("aria-controls"), card.id);
+    await tap("周末");
+    assert.ok(container.querySelector(".lh-coach-word-card") === null, "card collapsed");
+    assert.equal(button().getAttribute("aria-expanded"), "false");
   } finally { await stub.close(); }
 });
 

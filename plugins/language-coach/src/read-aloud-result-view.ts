@@ -85,6 +85,7 @@ function mountWord(document: Document, list: HTMLElement, word: WordScore, tap?:
     button.type = "button";
     button.className = "lh-coach-read-aloud__word-button";
     button.dataset.word = word.word;
+    button.setAttribute("aria-expanded", "false");
     button.append(...item.childNodes);
     button.addEventListener("click", () => tap(item, word.word));
     item.append(button);
@@ -94,10 +95,15 @@ function mountWord(document: Document, list: HTMLElement, word: WordScore, tap?:
 
 /** One card at a time: tapping the open row again, or another row, collapses it; `close` aborts the open card. */
 function wordCardOpener(access: WordCardAccess): { tap: (row: HTMLElement, word: string) => void; close: () => void } {
+  const expanded = (row: HTMLElement, value: "true" | "false") => {
+    const button = row.querySelector("button");
+    if (button) button.setAttribute("aria-expanded", value);
+  };
   let open: { row: HTMLElement; card: HTMLElement; abort: AbortController } | undefined;
   const close = () => {
     if (!open) return;
     open.abort.abort();
+    expanded(open.row, "false");
     open.card.remove();
     open = undefined;
   };
@@ -107,6 +113,10 @@ function wordCardOpener(access: WordCardAccess): { tap: (row: HTMLElement, word:
     if (same) return;
     const card = row.ownerDocument.createElement("div");
     card.className = "lh-coach-read-aloud__word-card";
+    card.id = `lh-coach-word-card-${crypto.randomUUID()}`;
+    const button = row.querySelector("button");
+    if (button) button.setAttribute("aria-controls", card.id);
+    expanded(row, "true");
     row.append(card);
     const abort = new AbortController();
     open = { row, card, abort };
