@@ -105,10 +105,17 @@ function loadEn([value]: unknown[]): LanguageVocabulary {
     words.set(headword, { pronunciation, band });
     glosses[headword] = senses;
   }
+  if (![...value.aliases, ...value.inflections].every(([, target]) =>
+    target.band >= 1 && target.band <= 4 && words.get(target.headword)?.band === target.band)) return { status: "unreadable" };
+  // Preserve display headwords while routing normalised direct surfaces before aliases.
+  const aliases = new Map(value.aliases);
+  for (const [headword, data] of words) {
+    aliases.set(normalizeSurface(headword), { headword, band: data.band });
+  }
   return {
     status: "ready",
     words,
-    aliases: new Map(value.aliases as [string, { headword: string; band: number }][]),
+    aliases,
     inflections: new Map(value.inflections as [string, { headword: string; band: number }][]),
     glosses: Object.assign(Object.create(null), glosses),
   };

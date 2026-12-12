@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 // @ts-ignore untyped repo script
 import { validateBuiltPackage } from "../../../scripts/plugin-dist-validate.mjs";
 import { runBuild } from "../scripts/build.mjs";
-import { buildEnglishVocab, ENGLISH_PINS, readCefrWorkbook } from "../scripts/english-vocab.mjs";
+import { buildEnglishTable, buildEnglishVocab, ENGLISH_PINS, readCefrWorkbook } from "../scripts/english-vocab.mjs";
 import { activate } from "../src/backend.ts";
 import { buildFixtureDist, fixtureFetch, fixturePins, tempFolder } from "./support/vocab-fixture.ts";
 import type { PluginBackendContext } from "learnharness-plugin-api";
@@ -28,6 +28,9 @@ const WRONG_BYTES = new TextEncoder().encode("wrong bytes");
 const WRONG_SHA256 = crypto.createHash("sha256").update(WRONG_BYTES).digest("hex");
 
 test("ENGLISH_PINS holds the two sha256 values recorded on 2026-12-10", () => {
+  // @ts-expect-error pins expose only the declared downloads, never arbitrary properties.
+  const absent: undefined = ENGLISH_PINS.notARealPin;
+  assert.equal(absent, undefined);
   assert.deepEqual(ENGLISH_PINS.cefrj.sha256, "c837d2c00ab8954ed8db48e79afd8ef37099570295fec36950dbf9322303a37a");
   assert.deepEqual(ENGLISH_PINS.ecdict.sha256, "d1ecbdf9ee2b920afb6f430ca6b6bb9f559588cf0dff86e04bd255f9390843cc");
 });
@@ -40,8 +43,8 @@ test("builds en-US.json with lowest bands, alias variants, forms, phonetics and 
   const find = (headword: string) => entries.find(entry => entry[0] === headword);
   // "go" sits at A1 (verb) and B1 (noun): the lowest band wins.
   assert.deepEqual(find("go")?.[1], 1);
-  // "a.m./A.M./am/AM" stores the first variant as headword, normalised to "a.m".
-  assert.deepEqual(find("a.m")?.[0], "a.m");
+  // "a.m./A.M./am/AM" stores the first variant as headword, preserving "a.m.".
+  assert.deepEqual(find("a.m.")?.[0], "a.m.");
   // A two-word headword can never match a single token and is dropped.
   assert.equal(find("ice cream"), undefined);
   assert.ok(fs.readFileSync(path.join(outputDirectory, "en-US.json"), "utf8").includes('"am"'));
@@ -136,7 +139,8 @@ test("the backend normalises surfaces and keeps headword-over-alias-over-form pr
     }, surface);
   }
   for (const surface of ["go", "a.m.", "AM"]) {
-    const found = await lookup(surface) as { status: string; form?: string };
+    const found = await lookup(surface) as { status: string; headword: string; form?: string };
+    assert.equal(found.headword, surface === "go" ? "go" : "a.m.");
     assert.equal(found.status, "found", surface);
     assert.equal("form" in found, false, surface);
   }
@@ -258,4 +262,124 @@ test("an en-US tap card shows the form arrow, level, pronunciation, gloss and Pl
     assert.ok(text().includes("no Chinese gloss"), text());
     assert.ok(container.querySelector(".lh-coach-word-card__play"), "Play stays for an empty gloss");
   } finally { await stub.close(); }
+});
+
+// Build ZIP bytes in memory so archive edge cases need no additional fixture files.
+function zip(entries: [string, Buffer][], descriptor = false): Buffer {
+  const local: Buffer[] = [];
+  const central: Buffer[] = [];
+  let offset = 0;
+  for (const [name, bytes] of entries) {
+    const filename = Buffer.from(name);
+    const header = Buffer.alloc(30);
+    header.writeUInt32LE(0x04034b50);
+    header.writeUInt16LE(descriptor ? 8 : 0, 6);
+    header.writeUInt32LE(descriptor ? 0 : bytes.length, 18);
+    header.writeUInt32LE(descriptor ? 0 : bytes.length, 22);
+    header.writeUInt16LE(filename.length, 26);
+    const record = Buffer.alloc(46);
+    record.writeUInt32LE(0x02014b50);
+    record.writeUInt16LE(descriptor ? 8 : 0, 8);
+    record.writeUInt32LE(bytes.length, 20);
+    record.writeUInt32LE(bytes.length, 24);
+    record.writeUInt16LE(filename.length, 28);
+    record.writeUInt32LE(offset, 42);
+    const tail = Buffer.alloc(descriptor ? 16 : 0);
+    if (descriptor) {
+      tail.writeUInt32LE(0x08074b50);
+      tail.writeUInt32LE(bytes.length, 8);
+      tail.writeUInt32LE(bytes.length, 12);
+    }
+    local.push(header, filename, bytes, tail);
+    central.push(record, filename);
+    offset += header.length + filename.length + bytes.length + tail.length;
+  }
+  const directory = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...local, directory, end]);
+}
+
+function workbook(cells: string, descriptor = false): Buffer {
+  return zip([
+    ["xl/workbook.xml", Buffer.from('<workbook><sheet name="ALL" r:id="r1"/></workbook>')],
+    ["xl/_rels/workbook.xml.rels", Buffer.from('<Relationships><Relationship Id="r1" Target="worksheets/all.xml"/></Relationships>')],
+    ["xl/sharedStrings.xml", Buffer.from('<sst><si><t>go</t></si><si><t>A1</t></si></sst>')],
+    ["xl/worksheets/all.xml", Buffer.from(`<worksheet><row r="2">${cells}</row><row r="3"/></worksheet>`)],
+  ], descriptor);
+}
+const CELLS = '<c r="A2" t="s"><v>0</v></c><c r="B2" s="1"/><c r="C2" t="s"><v>1</v></c>';
+
+test("data-descriptor ZIP entries use central-directory sizes", () => {
+  assert.deepEqual(readCefrWorkbook(workbook(CELLS.replace('<c r="B2" s="1"/>', '<c r="B2"><v>verb</v></c>'), true)), [["go", "A1"]]);
+});
+
+test("styled empty and omitted B cells preserve column C", () => {
+  for (const cells of [CELLS, CELLS.replace('<c r="B2" s="1"/>', '')]) {
+    assert.deepEqual(readCefrWorkbook(workbook(cells)), [["go", "A1"]]);
+  }
+});
+
+test("buildEnglishVocab unwraps the downloaded ZIP's single workbook", async () => {
+  const inner = Buffer.from(await fixtureFetch(fixturePins.cefrj.url));
+  const bytes = zip([["download/wordlist.xlsx", inner], ["README.txt", Buffer.from("source notice")]]);
+  const pins = { ...fixturePins, cefrj: { ...fixturePins.cefrj, sha256: crypto.createHash("sha256").update(bytes).digest("hex") } };
+  const { outputDirectory } = await build({ pins, fetchFile: async url => url === pins.cefrj.url ? bytes : fixtureFetch(url) });
+  assert.ok(read(outputDirectory, "en-US.json").entries.some(([word]: [string]) => word === "go"));
+});
+
+test("later variants supply dictionary data and missing dictionary rows retain aliases", () => {
+  const table = buildEnglishTable([["colour/color", "A2"], ["dolphin/porpoise", "A2"]], [
+    { key: "color", phonetic: "IPA", glosses: ["颜色"], forms: ["colors"] },
+  ]);
+  assert.deepEqual(table.json, [["colour", 2, "IPA", ["颜色"]], ["dolphin", 2, "", []]]);
+  assert.deepEqual(table.aliases.get("color"), { headword: "colour", band: 2 });
+  assert.deepEqual(table.aliases.get("porpoise"), { headword: "dolphin", band: 2 });
+  assert.deepEqual(table.inflections.get("colors"), { headword: "colour", band: 2 });
+});
+
+test("dangling English targets and invalid bands are unreadable while Mandarin resolves", async () => {
+  const dist = await buildFixtureDist(temporary);
+  const file = path.join(dist, "vocab", "en-US.json");
+  const original = read(path.dirname(file), "en-US.json");
+  for (const key of ["aliases", "inflections"]) {
+    for (const target of [{ headword: "missing", band: 1 }, { headword: "go", band: 0 }, { headword: "go", band: 5 }, { headword: "go", band: 2 }]) {
+      fs.writeFileSync(file, JSON.stringify({ ...original, [key]: [["broken", target]] }));
+      const lookup = backendAt(dist);
+      assert.deepEqual(await lookup("broken"), { status: "unavailable", reason: "vocabulary data is unreadable" });
+      assert.equal((await lookup("周末", "zh-CN") as { status: string }).status, "found");
+    }
+  }
+});
+
+test("vocab-build exports the English builder and uses default English pins", async () => {
+  const exports = await import("../scripts/vocab-build.mjs");
+  assert.equal(exports.buildEnglishVocab, buildEnglishVocab);
+  assert.equal(exports.ENGLISH_PINS, ENGLISH_PINS);
+  const root = tempFolder("vocab-default-pins-", temporary);
+  await assert.rejects(exports.buildVocab({
+    cacheDirectory: path.join(root, "cache"), outputDirectory: path.join(root, "vocab"), pins: fixturePins,
+    fetchFile: async url => {
+      if (url === ENGLISH_PINS.cefrj.url) throw new Error("default English pin reached");
+      return fixtureFetch(url);
+    },
+  }), /default English pin reached/);
+});
+
+test("README attributes English columns to their sources", () => {
+  const text = fs.readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  assert.match(text, /headwords, alias variants and CEFR-J levels/);
+  assert.match(text, /pronunciation, Chinese-gloss and inflected-form/);
+});
+
+test("duplicate ECDICT rows retain every headword inflection", () => {
+  const table = buildEnglishTable([["go", "A1"]], [
+    { key: "go", phonetic: "", glosses: [], forms: ["went"] },
+    { key: "go", phonetic: "", glosses: [], forms: ["gone"] },
+  ]);
+  for (const form of ["went", "gone"]) assert.deepEqual(table.inflections.get(form), { headword: "go", band: 1 });
 });

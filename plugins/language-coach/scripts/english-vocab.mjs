@@ -29,22 +29,32 @@ export function normalizeSurface(surface) {
 
 function unzip(buffer) {
   const files = new Map();
-  let offset = 0;
-  while (offset + 4 <= buffer.length) {
-    if (buffer.readUInt32LE(offset) !== 0x04034b50) break;
-    const flags = buffer.readUInt16LE(offset + 6);
-    const method = buffer.readUInt16LE(offset + 8);
-    const compressedSize = buffer.readUInt32LE(offset + 18);
-    const nameLength = buffer.readUInt16LE(offset + 26);
-    const extraLength = buffer.readUInt16LE(offset + 28);
-    const nameStart = offset + 30;
-    const dataStart = nameStart + nameLength + extraLength;
-    const name = buffer.toString("utf8", nameStart, nameStart + nameLength);
+  // Central-directory sizes remain authoritative when local headers use data descriptors.
+  let end = buffer.length - 22;
+  while (end >= Math.max(0, buffer.length - 65557)
+    && (buffer.readUInt32LE(end) !== 0x06054b50 || end + 22 + buffer.readUInt16LE(end + 20) !== buffer.length)) end--;
+  if (end < Math.max(0, buffer.length - 65557)) throw new Error("The CEFR-J download lacks a zip central directory.");
+  let offset = buffer.readUInt32LE(end + 16);
+  const directoryEnd = offset + buffer.readUInt32LE(end + 12);
+  while (offset < directoryEnd) {
+    if (buffer.readUInt32LE(offset) !== 0x02014b50) throw new Error("Invalid CEFR-J zip directory entry.");
+    const flags = buffer.readUInt16LE(offset + 8);
+    const method = buffer.readUInt16LE(offset + 10);
+    const compressedSize = buffer.readUInt32LE(offset + 20);
+    const nameLength = buffer.readUInt16LE(offset + 28);
+    const extraLength = buffer.readUInt16LE(offset + 30);
+    const commentLength = buffer.readUInt16LE(offset + 32);
+    const local = buffer.readUInt32LE(offset + 42);
+    if (buffer.readUInt32LE(local) !== 0x04034b50) throw new Error("Invalid CEFR-J zip local header.");
+    const dataStart = local + 30 + buffer.readUInt16LE(local + 26) + buffer.readUInt16LE(local + 28);
+    const name = buffer.toString("utf8", offset + 46, offset + 46 + nameLength);
     if (!(flags & 0x1) && method !== 99) {
+      if (method !== 0 && method !== 8) throw new Error(`Unsupported CEFR-J zip method ${method}.`);
+      if (dataStart + compressedSize > buffer.length) throw new Error("Truncated CEFR-J zip entry.");
       const raw = buffer.subarray(dataStart, dataStart + compressedSize);
       files.set(name, method === 0 ? Buffer.from(raw) : zlib.inflateRawSync(raw));
     }
-    offset = dataStart + compressedSize;
+    offset += 46 + nameLength + extraLength + commentLength;
   }
   if (files.size === 0) throw new Error("The CEFR-J download holds no readable zip entries.");
   return files;
@@ -107,18 +117,27 @@ function sheetRows(xml, shared) {
   const rows = [];
   for (const rowXml of String(xml).matchAll(/<row\b[^>]*\/>|<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
     const number = Number(rowXml[0].match(/\br="(\d+)"/)?.[1] ?? rows.length + 1);
-    const cells = [...rowXml[1].matchAll(/<c\b[^>]*(?:\/>|>[\s\S]*?<\/c>)/g)].map(([cell]) => cell);
-    rows.push({ number, values: cells.map(cell => cellValue(cell, shared, number)) });
+    const values = {};
+    for (const [cell] of (rowXml[1] ?? "").matchAll(/<c\b[^>]*\/>|<c\b[^>]*>[\s\S]*?<\/c>/g)) {
+      const column = cell.match(/\br="([A-Z]+)\d+"/)?.[1];
+      if (column) values[column] = cellValue(cell, shared, number);
+    }
+    rows.push({ number, values });
   }
   return rows;
 }
 
 /** The "ALL" sheet as rows of strings: A headword, B pos, C CEFR, the rest ignored. */
 export function readCefrWorkbook(buffer) {
-  const files = unzip(buffer);
+  let files = unzip(Buffer.from(buffer));
+  if (![...files.keys()].some(name => name.endsWith("/workbook.xml"))) {
+    const workbooks = [...files].filter(([name]) => /\.xlsx$/i.test(name));
+    if (workbooks.length !== 1) throw new Error("The CEFR-J archive must contain a single .xlsx workbook.");
+    files = unzip(workbooks[0][1]);
+  }
   const shared = sharedStrings(files);
   const rows = sheetRows(sheetXmlByName(files, "ALL"), shared).filter(({ number }) => number > 1);
-  return rows.map(({ values }) => [values[0] ?? "", values[2] ?? ""]).filter(([headword]) => headword !== "");
+  return rows.map(({ values }) => [values.A ?? "", values.C ?? ""]).filter(([headword]) => headword !== "");
 }
 
 function bandOf(level) {
@@ -172,30 +191,35 @@ export function buildEnglishTable(rows, ecdictRows) {
   const entries = [];
   for (const [cell, level] of rows) {
     const variants = variantsOf(cell);
-    const headword = variants[0];
-    if (!headword) continue;
+    const key = variants[0];
+    const headword = cell.split("/")[0];
+    if (!key) continue;
     const band = bandOf(level);
-    if (!bands.has(headword)) {
-      bands.set(headword, band);
-      entries.push({ headword, variants });
-    } else if (band < bands.get(headword)) bands.set(headword, band);
+    if (!bands.has(key)) {
+      bands.set(key, band);
+      entries.push({ key, headword, variants });
+    } else if (band < bands.get(key)) bands.set(key, band);
   }
   const dictionary = new Map(ecdictRows.map(row => [row.key, row]));
   const formBands = new Map();
+  const headwords = new Map(entries.map(({ key, headword }) => [key, headword]));
   for (const row of ecdictRows) {
     const band = bands.get(row.key);
     if (band === undefined) continue;
     for (const form of row.forms) {
-      if (band < (formBands.get(form)?.band ?? Infinity)) formBands.set(form, { headword: row.key, band });
+      if (band < (formBands.get(form)?.band ?? Infinity)) formBands.set(form, { headword: headwords.get(row.key), band });
     }
   }
   const aliases = new Map();
-  const json = entries.map(({ headword, variants }) => {
-    const band = bands.get(headword);
-    const row = dictionary.get(headword);
-    if (!row) return [headword, band, "", []];
-    for (const alias of [row.key, ...variants.slice(1)].filter(alias => alias !== headword)) {
+  const json = entries.map(({ key, headword, variants }) => {
+    const band = bands.get(key);
+    const row = variants.map(variant => dictionary.get(variant)).find(Boolean);
+    for (const alias of variants.filter(alias => alias !== headword)) {
       if (band < (aliases.get(alias)?.band ?? Infinity)) aliases.set(alias, { headword, band });
+    }
+    if (!row) return [headword, band, "", []];
+    for (const form of row.forms) {
+      if (band < (formBands.get(form)?.band ?? Infinity)) formBands.set(form, { headword, band });
     }
     return [headword, band, row.phonetic, row.glosses];
   });

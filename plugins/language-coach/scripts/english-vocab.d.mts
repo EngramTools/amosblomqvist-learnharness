@@ -1,5 +1,5 @@
 import type { EnglishPins, FetchFile, Pin } from "./vocab-build.d.mts";
-export { ENGLISH_PINS };
+export const ENGLISH_PINS: EnglishPins;
 export function buildEnglishVocab(options: { cacheDirectory: string; outputDirectory?: string; stagingDirectory?: string; fetchFile: FetchFile; pins?: EnglishPins; pinnedBytes?: (pin: Pin, cacheDirectory: string, fetchFile: FetchFile) => Promise<Uint8Array> }): Promise<void>;
 export function normalizeSurface(surface: string): string;
 export function readCefrWorkbook(buffer: Uint8Array): [string, string][];

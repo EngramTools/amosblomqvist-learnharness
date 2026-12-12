@@ -1,10 +1,10 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { buildEnglishVocab } from "./english-vocab.mjs";
+import { buildEnglishVocab, ENGLISH_PINS } from "./english-vocab.mjs";
 import { replaceFolder } from "./vocab-folder.mjs";
 
-export { ENGLISH_PINS } from "./english-vocab.mjs";
+export { buildEnglishVocab, ENGLISH_PINS };
 export const MANDARIN_PINS = {
   hsk: {
     name: "hsk3_words.json",
