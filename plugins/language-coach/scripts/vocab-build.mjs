@@ -1,8 +1,10 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { buildEnglishVocab } from "./english-vocab.mjs";
+import { replaceFolder } from "./vocab-folder.mjs";
 
-/** Pinned downloads for the Mandarin word data; sha256 values were computed from the downloads on 2026-12-10. */
+export { ENGLISH_PINS } from "./english-vocab.mjs";
 export const MANDARIN_PINS = {
   hsk: {
     name: "hsk3_words.json",
@@ -40,7 +42,7 @@ function readCached(file, pin) {
 }
 
 /** A cached file is verified on every read; a stale one is discarded and fetched once more. */
-async function pinnedBytes(pin, cacheDirectory, fetchFile) {
+export async function pinnedBytes(pin, cacheDirectory, fetchFile) {
   const file = path.join(cacheDirectory, pin.name);
   const cached = readCached(file, pin);
   if (cached) return cached;
@@ -118,20 +120,6 @@ function glossTable(cedict, hskEntries) {
   return glosses;
 }
 
-/** Swap the folder in: a rename onto a non-empty folder fails, so the old one moves aside first. */
-function replaceFolder(temporary, output) {
-  const aside = `${output}.old-${process.pid}`;
-  const hadOld = fs.existsSync(output);
-  if (hadOld) fs.renameSync(output, aside);
-  try {
-    fs.renameSync(temporary, output);
-  } catch (error) {
-    if (hadOld) fs.renameSync(aside, output);
-    throw error;
-  }
-  fs.rmSync(aside, { recursive: true, force: true });
-}
-
 function logCounts(table) {
   const counts = new Map();
   for (const [, , level] of table) counts.set(level, (counts.get(level) ?? 0) + 1);
@@ -147,13 +135,47 @@ export async function buildMandarinVocab({ cacheDirectory, outputDirectory, fetc
   const table = headwordTable(hskEntries);
   const glosses = glossTable(JSON.parse(cedictBytes.toString("utf8")), hskEntries);
   logCounts(table);
+  await stageAndSwap(outputDirectory, temporary => {
+    fs.writeFileSync(path.join(temporary, "zh-CN.json"), JSON.stringify(table));
+    fs.writeFileSync(path.join(temporary, "zh-CN-glosses.json"), JSON.stringify(glosses));
+    fs.writeFileSync(path.join(temporary, "zh-CN-glosses.NOTICE.txt"), NOTICE);
+  });
+}
+
+
+/** One publication for both languages: every language stages into the same folder, which is swapped in once. */
+export async function buildVocab({ cacheDirectory, outputDirectory, fetchFile, pins = MANDARIN_PINS, englishPins = ENGLISH_PINS }) {
   const temporary = `${outputDirectory}.tmp-${process.pid}`;
   fs.rmSync(temporary, { recursive: true, force: true });
   fs.mkdirSync(temporary, { recursive: true });
   try {
-    fs.writeFileSync(path.join(temporary, "zh-CN.json"), JSON.stringify(table));
-    fs.writeFileSync(path.join(temporary, "zh-CN-glosses.json"), JSON.stringify(glosses));
-    fs.writeFileSync(path.join(temporary, "zh-CN-glosses.NOTICE.txt"), NOTICE);
+    await stageMandarin({ cacheDirectory, fetchFile, pins }, temporary);
+    await buildEnglishVocab({ cacheDirectory, fetchFile, pins: englishPins, pinnedBytes, stagingDirectory: temporary });
+    replaceFolder(temporary, outputDirectory);
+  } catch (error) {
+    fs.rmSync(temporary, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function stageMandarin({ cacheDirectory, fetchFile, pins }, temporary) {
+  const hskBytes = await pinnedBytes(pins.hsk, cacheDirectory, fetchFile);
+  const cedictBytes = await pinnedBytes(pins.cedict, cacheDirectory, fetchFile);
+  const hskEntries = JSON.parse(hskBytes.toString("utf8"));
+  const table = headwordTable(hskEntries);
+  const glosses = glossTable(JSON.parse(cedictBytes.toString("utf8")), hskEntries);
+  logCounts(table);
+  fs.writeFileSync(path.join(temporary, "zh-CN.json"), JSON.stringify(table));
+  fs.writeFileSync(path.join(temporary, "zh-CN-glosses.json"), JSON.stringify(glosses));
+  fs.writeFileSync(path.join(temporary, "zh-CN-glosses.NOTICE.txt"), NOTICE);
+}
+
+async function stageAndSwap(outputDirectory, stage) {
+  const temporary = `${outputDirectory}.tmp-${process.pid}`;
+  fs.rmSync(temporary, { recursive: true, force: true });
+  fs.mkdirSync(temporary, { recursive: true });
+  try {
+    stage(temporary);
     replaceFolder(temporary, outputDirectory);
   } catch (error) {
     fs.rmSync(temporary, { recursive: true, force: true });
