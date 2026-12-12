@@ -59,7 +59,7 @@ test("language-coach release package matches local install validation and stock 
 		// The real vocabulary pins need network (the release workflow verifies them); package the fixture build offline,
 		// into a scratch root so fixture vocabulary never lands in the plugin's own dist.
 		const distDirectory = path.join(packageRoot, "plugins", "language-coach", "dist");
-		await runBuild({ distDirectory, cacheDirectory: path.join(scratch, "vocab-cache"), pins: fixturePins, fetchFile: fixtureFetch });
+		await runBuild({ distDirectory, cacheDirectory: path.join(scratch, "vocab-cache"), pins: fixturePins, englishPins: fixturePins, fetchFile: fixtureFetch });
 		assert.equal(realVocabStamp(), realVocabBefore, "the fixture build must leave plugins/language-coach/dist untouched");
 		const packaged = packageLanguageCoach({ root: packageRoot, outputDirectory: output, runBuild: false });
 		assert.match(path.basename(packaged.archive), /^language-coach-\d+\.\d+\.\d+\.zip$/);
