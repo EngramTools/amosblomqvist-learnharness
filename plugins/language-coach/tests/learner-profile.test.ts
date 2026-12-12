@@ -690,6 +690,29 @@ test("a comma-containing interest saved by the tool stays whole when another is 
   }
 });
 
+test("whitespace before a comma keeps a saved comma-containing interest whole", async () => {
+  const backend = backendFixture();
+  try {
+    await backend.call("save-settings", { targetLanguage: "en-US" });
+    const seed = await backend.tool("teacher", "save_interests").execute("seed-3", {
+      interests: ["Cooking, at home"],
+    });
+    assert.equal(seed.isError, undefined);
+
+    const mounted = await mountView(backend.call);
+    interestsInput(mounted.container).value = "Cooking, at home , tea";
+    await submitLearnerForm(mounted);
+
+    assert.equal(mounted.container.querySelector(LEARNER_STATUS)?.textContent, "Profile saved.");
+    assert.deepEqual(
+      profile(await backend.call("get-learner-profile", { locale: "en-US" })).interests,
+      ["Cooking, at home", "tea"],
+    );
+  } finally {
+    backend.cleanup();
+  }
+});
+
 test("nine comma-containing interests plus one added in settings store ten", async () => {
   const backend = backendFixture();
   try {

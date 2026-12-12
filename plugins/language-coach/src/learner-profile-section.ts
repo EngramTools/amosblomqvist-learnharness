@@ -155,7 +155,10 @@ function knownInterestAt(text: string, index: number, known: readonly string[]):
   return known.find(item => {
     if (!item || !text.startsWith(item, index)) return false;
     const end = index + item.length;
-    return end === text.length || isInterestSeparator(text[end]);
+    if (end === text.length) return true;
+    let after = end;
+    while (text[after] === " ") after += 1;
+    return isInterestSeparator(text[after]);
   });
 }
 

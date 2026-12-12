@@ -184,8 +184,9 @@ profile** rows are described under [Learning profile](#learning-profile).
 The **Learning profile** section of the settings view stores, per target language, the
 learner's interests (up to 10) and working level. The working level is a **band**: one step
 on that target language's proficiency scale. For `zh-CN` the bands are `HSK 1` to `HSK 6` on
-the HSK (Hanyu Shuiping Kaoshi) scale, the Mandarin proficiency test whose 2025 syllabus
-supplies this plugin's word list. For `en-US` they are `A1` to `B2` on the CEFR-J scale, the
+the HSK (Hanyu Shuiping Kaoshi) scale, the Mandarin proficiency test whose syllabus this
+plugin's word list follows (the bundled HSK word-list dataset, see
+[Data and licence attributions](#data-and-licence-attributions)). For `en-US` they are `A1` to `B2` on the CEFR-J scale, the
 Common European Framework of Reference for Languages as adapted for English learners in
 Japan. Choose a band with the **Working level** select and select **Save**; the chosen level
 is stored for that target language and selected again when the settings view reloads.
@@ -203,8 +204,9 @@ agent asks once what the learner likes to read and listen about, then stores the
 `save_interests`. The first `save_interests` call replaces the saved list, and every later
 call replaces it too: there is no append, so the agent reads the profile first and sends the
 complete updated list. After a list is saved they stop asking. `save_interests` rejects an
-empty array (at least one interest is required); once a list is saved, clearing the interests
-field and selecting **Save** stores an empty list. That empty list counts as an answer, so
+empty array (at least one interest is required); that rule applies to the tool only. Once a
+list is saved, clearing the interests field and selecting **Save** stores an empty list.
+That empty list counts as an answer, so
 the agents stop asking the one-time interests question; on a profile whose interests were
 never saved, saving a blank field leaves the question open.
 
