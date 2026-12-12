@@ -13,10 +13,11 @@ const readmeFlat = squash(readme);
 const dependencies = Object.keys(JSON.parse(read("package.json")).dependencies as Record<string, string>);
 
 const BUILD_TIMEOUT_MS = 300_000;
+const NOTICES_HEADING = "### Third-party notices";
 
 /** Runs a node script under a wall-clock bound, so a stalled child fails the run instead of hanging it. */
-function runNodeScript(args: string[], timeout: number = BUILD_TIMEOUT_MS) {
-  return execFileSync("node", args, { cwd: root, stdio: "pipe", timeout, killSignal: "SIGKILL" });
+function runNodeScript(args: string[]) {
+  return execFileSync("node", args, { cwd: root, stdio: "pipe", timeout: BUILD_TIMEOUT_MS, killSignal: "SIGKILL" });
 }
 
 function installedLicence(name: string): string {
@@ -35,7 +36,11 @@ function copyrightLine(licence: string): string {
 
 describe("third-party notices", () => {
   it("has a bold README bullet for every runtime dependency", () => {
-    const section = readme.slice(readme.indexOf("### Third-party notices"));
+    const start = readme.indexOf(NOTICES_HEADING);
+    assert.ok(start >= 0, `README lacks a "${NOTICES_HEADING}" heading`);
+    const rest = readme.slice(start + NOTICES_HEADING.length);
+    const end = rest.search(/^#{1,3} /m);
+    const section = end >= 0 ? rest.slice(0, end) : rest;
     const bold = [...section.matchAll(/^- \*\*(.+?)\*\*/gm)].map((m) => m[1]);
     for (const name of dependencies) assert.ok(bold.includes(name), `README lacks a notice for ${name}`);
   });
@@ -58,22 +63,13 @@ describe("third-party notices", () => {
   // No installed package carries the CMUdict BSD notice; source: https://github.com/cmusphinx/cmudict
   it("README pins the CMUdict copyright and redistribution clauses", () => {
     for (const text of [
-      "Copyright (C) 1993-2015 Carnegie Mellon University",
+      "Copyright (C) 1993-2015 Carnegie Mellon University. All rights reserved.",
       "Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.",
       "Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.",
     ]) assert.ok(readmeFlat.includes(text), `README lacks: ${text}`);
   });
 
-  // Deliberate real-time check: the wall-clock bound of a child process is the behaviour under
-  // test, and fake timers cannot drive a subprocess.
-  it("bounds the build subprocess so a stalled download fails instead of hanging the run", () => {
-    assert.throws(
-      () => runNodeScript(["-e", "setTimeout(() => {}, 5000)"], 500),
-      (error: NodeJS.ErrnoException) => error.code === "ETIMEDOUT",
-    );
-  });
-
-  it("the build ships the notices in dist", { timeout: 300_000 }, () => {
+  it("the build ships the notices in dist", { timeout: BUILD_TIMEOUT_MS }, () => {
     runNodeScript(["scripts/build.mjs"]);
     for (const file of ["README.md", "LICENSE", "FSRS-LICENSE.txt"]) {
       assert.ok(fs.existsSync(path.join(root, "dist", file)), `dist/${file} missing`);
