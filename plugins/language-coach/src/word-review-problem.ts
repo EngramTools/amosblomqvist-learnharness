@@ -34,7 +34,7 @@ const NOT_DUE = "That word is not due.";
 const NOT_REVIEWABLE = "This word has no meaning options to review yet.";
 const CHOICE_REQUIRED = "A choice from 0 to 3 is required.";
 const DISTRACTOR_COUNT = 3;
-/** The file that remembers the submission each word was last rated for. */
+/** The file that remembers all graded submissions for each word. */
 const REPLAY_FILE = "word-review-replays.json";
 
 /** A banked word is due when it has never been scheduled or its schedule is past due. */
@@ -42,8 +42,8 @@ function wordDue(entry: BankWord, now: number): boolean {
   return entry.schedule === undefined || isReviewDue(entry.schedule, now);
 }
 
-/** The remembered identity of the last processed submission, per banked word. */
-type ReplayIdentities = Record<string, string>;
+/** The remembered identities of all processed submissions, per banked word. */
+type ReplayIdentities = Record<string, string[]>;
 
 /** The remembered identities; a missing or unreadable file remembers nothing. */
 function readReplayIdentities(dataDirectory: string): ReplayIdentities {
@@ -56,24 +56,25 @@ function readReplayIdentities(dataDirectory: string): ReplayIdentities {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
   const identities: ReplayIdentities = {};
   for (const [key, identity] of Object.entries(value)) {
-    if (typeof identity === "string") identities[key] = identity;
+    if (typeof identity === "string") identities[key] = [identity];
+    else if (Array.isArray(identity) && identity.every(item => typeof item === "string")) identities[key] = identity;
   }
   return identities;
 }
 
-/** Remember the submission a word was last rated for, so a replay never rates it twice. */
+/** Remember every graded submission so an older replay never rates a word twice. */
 function writeReplayIdentity(dataDirectory: string, key: string, identity: string): void {
   const identities = readReplayIdentities(dataDirectory);
-  identities[key] = identity;
+  identities[key] = [...(identities[key] ?? []), identity];
   fs.writeFileSync(path.join(dataDirectory, REPLAY_FILE), `${JSON.stringify(identities, null, 2)}\n`);
 }
 
-/** The identity of one learner attempt: the problem instance, the direction, the answer and the verdict it produced. */
-function submissionIdentity(problemId: string, payload: WordReviewPayload, submission: unknown, rating: Grade): string {
+/** The identity of one learner attempt: the problem instance, the direction, the answer. */
+function submissionIdentity(problemId: string, payload: WordReviewPayload, submission: unknown): string {
   const answer = isRecord(submission)
     ? payload.direction === "say-word" ? submission.recording : submission.choice
     : undefined;
-  return createHash("sha256").update(JSON.stringify([problemId, payload.direction, answer, rating])).digest("hex");
+  return createHash("sha256").update(JSON.stringify([problemId, payload.direction, answer])).digest("hex");
 }
 
 /** The same-band peers whose glosses differ from the correct gloss and from each other. */
@@ -139,7 +140,7 @@ export function wordReviewOptions(vocabulary: Vocabulary, language: CoachLocale,
 }
 
 /** Whether the word can be posed: it needs a gloss, and the meaning directions also need three same-band peers. */
-function wordReviewable(vocabulary: Vocabulary, payload: WordReviewPayload): boolean {
+export function wordReviewable(vocabulary: Vocabulary, payload: WordReviewPayload): boolean {
   const built = buildMeaningOptions(vocabulary, payload.language, payload.headword);
   if ("built" in built) return true;
   return built.reason === "too-few" && payload.direction === "say-word";
@@ -182,10 +183,14 @@ function lowestUnitScore(word: WordScore): number | undefined {
 
 /** Say-word rating: omitted or unscored is Again, then the existing weakness/Easy score bands. */
 function ratingForSayWord(result: Extract<ReadAloudResult, { status: "ok" }>): Grade {
-  const word = result.words[0];
-  if (!word || word.omitted) return Rating.Again;
-  const lowest = lowestUnitScore(word);
-  return lowest === undefined ? Rating.Again : ratingForScore(lowest);
+  if (!result.words.length) return Rating.Again;
+  const scores: number[] = [];
+  for (const word of result.words) {
+    const score = lowestUnitScore(word);
+    if (word.omitted || score === undefined) return Rating.Again;
+    scores.push(score);
+  }
+  return ratingForScore(Math.min(...scores));
 }
 
 type Verdict = { rating: Grade; correct?: boolean; result?: ReadAloudResult };
@@ -208,8 +213,8 @@ function rateAndObserve(
   const unrated = { ...fields, review: { word: payload.headword, rating: null, due: entry.schedule?.due ?? null } };
   if (entry.status === "known") return unrated;
   const key = `${payload.language} ${payload.headword}`;
-  const identity = submissionIdentity(problemId, payload, submission, verdict.rating);
-  if (readReplayIdentities(deps.dataDirectory)[key] === identity) return unrated;
+  const identity = submissionIdentity(problemId, payload, submission);
+  if (readReplayIdentities(deps.dataDirectory)[key]?.includes(identity)) return unrated;
   if (!wordDue(entry, deps.now())) return unrated;
   const updated = store.rateWord(payload.language, payload.headword, verdict.rating, deps.now());
   writeReplayIdentity(deps.dataDirectory, key, identity);

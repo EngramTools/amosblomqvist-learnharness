@@ -184,12 +184,17 @@ function mountSubmitted(container: HTMLElement, context: PluginProblemMountConte
     root.append(error);
     return;
   }
-  if (context.input.payload.direction === "say-word") {
-    if (observation?.result) mountReadAloudResult(root, { result: observation.result });
+  if (!observation || (context.input.payload.direction === "say-word" ? !observation.result : observation.correct === undefined)) {
+    const unavailable = document.createElement("p");
+    unavailable.className = "lh-coach-word-review__result";
+    unavailable.textContent = "The word review result is unavailable.";
+    root.append(unavailable);
+  } else if (context.input.payload.direction === "say-word") {
+    if (observation.result) mountReadAloudResult(root, { result: observation.result });
   } else {
     const result = document.createElement("p");
     result.className = "lh-coach-word-review__result";
-    result.textContent = observation?.correct === true ? "Correct" : "Not correct";
+    result.textContent = observation.correct === true ? "Correct" : "Not correct";
     root.append(result);
   }
   const review = document.createElement("p");

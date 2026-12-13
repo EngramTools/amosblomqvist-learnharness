@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseHTML } from "linkedom";
-import type { PluginFrontendContext, PluginProblemEditorProps, PluginProblemRenderer } from "learnharness-plugin-api";
+import type { PluginFrontendContext, PluginProblemEditorProps, PluginProblemProcessingOutcome, PluginProblemRenderer } from "learnharness-plugin-api";
 import { activate } from "../src/main.ts";
 import type { WordReviewPayload, WordReviewSubmission } from "../src/word-review-contract.ts";
 import { START } from "./support/spoken-review-fixture.ts";
@@ -135,4 +135,19 @@ test("the submitted view shows the result and the next due date", () => {
   assert.match(container.textContent ?? "", /2026-01-03/, "the next due date is shown");
   controller.abort();
   f.cleanup();
+});
+
+test("the submitted view reports unavailable results without a false verdict", () => {
+  for (const payload of [READ_MEANING, SAY_WORD]) {
+    const outcomes: (PluginProblemProcessingOutcome | undefined)[] = [undefined, { result: {} }, { result: { review: { word: "think", rating: null, due: null } } }];
+    for (const processing of outcomes) {
+      const f = fixture();
+      const { props, container, controller } = editorProps(f.document, payload, { status: "empty" }, false);
+      f.renderer.mountSubmitted!(container, { ...props, submission: { choice: 0 }, processing });
+      assert.match(container.textContent ?? "", /result.*unavailable/i);
+      assert.doesNotMatch(container.textContent ?? "", /Not correct/);
+      controller.abort();
+      f.cleanup();
+    }
+  }
 });

@@ -1,3 +1,5 @@
+import { wordReviewable } from "./word-review-problem.ts";
+import type { Vocabulary } from "./vocab-lookup.ts";
 import type { CoachLocale } from "./judge-types.ts";
 import { LearnerStore } from "./learner-store.ts";
 import { assessmentService } from "./assessment-service.ts";
@@ -50,7 +52,7 @@ export function directionFor(reps: number, available: ReadonlySet<WordReviewDire
 }
 
 /** Practice's read-only view of due bank words; the model then poses one with word_review. */
-export function dueWordReviewTool(directory: string, language: () => CoachLocale, now: () => number, settings: StoredSettings): WordReviewTool {
+export function dueWordReviewTool(directory: string, language: () => CoachLocale, now: () => number, settings: StoredSettings, vocabulary: Vocabulary): WordReviewTool {
   return {
     name: "word_review_queue",
     label: "Due word reviews",
@@ -64,13 +66,18 @@ export function dueWordReviewTool(directory: string, language: () => CoachLocale
       if (sayWordAvailable(settings, locale)) available.add("say-word");
       const items = LearnerStore.load(directory)
         .dueLearning(locale, now())
-        .slice(0, DUE_WORD_LIMIT)
-        .map(entry => ({
-          word: entry.word,
-          language: locale,
-          direction: directionFor(entry.schedule?.reps ?? 0, available),
-          due: entry.schedule?.due ?? null,
-        }));
+        .flatMap(entry => {
+          const reviewable = new Set([...available].filter(direction =>
+            wordReviewable(vocabulary, { language: locale, headword: entry.word, direction })));
+          if (!reviewable.size) return [];
+          return [{
+            word: entry.word,
+            language: locale,
+            direction: directionFor(entry.schedule?.reps ?? 0, reviewable),
+            due: entry.schedule?.due ?? null,
+          }];
+        })
+        .slice(0, DUE_WORD_LIMIT);
       return {
         content: [{ type: "text", text: `${DATA_NOTICE}\n${items.length ? JSON.stringify(items, null, 2) : "No word reviews are due."}` }],
         details: { items },

@@ -419,7 +419,7 @@ function registerWordReview(
   disposers.push(ctx.registerInstructions({ agents: ["practice"], text: wordReviewInstructions }));
   disposers.push(ctx.registerTools({
     agents: ["practice"],
-    create: () => [dueWordReviewTool(dataDirectory, () => coachProfile(settings).targetLanguage, now, settings)],
+    create: () => [dueWordReviewTool(dataDirectory, () => coachProfile(settings).targetLanguage, now, settings, vocabulary)],
   }));
 }
 

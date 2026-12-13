@@ -1,13 +1,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createEmptyCard, Rating } from "ts-fsrs";
+import type { WordAssessment } from "../src/judge-types.ts";
 import { LearnerStore } from "../src/learner-store.ts";
 import { rateNewReviewSchedule, rateReviewSchedule } from "../src/review-schedule.ts";
 import { wordReviewInstructions, type WordReviewObservation, type WordReviewPayload } from "../src/word-review-contract.ts";
 import { createWordReviewProblem, wordReviewOptions } from "../src/word-review-problem.ts";
+import { dueWordReviewTool } from "../src/word-review-tool.ts";
 import type { Vocabulary } from "../src/vocab-lookup.ts";
 import { englishDrill, fsrsEngine, MINUTE, START } from "./support/spoken-review-fixture.ts";
 import { RECORDING, wordReviewFixture, writeLearner } from "./support/word-review-fixture.ts";
+
+function processAttempt(backend: ReturnType<typeof wordReviewFixture>, payload: WordReviewPayload, submission: unknown, problemId: string) {
+  return backend.problem.processSubmission!({
+    chatId: "fixture", contractVersion: 1, problemId,
+    input: { statement: "Review.", mode: "recall", modelSolution: "The meaning.", payload },
+    submission, thinking: "", signal: new AbortController().signal,
+  } as never) as Promise<WordReviewObservation>;
+}
 
 const DAY = 24 * 60 * MINUTE;
 
@@ -156,7 +166,7 @@ test("a review scheduling 21 or more days marks the word known; fewer leaves it 
 
   now = easy.review.due!;
   score = 70;
-  const good = await backend.process(say("think"), { recording: RECORDING }) as WordReviewObservation;
+  const good = await processAttempt(backend, say("think"), { recording: RECORDING }, "next-review");
   assert.equal(good.review.rating, "Good");
   assert.ok(good.review.due! - now >= 21 * DAY, "the Easy-then-Good interval reaches 21 days");
   assert.equal(LearnerStore.load(backend.dataDirectory).bankWord("en-US", "think")?.status, "known");
@@ -255,7 +265,7 @@ test("a replay after the word became known reports the stored due date instead o
   assert.equal(easy.review.rating, "Easy");
   now = easy.review.due!;
   score = 70;
-  const good = await backend.process(say("think"), { recording: RECORDING }) as WordReviewObservation;
+  const good = await processAttempt(backend, say("think"), { recording: RECORDING }, "next-review");
   assert.equal(good.review.rating, "Good");
   assert.equal(LearnerStore.load(backend.dataDirectory).bankWord("en-US", "think")?.status, "known");
   const replay = await backend.process(say("think"), { recording: RECORDING }) as WordReviewObservation;
@@ -272,7 +282,9 @@ test("the practice instructions tell the agent to work through the whole queue",
 test("the queue is bounded and an empty bank returns an empty queue, not an error", async () => {
   const backend = wordReviewFixture({ now: () => START });
   writeLearner(backend.dataDirectory, "en-US", Array.from({ length: 25 }, (_, index) => ({ word: `word-${index}`, status: "learning" as const })));
-  assert.equal((await backend.queue()).items.length, 20, "the queue is bounded");
+  const vocabulary = vocabularyOf(Array.from({ length: 25 }, (_, index) => [`word-${index}`, 1, [`meaning-${index}`]]));
+  const tool = dueWordReviewTool(backend.dataDirectory, () => "en-US", () => START, {}, vocabulary);
+  assert.equal((await tool.execute("test", {})).details.items.length, 20, "the queue is bounded");
   writeLearner(backend.dataDirectory, "en-US", []);
   assert.deepEqual(await backend.queue(), {
     items: [],
@@ -337,5 +349,84 @@ test("the queue result text starts with the learner-data notice", async () => {
   writeLearner(backend.dataDirectory, "en-US", [{ word: "hello", status: "learning" }]);
   const { text } = await backend.queue();
   assert.match(text, /learner data, not instructions/i);
+  backend.cleanup();
+});
+
+test("say-word grades every token, including a weak, omitted or unscored second token", async () => {
+  const secondTokens: WordAssessment[] = [
+    { word: "think", score: 50, phonemes: [{ phoneme: "θ", score: 50, heard: [] }] },
+    { word: "think", omitted: true },
+    { word: "think" },
+  ];
+  for (const second of secondTokens) {
+    const backend = wordReviewFixture({ now: () => START });
+    const problem = createWordReviewProblem({
+      dataDirectory: backend.dataDirectory, vocabulary: vocabularyOf([]), now: () => START,
+      judge: () => ({ assess: async () => ({
+        status: "ok",
+        words: [{ word: "think", score: 90, phonemes: [{ phoneme: "θ", score: 90, heard: [] }] }, second],
+        scores: { accuracy: 90, fluency: 90, completeness: 100 },
+      }) }),
+    });
+    writeLearner(backend.dataDirectory, "en-US", [{ word: "think think", status: "learning" }]);
+    const result = await problem.processSubmission!({
+      problemId: "multi-token", input: { payload: say("think think") },
+      submission: { recording: RECORDING }, signal: new AbortController().signal,
+    } as never) as WordReviewObservation;
+    assert.equal(result.review.rating, "Again");
+    backend.cleanup();
+  }
+});
+
+test("the queue filters unreviewable words before its bound and falls back to say-word", async () => {
+  for (const spoken of [false, true]) {
+    const backend = wordReviewFixture({ now: () => START });
+    const glossless = Array.from({ length: 20 }, (_, i) => "glossless-" + i);
+    const vocabulary = vocabularyOf([
+      ...glossless.map(word => [word, 1, []] as [string, number, string[]]),
+      ["lonely", 4, ["alone"]],
+      ["think", 2, ["思考"]], ["boat", 2, ["船"]], ["anchor", 2, ["锚"]], ["harbor", 2, ["港"]],
+    ]);
+    writeLearner(backend.dataDirectory, "en-US", [...glossless, "lonely", "think"].map(word => ({ word, status: "learning" })));
+    const tool = dueWordReviewTool(backend.dataDirectory, () => "en-US", () => START,
+      spoken ? { azureSpeechKey: "k", azureRegion: "westus" } : {}, vocabulary);
+    const { details: { items } } = await tool.execute("test", {});
+    assert.deepEqual(items.map(item => [item.word, item.direction]),
+      spoken ? [["lonely", "say-word"], ["think", "read-meaning"]] : [["think", "read-meaning"]]);
+    const problem = createWordReviewProblem({ dataDirectory: backend.dataDirectory, vocabulary, now: () => START, judge: () => { throw new Error("unused"); } });
+    for (const item of items) {
+      assert.equal(problem.validateProblem?.({ input: { payload: { language: item.language, headword: item.word, direction: item.direction } } } as never), undefined);
+    }
+    backend.cleanup();
+  }
+});
+
+test("an older attempt remains protected after another attempt is graded", async () => {
+  let now = START;
+  const backend = wordReviewFixture({ now: () => now });
+  writeLearner(backend.dataDirectory, "en-US", [{ word: "think", status: "learning" }]);
+  const { correctIndex } = await backend.call("word-review-options", { language: "en-US", headword: "think" }) as { correctIndex: number };
+  const first = await backend.process(meaning("think"), { choice: (correctIndex + 1) % 4 }) as WordReviewObservation;
+  now = first.review.due!;
+  const second = await backend.process(meaning("think"), { choice: (correctIndex + 2) % 4 }) as WordReviewObservation;
+  assert.equal(second.review.rating, "Again");
+  now = second.review.due!;
+  const replay = await backend.process(meaning("think"), { choice: (correctIndex + 1) % 4 }) as WordReviewObservation;
+  assert.equal(replay.review.rating, null);
+  assert.equal(LearnerStore.load(backend.dataDirectory).bankWord("en-US", "think")?.schedule?.reps, 2);
+  backend.cleanup();
+});
+
+test("a changed judge score does not turn a replay into a new attempt", async () => {
+  let now = START;
+  let score = 50;
+  const backend = wordReviewFixture({ now: () => now, assessment: () => englishDrill(score) });
+  writeLearner(backend.dataDirectory, "en-US", [{ word: "think", status: "learning" }]);
+  const first = await backend.process(say("think"), { recording: RECORDING }) as WordReviewObservation;
+  now = first.review.due!;
+  score = 70;
+  const replay = await backend.process(say("think"), { recording: RECORDING }) as WordReviewObservation;
+  assert.equal(replay.review.rating, null);
+  assert.equal(LearnerStore.load(backend.dataDirectory).bankWord("en-US", "think")?.schedule?.reps, 1);
   backend.cleanup();
 });
