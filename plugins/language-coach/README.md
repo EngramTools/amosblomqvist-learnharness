@@ -467,3 +467,18 @@ pronunciation judge as a read-aloud drill. The lowest score reported for that ta
 in the result — across words, if it occurs more than once — maps to an FSRS rating: below
 60 is Again, 60–84 is Good, and 85 or more is Easy. Only those three ratings apply; a
 spoken review never sends Hard. The resulting next due date is saved on the item.
+
+## Word review
+
+Graded passages bank planned headwords as `learning`, and Practice mode brings them back.
+The plugin registers a `word-review` problem type (tool `word_review`) and a
+`word_review_queue` tool for the practice agent. Due `learning` words are served in three
+directions chosen by the word's review count: `read-meaning` (read the word and choose its
+meaning), `hear-meaning` (hear the word and choose its meaning; needs an Azure key and
+region) and `say-word` (see the meaning and say the word, judged like a read-aloud drill;
+needs an Azure key and region, or a TonePerfect key for Mandarin).
+A correct meaning is FSRS Good and a wrong one Again; saying maps the lowest unit score to
+Again (below 60), Good (60–84) or Easy (85 or more). Each rating moves the word's own FSRS
+schedule, and a review whose next interval reaches 21 days moves the word from `learning`
+to `known`, so it then counts as known in the coverage check and is no longer served. A
+`known` word never moves back.

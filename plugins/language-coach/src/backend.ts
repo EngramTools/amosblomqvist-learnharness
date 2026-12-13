@@ -28,12 +28,15 @@ import { ReviewStore } from "./review-store.ts";
 import { createSpokenReviewProblem } from "./spoken-review-problem.ts";
 import { spokenReviewInstructions } from "./spoken-review-contract.ts";
 import { dueSpokenReviewTool } from "./spoken-review-tool.ts";
+import { createWordReviewProblem, wordReviewOptions } from "./word-review-problem.ts";
+import { wordReviewInstructions } from "./word-review-contract.ts";
+import { dueWordReviewTool } from "./word-review-tool.ts";
 import { attachReferenceTimings, referenceJudgeFor, resolveReferenceTimings } from "./reference-timings.ts";
 import { acceptTimings, alignedSyllableTimings, computePitchOverlay } from "./read-aloud-pitch.ts";
 import type { PitchOverlay } from "./read-aloud-contract.ts";
 import { pronunciationFor } from "./pronunciation.ts";
 import { normalizeVoice } from "./voice-config.ts";
-import { loadVocabulary, lookupWord } from "./vocab-lookup.ts";
+import { loadVocabulary, lookupWord, type Vocabulary } from "./vocab-lookup.ts";
 import { weakObservations } from "./weak-sounds.ts";
 import {
   loadSettings,
@@ -366,8 +369,7 @@ function assessmentHandlers(deps: AssessmentHandlerDeps): (() => void)[] {
   ];
 }
 
-function vocabularyHandlers(ctx: PluginBackendContext, assertActive: () => void): (() => void)[] {
-  const vocabulary = loadVocabulary(ctx.directory);
+function vocabularyHandlers(ctx: PluginBackendContext, vocabulary: Vocabulary, assertActive: () => void): (() => void)[] {
   return [
     ctx.handle("lookup-word", input => {
       assertActive();
@@ -408,6 +410,37 @@ function registerSpokenReview(
   }));
 }
 
+/** Register the word-bank practice problem, its options bridge, and the due-word queue tool. */
+function registerWordReview(
+  ctx: PluginBackendContext,
+  disposers: (() => void)[],
+  vocabulary: Vocabulary,
+  settings: StoredSettings,
+  options: LanguageCoachBackendOptions,
+  now: () => number,
+  assertActive: () => void,
+): void {
+  const dataDirectory = ctx.dataDirectory;
+  disposers.push(ctx.registerProblemType(createWordReviewProblem({
+    dataDirectory,
+    vocabulary,
+    judge: locale => judgeFor(settings, locale, options),
+    now,
+  })));
+  disposers.push(ctx.handle("word-review-options", input => {
+    assertActive();
+    const language = normalizeTargetLanguage(isRecord(input) ? input.language : undefined);
+    const headword = isRecord(input) ? input.headword : undefined;
+    if (typeof headword !== "string" || !headword.trim()) throw new Error("Expected a word.");
+    return wordReviewOptions(vocabulary, language, headword);
+  }));
+  disposers.push(ctx.registerInstructions({ agents: ["practice"], text: wordReviewInstructions }));
+  disposers.push(ctx.registerTools({
+    agents: ["practice"],
+    create: () => [dueWordReviewTool(dataDirectory, () => coachProfile(settings).targetLanguage, now, settings, vocabulary)],
+  }));
+}
+
 export function activate(ctx: PluginBackendContext, options: LanguageCoachBackendOptions = {}): () => void {
   const settings = loadSettings(ctx.dataDirectory);
   const reviews = loadReviews(ctx.dataDirectory);
@@ -418,11 +451,13 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
   };
 
   const canListen = () => Boolean(settings.azureSpeechKey?.trim() && settings.azureRegion?.trim());
+  // One parse of the word lists per activation, shared by lookups, passages and word review.
+  const vocabulary = loadVocabulary(ctx.directory);
 
   const disposers = [
     ...settingsHandlers(ctx, settings, assertActive),
     ...learnerHandlers(ctx, settings, assertActive),
-    ...vocabularyHandlers(ctx, assertActive),
+    ...vocabularyHandlers(ctx, vocabulary, assertActive),
     ...assessmentHandlers({ ctx, settings, options, assertActive, reviews, now }),
   ];
   const disposeAll = () => {
@@ -433,7 +468,7 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
     disposers.push(ctx.registerInstructions({ agents: ["teacher"], text: `${readAloudInstructions} ${pronunciationLessonInstructions} ${passageInstructions}` }));
     disposers.push(ctx.registerQuestionType(readAloudQuestionType(options, () => settings, ctx.dataDirectory, reviews)));
     disposers.push(ctx.registerQuestionType(pronunciationLessonDefinition));
-    disposers.push(ctx.registerQuestionType(passageQuestionType(options, ctx.dataDirectory, ctx.directory, canListen)));
+    disposers.push(ctx.registerQuestionType(passageQuestionType(options, ctx.dataDirectory, vocabulary, canListen)));
     disposers.push(ctx.registerInstructions({ agents: ["teacher", "practice"], text: LEARNER_PROFILE_INSTRUCTIONS }));
     disposers.push(ctx.registerInstructions({ agents: ["practice"], text: PRACTICE_PASSAGE_MODE_INSTRUCTION }));
     disposers.push(ctx.registerTools({
@@ -441,6 +476,7 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
       create: () => learnerProfileTools(ctx.dataDirectory, () => coachProfile(settings).targetLanguage, canListen),
     }));
     if (reviews) registerSpokenReview(ctx, disposers, reviews, settings, options, now);
+    registerWordReview(ctx, disposers, vocabulary, settings, options, now, assertActive);
   } catch (error) {
     disposeAll();
     throw error;

@@ -3,6 +3,14 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { CoachLocale } from "./judge-types.ts";
 import { isRecord } from "./json-record.ts";
+import {
+  KNOWN_INTERVAL_DAYS,
+  rateNewReviewSchedule,
+  rateReviewSchedule,
+  readReviewSchedule,
+  type Grade,
+  type ReviewSchedule,
+} from "./review-schedule.ts";
 
 /** HSK bands for Mandarin and CEFR-J bands for English. */
 export const BAND_COUNT = { "en-US": 4, "zh-CN": 6 } as const satisfies Record<CoachLocale, number>;
@@ -44,7 +52,7 @@ type StoredLocales = Partial<Record<CoachLocale, StoredLocaleProfile>>;
 export type LearnerProfilePatch = { interests?: unknown; workingLevel?: unknown };
 
 export type WordBankStatus = "learning" | "known";
-export type BankWord = { word: string; status: WordBankStatus };
+export type BankWord = { word: string; status: WordBankStatus; schedule?: ReviewSchedule };
 /** One graded passage in the learner's history; later question types widen `mode`. */
 export type PassageRecord = { mode: string; score: number; at: number };
 
@@ -118,14 +126,19 @@ function storedWorkingLevel(value: unknown, locale: CoachLocale): number | undef
   }
 }
 
+const isBankStatus = (value: unknown): value is WordBankStatus => value === "learning" || value === "known";
+
+function storedBankWord(entry: unknown): BankWord {
+  if (!isRecord(entry)) unreadable();
+  const { word, status } = entry;
+  if (typeof word !== "string" || !isBankStatus(status)) unreadable();
+  if (entry.schedule === undefined) return { word, status };
+  return { word, status, schedule: readReviewSchedule(entry.schedule) ?? unreadable() };
+}
+
 function storedBankWords(value: unknown): BankWord[] {
   if (!Array.isArray(value)) unreadable();
-  const words: BankWord[] = [];
-  for (const entry of value) {
-    if (!isRecord(entry) || typeof entry.word !== "string" || (entry.status !== "learning" && entry.status !== "known")) unreadable();
-    words.push({ word: entry.word, status: entry.status });
-  }
-  return words;
+  return value.map(storedBankWord);
 }
 
 function storedPassages(value: unknown): PassageRecord[] {
@@ -235,6 +248,34 @@ export class LearnerStore {
   /** The banked headwords the learner is still learning. */
   learningWords(locale: CoachLocale): Set<string> {
     return new Set(this.locales[locale]?.words.filter(word => word.status === "learning").map(word => word.word));
+  }
+
+  /** The bank entry for a headword, or undefined when it is not banked. */
+  bankWord(locale: CoachLocale, word: string): BankWord | undefined {
+    return this.locales[locale]?.words.find(entry => entry.word === word);
+  }
+
+  /** Due `learning` words, most overdue first; a word with no schedule is due now, so it follows every word already overdue. */
+  dueLearning(locale: CoachLocale, now: number): BankWord[] {
+    const dueAt = (entry: BankWord) => entry.schedule?.due ?? now;
+    return (this.locales[locale]?.words ?? [])
+      .filter(entry => entry.status === "learning" && dueAt(entry) <= now)
+      .sort((left, right) => dueAt(left) - dueAt(right));
+  }
+
+  /** Rate a banked word's own schedule. A first rating creates its card; an interval of
+   *  `KNOWN_INTERVAL_DAYS` or more marks it `known`, and a `known` word never moves back. */
+  rateWord(locale: CoachLocale, word: string, rating: Grade, now: number): BankWord {
+    const stored = this.locales[locale] ?? { words: [], passages: [] };
+    const index = stored.words.findIndex(entry => entry.word === word);
+    if (index < 0) throw new Error("The word is no longer in the bank.");
+    const entry = stored.words[index]!;
+    const schedule = entry.schedule === undefined ? rateNewReviewSchedule(rating, now) : rateReviewSchedule(entry.schedule, rating, now);
+    const status = entry.status === "known" || schedule.scheduled_days >= KNOWN_INTERVAL_DAYS ? "known" : "learning";
+    const words = stored.words.slice();
+    words[index] = { ...entry, status, schedule };
+    this.commit(locale, { ...stored, words });
+    return words[index]!;
   }
 
   /** Bank a headword as `learning`; a word already banked (learning or known) keeps its status. */

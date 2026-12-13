@@ -23,6 +23,7 @@ function fixture() {
       return () => {};
     },
     registerProblemRenderer(value: Renderer) {
+      if (value.id !== "spoken-review") return () => {};
       renderer = value;
       return () => { renderer = undefined; };
     },
