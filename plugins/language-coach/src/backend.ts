@@ -27,6 +27,9 @@ import { ReviewStore } from "./review-store.ts";
 import { createSpokenReviewProblem } from "./spoken-review-problem.ts";
 import { spokenReviewInstructions } from "./spoken-review-contract.ts";
 import { dueSpokenReviewTool } from "./spoken-review-tool.ts";
+import { createWordReviewProblem, wordReviewOptions } from "./word-review-problem.ts";
+import { wordReviewInstructions } from "./word-review-contract.ts";
+import { dueWordReviewTool } from "./word-review-tool.ts";
 import { attachReferenceTimings, referenceJudgeFor, resolveReferenceTimings } from "./reference-timings.ts";
 import { acceptTimings, alignedSyllableTimings, computePitchOverlay } from "./read-aloud-pitch.ts";
 import type { PitchOverlay } from "./read-aloud-contract.ts";
@@ -389,6 +392,37 @@ function registerSpokenReview(
   }));
 }
 
+/** Register the word-bank practice problem, its options bridge, and the due-word queue tool. */
+function registerWordReview(
+  ctx: PluginBackendContext,
+  disposers: (() => void)[],
+  dataDirectory: string,
+  settings: StoredSettings,
+  options: LanguageCoachBackendOptions,
+  now: () => number,
+  assertActive: () => void,
+): void {
+  const vocabulary = loadVocabulary(ctx.directory);
+  disposers.push(ctx.registerProblemType(createWordReviewProblem({
+    dataDirectory,
+    vocabulary,
+    judge: locale => judgeFor(settings, locale, options),
+    now,
+  })));
+  disposers.push(ctx.handle("word-review-options", input => {
+    assertActive();
+    const language = normalizeTargetLanguage(isRecord(input) ? input.language : undefined);
+    const headword = isRecord(input) ? input.headword : undefined;
+    if (typeof headword !== "string" || !headword.trim()) throw new Error("Expected a word.");
+    return wordReviewOptions(vocabulary, language, headword);
+  }));
+  disposers.push(ctx.registerInstructions({ agents: ["practice"], text: wordReviewInstructions }));
+  disposers.push(ctx.registerTools({
+    agents: ["practice"],
+    create: () => [dueWordReviewTool(dataDirectory, () => coachProfile(settings).targetLanguage, now, settings)],
+  }));
+}
+
 export function activate(ctx: PluginBackendContext, options: LanguageCoachBackendOptions = {}): () => void {
   const settings = loadSettings(ctx.dataDirectory);
   const reviews = loadReviews(ctx.dataDirectory);
@@ -419,6 +453,7 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
       create: () => learnerProfileTools(ctx.dataDirectory, () => coachProfile(settings).targetLanguage),
     }));
     if (reviews) registerSpokenReview(ctx, disposers, reviews, settings, options, now);
+    registerWordReview(ctx, disposers, ctx.dataDirectory, settings, options, now, assertActive);
   } catch (error) {
     disposeAll();
     throw error;

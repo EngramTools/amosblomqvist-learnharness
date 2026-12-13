@@ -7,6 +7,7 @@ import {
   initialWeakSchedule,
   isReviewDue,
   rateReviewSchedule,
+  readReviewSchedule,
   type ReviewSchedule,
   type Grade,
 } from "./review-schedule.ts";
@@ -51,17 +52,6 @@ function hasSchedule(entry: StoredReview): entry is ReviewItem {
   return entry.schedule !== undefined;
 }
 
-function readSchedule(value: unknown): ReviewSchedule | undefined {
-  if (!isRecord(value)) return undefined;
-  const { due, stability, difficulty, elapsed_days, scheduled_days, learning_steps, reps, lapses, state, last_review } = value;
-  if (!isFiniteNumber(due) || !isFiniteNumber(stability) || !isFiniteNumber(difficulty)) return undefined;
-  if (!isFiniteNumber(elapsed_days) || !isFiniteNumber(scheduled_days) || !isFiniteNumber(learning_steps)) return undefined;
-  if (!isFiniteNumber(reps) || !isFiniteNumber(lapses)) return undefined;
-  if (!isFiniteNumber(state) || state < 0 || state > 3) return undefined;
-  if (last_review !== null && !isFiniteNumber(last_review)) return undefined;
-  return { due, stability, difficulty, elapsed_days, scheduled_days, learning_steps, reps, lapses, state, last_review };
-}
-
 function readEntry(value: unknown): StoredReview | undefined {
   if (!isRecord(value)) return undefined;
   const { id, language, kind, sound, example, weakDrills, createdAt, updatedAt, schedule: rawSchedule } = value;
@@ -73,7 +63,7 @@ function readEntry(value: unknown): StoredReview | undefined {
   if (language !== "en-US" && language !== "zh-CN") return undefined;
   if (kind !== "phoneme" && kind !== "syllable") return undefined;
   if (!isFiniteNumber(weakDrills) || !isFiniteNumber(createdAt) || !isFiniteNumber(updatedAt)) return undefined;
-  const schedule = rawSchedule === undefined ? undefined : readSchedule(rawSchedule);
+  const schedule = rawSchedule === undefined ? undefined : readReviewSchedule(rawSchedule);
   if (rawSchedule !== undefined && schedule === undefined) return undefined;
   return {
     id,

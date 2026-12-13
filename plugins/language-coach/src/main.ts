@@ -10,6 +10,7 @@ import { QUESTION_TYPE_ID as PASSAGE_TYPE_ID, type PassageAnswer, type PassagePa
 import { mountPassageQuestions, mountPassageResult, mountPassageText, passageChoicesOf } from "./passage-flow-view.ts";
 import { mountLanguageCoachSettings } from "./settings-view.ts";
 import { spokenReviewRenderer } from "./spoken-review-renderer.ts";
+import { wordReviewRenderer } from "./word-review-renderer.ts";
 
 export type LanguageCoachFrontendOptions = { /** Test seam for the word card Play button. */ playAudio?: (source: string) => Promise<void> };
 
@@ -96,6 +97,7 @@ export function activate(ctx: PluginFrontendContext, options: LanguageCoachFront
       return mountLanguageCoachSettings(container, ctx, signal);
     }),
     ctx.registerProblemRenderer(spokenReviewRenderer),
+    ctx.registerProblemRenderer(wordReviewRenderer(ctx.call, options.playAudio)),
   ];
   return () => {
     for (const cleanup of cleanups.splice(0).reverse()) cleanup();

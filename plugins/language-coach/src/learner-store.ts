@@ -3,6 +3,15 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { CoachLocale } from "./judge-types.ts";
 import { isRecord } from "./json-record.ts";
+import {
+  isReviewDue,
+  KNOWN_INTERVAL_DAYS,
+  rateNewReviewSchedule,
+  rateReviewSchedule,
+  readReviewSchedule,
+  type Grade,
+  type ReviewSchedule,
+} from "./review-schedule.ts";
 
 /** HSK bands for Mandarin and CEFR-J bands for English. */
 export const BAND_COUNT = { "en-US": 4, "zh-CN": 6 } as const satisfies Record<CoachLocale, number>;
@@ -44,7 +53,7 @@ type StoredLocales = Partial<Record<CoachLocale, StoredLocaleProfile>>;
 export type LearnerProfilePatch = { interests?: unknown; workingLevel?: unknown };
 
 export type WordBankStatus = "learning" | "known";
-export type BankWord = { word: string; status: WordBankStatus };
+export type BankWord = { word: string; status: WordBankStatus; schedule?: ReviewSchedule };
 /** One graded passage in the learner's history; later question types widen `mode`. */
 export type PassageRecord = { mode: string; score: number; at: number };
 
@@ -123,7 +132,9 @@ function storedBankWords(value: unknown): BankWord[] {
   const words: BankWord[] = [];
   for (const entry of value) {
     if (!isRecord(entry) || typeof entry.word !== "string" || (entry.status !== "learning" && entry.status !== "known")) unreadable();
-    words.push({ word: entry.word, status: entry.status });
+    const schedule = entry.schedule === undefined ? undefined : readReviewSchedule(entry.schedule);
+    if (entry.schedule !== undefined && schedule === undefined) unreadable();
+    words.push({ word: entry.word, status: entry.status, ...(schedule ? { schedule } : {}) });
   }
   return words;
 }
@@ -230,6 +241,34 @@ export class LearnerStore {
   /** The banked headwords the learner is still learning. */
   learningWords(locale: CoachLocale): Set<string> {
     return new Set(this.locales[locale]?.words.filter(word => word.status === "learning").map(word => word.word));
+  }
+
+  /** The bank entry for a headword, or undefined when it is not banked. */
+  bankWord(locale: CoachLocale, word: string): BankWord | undefined {
+    return this.locales[locale]?.words.find(entry => entry.word === word);
+  }
+
+  /** Due `learning` words, most overdue first; a word with no schedule is due now and leads. */
+  dueLearning(locale: CoachLocale, now: number): BankWord[] {
+    const words = this.locales[locale]?.words ?? [];
+    return words
+      .filter(entry => entry.status === "learning" && (entry.schedule === undefined || isReviewDue(entry.schedule, now)))
+      .sort((left, right) => (left.schedule?.due ?? Number.NEGATIVE_INFINITY) - (right.schedule?.due ?? Number.NEGATIVE_INFINITY));
+  }
+
+  /** Rate a banked word's own schedule. A first rating creates its card; an interval of
+   *  `KNOWN_INTERVAL_DAYS` or more marks it `known`, and a `known` word never moves back. */
+  rateWord(locale: CoachLocale, word: string, rating: Grade, now: number): BankWord {
+    const stored = this.locales[locale] ?? { words: [], passages: [] };
+    const index = stored.words.findIndex(entry => entry.word === word);
+    if (index < 0) throw new Error("The word is no longer in the bank.");
+    const entry = stored.words[index]!;
+    const schedule = entry.schedule === undefined ? rateNewReviewSchedule(rating, now) : rateReviewSchedule(entry.schedule, rating, now);
+    const status = entry.status === "known" || schedule.scheduled_days >= KNOWN_INTERVAL_DAYS ? "known" : "learning";
+    const words = stored.words.slice();
+    words[index] = { ...entry, status, schedule };
+    this.commit(locale, { ...stored, words });
+    return words[index]!;
   }
 
   /** Bank a headword as `learning`; a word already banked (learning or known) keeps its status. */
