@@ -148,6 +148,29 @@ code.
   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
   DEALINGS IN THE SOFTWARE.
 
+- **@pinyin-pro/data** — ISC License, from [chinese-data/pinyin-pro-data](https://github.com/chinese-data/pinyin-pro-data).
+  The published package declares `"license": "ISC"` in its `package.json` and ships neither a `LICENSE` file
+  nor a copyright line of its own. The ISC notice below applies to the pinned published package;
+  the upstream repository separately supplies an MIT `LICENSE` naming
+  `Copyright (c) 2024 Chinese-Data`. That copyright line is reproduced below with the ISC permission notice,
+  so the notice the licence requires travels with every copy of the bundled dictionary: the build copies this
+  README into `language-coach/dist/README.md` and the release zip packages the whole `dist/` tree. Only the
+  `modern` segmentation dictionary (about 2 MB of the 55 MB unpacked package) is bundled, into the backend
+  bundle, for the graded-passage coverage check.
+
+  Copyright (c) 2024 Chinese-Data
+
+  Permission to use, copy, modify, and/or distribute this software for any purpose with or
+  without fee is hereby granted, provided that the above copyright notice and this
+  permission notice appear in all copies.
+
+  THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO
+  THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT
+  SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR
+  ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
+  OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE
+  USE OR PERFORMANCE OF THIS SOFTWARE.
+
 - **cmu-pronouncing-dictionary** — ISC License, Copyright (c) 2015 Zeke Sikelianos.
 
   Permission to use, copy, modify, and/or distribute this software for any purpose with or
@@ -237,7 +260,55 @@ the agents stop asking the one-time interests question; on a profile whose inter
 never saved, saving a blank field leaves the question open.
 
 The profile lives in `learner.json` in this plugin's data directory
-(`<plugins-directory>/language-coach/data/`), beside the other plugin data.
+(`<plugins-directory>/language-coach/data/`), beside the other plugin data. The same file
+holds the learner's **word bank** — each banked word as `learning` or `known` — and the
+graded-passage history.
+
+## Graded passage
+
+The teacher agent can pose a **graded passage** with the `graded_passage` tool: a short
+reading text pitched at the learner's working band and written from their interests, plus
+exactly three comprehension questions with four options each. The passage introduces 3 to 5
+planned words that the word list places at or above that band, and each planned word appears
+at least twice in the text.
+
+Two terms carry the whole section. The **word list** is the vocabulary bundled for the target
+language — the HSK list for `zh-CN` and the CEFR-J list for `en-US` (see
+[Data and licence attributions](#data-and-licence-attributions)) — and the **working band**
+is the learner's working level from the [Learning profile](#learning-profile), one step on
+that language's proficiency scale. They denote the same stored numeric value: below means strictly less than
+that value, and at or above means greater than or equal to it. Before posing it, the plugin checks the passage against
+the word list:
+
+- **Length**: 120 to 200 words for `en-US` (digit runs do not count, and each declared name
+  counts as one word), or 100 to 200 Han characters for `zh-CN` (punctuation, digits and
+  Latin letters do not count).
+- **Coverage**: at least 95% of the passage's tokens must be known to the learner. Every
+  word list word below the working band and every banked `known` headword enter the known
+  set; then every banked `learning` headword is removed, including words below the working
+  band. For example, at working level 2, band-1 `water` normally counts as known, but a
+  `learning` entry for `water` makes its occurrences unknown for coverage. Declared proper
+  names and numbers count as known; planned-word occurrences are
+  exempt from the count. Declared names are matched before segmentation: up to 4 names, exact
+  in `en-US` (case-sensitive, `Ana's` matches `Ana`), plain substrings in `zh-CN`.
+- **Planned words**: 3 to 5, mapped to their headwords (so `ferries` is `ferry`), no
+  duplicates after mapping, each at or above the working band, none already `known`.
+
+When a passage fails the check, `graded_passage` rejects with one problem per line naming
+exactly what to fix (for example `Coverage is 92%, needs 95%.` with the unknown tokens);
+the teacher agent corrects the listed offenders and calls the tool again. `zh-CN` passages
+are segmented with pinyin-pro and the pinned `modern` dictionary from `@pinyin-pro/data`;
+segments the word list does not hold are re-split by greedy longest match against the word
+list.
+
+When the learner answers, the plugin scores the three questions (`score` is correct answers
+divided by 3) and records the passage in the history as `{ "mode": "read-first", score, at }`.
+`read-first` is the mode of this question type: the learner reads the whole passage before
+answering the questions. `at` is the time the passage was graded, in milliseconds since the
+epoch. The plugin then banks each planned **headword** as `learning` — never as `known`,
+because a word needs about 10 to 12 meaningful encounters before it counts as learned. A word
+already `learning` or `known` is not duplicated or downgraded, so grading the same passage
+again adds nothing to the bank.
 
 ## Development
 
@@ -264,9 +335,9 @@ node ../../scripts/package-language-coach.mjs --output /tmp
 app, so typecheck and the tests run against the current `learnharness-plugin-api`
 contract. It only needs re-running when that contract changes. The committed
 `plugins/language-coach/package-lock.json` pins the dependency versions that `npm ci`
-installs — `cmu-pronouncing-dictionary` 3.0.0 and `pinyin-pro` 3.29.5 — so regenerate it
-with `npm install --package-lock-only` in `plugins/language-coach` whenever the
-dependencies change.
+installs — `cmu-pronouncing-dictionary` 3.0.0, `pinyin-pro` 3.29.5 and `@pinyin-pro/data`
+1.3.1 — so regenerate it with `npm install --package-lock-only` in `plugins/language-coach`
+whenever the dependencies change.
 
 ## Assessment
 

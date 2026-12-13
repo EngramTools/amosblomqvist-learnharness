@@ -6,6 +6,8 @@ import { mountPronunciationLessonEditor } from "./pronunciation-lesson-editor.ts
 import { mountReadAloudResult } from "./read-aloud-result-view.ts";
 import { QUESTION_TYPE_ID, type ReadAloudAnswer, type ReadAloudPayload } from "./read-aloud-contract.ts";
 import { CONTRACT_VERSION as LESSON_CONTRACT_VERSION, QUESTION_TYPE_ID as LESSON_TYPE_ID, type PronunciationLessonAnswer, type PronunciationLessonPayload } from "./pronunciation-lesson-contract.ts";
+import { QUESTION_TYPE_ID as PASSAGE_TYPE_ID, type PassageAnswer, type PassagePayload, type PassageResult } from "./passage-contract.ts";
+import { mountPassageQuestions, mountPassageResult, mountPassageText, passageChoicesOf } from "./passage-flow-view.ts";
 import { mountLanguageCoachSettings } from "./settings-view.ts";
 import { spokenReviewRenderer } from "./spoken-review-renderer.ts";
 
@@ -50,6 +52,46 @@ export function activate(ctx: PluginFrontendContext, options: LanguageCoachFront
         return mountPronunciationLessonQuestion(container, { ...props, call: ctx.call, ui: ctx.ui }, { prompt: false });
       },
     } satisfies PluginQuestionRenderer<PronunciationLessonPayload, PronunciationLessonAnswer>),
+    ctx.registerQuestionRenderer({
+      id: PASSAGE_TYPE_ID,
+      supportedContractVersions: [1],
+      mountQuestion(container, props) {
+        const dispose = mountPassageText(container, props.input.payload.text, props.input.payload.language);
+        props.signal.addEventListener("abort", dispose, { once: true });
+        return () => {
+          props.signal.removeEventListener("abort", dispose);
+          dispose();
+        };
+      },
+      mountAnswerEditor(container, props) {
+        // A partial selection is published as unready, so the draft the host hands back to update() keeps it.
+        const questions = mountPassageQuestions(container, props.input.payload.questions, choices => {
+          props.onChange({ status: choices.includes(null) ? "unready" : "ready", value: { choices } });
+        }, { choices: passageChoicesOf(props.answer), active: props.active });
+        return {
+          update(next) {
+            questions.update({ choices: next.answer.status === "empty" ? null : passageChoicesOf(next.answer), active: next.active });
+          },
+          focus() {},
+          dispose: questions.dispose,
+        };
+      },
+      mountAnswered(container, props) {
+        const outcome = props.grading;
+        if (!outcome) return () => {};
+        const result: PassageResult = "error" in outcome ? { status: "unavailable", reason: outcome.error } : outcome.result as PassageResult;
+        const dispose = mountPassageResult(container, result);
+        const remove = () => {
+          dispose();
+          container.querySelector(".lh-coach-passage-result")?.remove();
+        };
+        props.signal.addEventListener("abort", remove, { once: true });
+        return () => {
+          props.signal.removeEventListener("abort", remove);
+          remove();
+        };
+      },
+    } satisfies PluginQuestionRenderer<PassagePayload, PassageAnswer>),
     ctx.registerSettings((container, signal) => {
       return mountLanguageCoachSettings(container, ctx, signal);
     }),
