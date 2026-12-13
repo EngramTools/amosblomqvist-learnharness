@@ -14,7 +14,8 @@ import { generateLessonPairs } from "./pronunciation-pairs.ts";
 import { gradeReadAloud, splitWords } from "./read-aloud-grade.ts";
 import { readAloudInstructions } from "./read-aloud-contract.ts";
 import { definition as passageDefinition, passageInstructions } from "./passage-contract.ts";
-import { type PassageSegmenter } from "./passage-coverage.ts";
+import { mandarinSegments, type PassageSegmenter } from "./passage-coverage.ts";
+import { tokenizePassageText } from "./passage-tokens.ts";
 import { synthesizePassage, PASSAGE_TTS_TIMEOUT_MS, type PassageAudioResult } from "./passage-tts.ts";
 import { passageQuestionType } from "./passage-question.ts";
 import {
@@ -380,6 +381,64 @@ function vocabularyHandlers(ctx: PluginBackendContext, vocabulary: Vocabulary, a
   ];
 }
 
+/** The failure the reader ignores: a tapped list word could not be saved to the bank. */
+const RECORD_TAPPED_WORD_UNAVAILABLE = "The learner record could not be saved.";
+
+/** The passage reader's handlers: segmentation for the tappable text, tapped-word banking, and the pinyin preference. */
+function passageReaderHandlers(
+  ctx: PluginBackendContext,
+  vocabulary: Vocabulary,
+  options: LanguageCoachBackendOptions,
+  assertActive: () => void,
+): (() => void)[] {
+  return [
+    ctx.handle("tokenize-passage", input => {
+      assertActive();
+      const record = isRecord(input) ? input : {};
+      const language = normalizeTargetLanguage(record.language);
+      if (typeof record.text !== "string") throw new Error("Expected a passage text.");
+      const plannedWords = record.plannedWords;
+      if (!Array.isArray(plannedWords) || plannedWords.some(word => typeof word !== "string")) {
+        throw new Error("Expected planned words.");
+      }
+      const tokens = tokenizePassageText(
+        language,
+        record.text,
+        surface => lookupWord(vocabulary, language, surface),
+        plannedWords,
+        options.segmenter ?? mandarinSegments,
+      );
+      return { tokens };
+    }),
+    ctx.handle("record-tapped-word", input => {
+      assertActive();
+      const record = isRecord(input) ? input : {};
+      const language = normalizeTargetLanguage(record.language);
+      const word = record.word;
+      if (typeof word !== "string" || !word.trim()) throw new Error("Expected a word.");
+      const entry = lookupWord(vocabulary, language, word);
+      if (entry.status !== "found") return { status: "no-entry" };
+      try {
+        LearnerStore.load(ctx.dataDirectory).addLearning(language, entry.headword);
+        return { status: "saved" };
+      } catch {
+        // The card still opens; the reader ignores this result.
+        return { status: "unavailable", reason: RECORD_TAPPED_WORD_UNAVAILABLE };
+      }
+    }),
+    ctx.handle("get-reader-preferences", () => {
+      assertActive();
+      return LearnerStore.load(ctx.dataDirectory).readerPreferences();
+    }),
+    ctx.handle("set-reader-preferences", input => {
+      assertActive();
+      const showPinyin = isRecord(input) ? input.showPinyin : undefined;
+      if (typeof showPinyin !== "boolean") throw new Error("Expected showPinyin to be true or false.");
+      return LearnerStore.load(ctx.dataDirectory).saveReaderPreferences({ showPinyin });
+    }),
+  ];
+}
+
 /** The weak-sound ledger, or nothing when its file is unreadable: spoken review is then off, but the coach still works. */
 function loadReviews(directory: string): ReviewStore | undefined {
   try {
@@ -458,6 +517,7 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
     ...settingsHandlers(ctx, settings, assertActive),
     ...learnerHandlers(ctx, settings, assertActive),
     ...vocabularyHandlers(ctx, vocabulary, assertActive),
+    ...passageReaderHandlers(ctx, vocabulary, options, assertActive),
     ...assessmentHandlers({ ctx, settings, options, assertActive, reviews, now }),
   ];
   const disposeAll = () => {

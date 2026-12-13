@@ -1,0 +1,390 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+import { parseHTML } from "linkedom";
+import type { PluginBackendContext } from "learnharness-plugin-api";
+import { activate } from "../src/backend.ts";
+import { isRecord } from "../src/json-record.ts";
+import { mountPassageReader } from "../src/passage-reader-view.ts";
+import { PASSAGE_EN_VOCAB, PASSAGE_ZH_GLOSSES, PASSAGE_ZH_VOCAB } from "./fixtures/passage-vocab.ts";
+
+const temporary: string[] = [];
+after(() => { for (const directory of temporary) fs.rmSync(directory, { recursive: true, force: true }); });
+
+/** Polls until the condition holds, so a busy host only slows the test down; fails after a bounded wait. */
+async function waitFor(condition: () => boolean, what: string, timeoutMs = 10_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition()) {
+    if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+}
+
+function tempFolder(prefix: string): string {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  temporary.push(directory);
+  return directory;
+}
+
+type FixturePaths = { directory: string; dataDirectory: string };
+
+/** The committed fixture vocabulary written into the production loader's layout: <root>/plugin/vocab and <root>/data. */
+function fixturePaths(): FixturePaths {
+  const root = tempFolder("passage-reader-");
+  const directory = path.join(root, "plugin");
+  const vocab = path.join(directory, "vocab");
+  fs.mkdirSync(vocab, { recursive: true });
+  fs.writeFileSync(path.join(vocab, "en-US.json"), JSON.stringify(PASSAGE_EN_VOCAB));
+  fs.writeFileSync(path.join(vocab, "zh-CN.json"), JSON.stringify(PASSAGE_ZH_VOCAB));
+  fs.writeFileSync(path.join(vocab, "zh-CN-glosses.json"), JSON.stringify(PASSAGE_ZH_GLOSSES));
+  const dataDirectory = path.join(root, "data");
+  fs.mkdirSync(dataDirectory, { recursive: true });
+  return { directory, dataDirectory };
+}
+
+function writeLearner(dataDirectory: string, locales: Record<string, unknown>): void {
+  fs.writeFileSync(path.join(dataDirectory, "learner.json"), `${JSON.stringify({ version: 1, locales })}\n`);
+}
+
+/** The raw learner.json content, read like graded-passage.test.ts reads it. */
+function readLearner(dataDirectory: string) {
+  return JSON.parse(fs.readFileSync(path.join(dataDirectory, "learner.json"), "utf8"));
+}
+
+type Backend = {
+  call: (name: string, input?: unknown) => Promise<unknown>;
+  dataDirectory: string;
+  cleanup: () => void;
+};
+
+/** A backend activated exactly as backend.test.ts does, over the committed fixture vocabulary. */
+function backend(paths: FixturePaths = fixturePaths()): Backend {
+  const handlers = new Map<string, (input: unknown) => unknown | Promise<unknown>>();
+  const ctx = {
+    directory: paths.directory,
+    dataDirectory: paths.dataDirectory,
+    signal: new AbortController().signal,
+    events: { emit() {} },
+    handle(name: string, handler: (input: unknown) => unknown | Promise<unknown>) {
+      handlers.set(name, handler);
+      return () => handlers.delete(name);
+    },
+    registerQuestionType() {
+      return () => {};
+    },
+    registerProblemType() {
+      return () => {};
+    },
+    registerInstructions() {
+      return () => {};
+    },
+    registerTools() {
+      return () => {};
+    },
+  } as unknown as PluginBackendContext;
+  const cleanup = activate(ctx);
+  const call = async (name: string, input?: unknown) => {
+    const handler = handlers.get(name);
+    if (!handler) throw new Error(`Missing handler ${name}`);
+    return handler(input);
+  };
+  return { call, dataDirectory: paths.dataDirectory, cleanup };
+}
+
+const ZH_SENTENCE = "我周末吃饺子。";
+const ZH_TOKENS = [
+  { text: "我", wordLike: true, pinyin: "wǒ", planned: false },
+  { text: "周末", wordLike: true, pinyin: "zhōu mò", headword: "周末", planned: true },
+  { text: "吃", wordLike: true, pinyin: "chī", planned: false },
+  { text: "饺", wordLike: true, pinyin: "jiǎo", planned: false },
+  { text: "子", wordLike: true, pinyin: "zǐ", planned: false },
+  { text: "。", wordLike: false, planned: false },
+];
+
+async function tokenize(b: Backend, language: string, text: string, plannedWords: string[]) {
+  const reply = await b.call("tokenize-passage", { language, text, plannedWords });
+  if (!isRecord(reply) || !Array.isArray(reply.tokens)) assert.fail("tokenize-passage returned no tokens");
+  return reply.tokens;
+}
+
+test("tokenize-passage: a zh-CN sentence gives dictionary pinyin for list words, pinyin-pro for the rest, and covers the text", async () => {
+  const b = backend();
+  try {
+    const tokens = await tokenize(b, "zh-CN", ZH_SENTENCE, ["周末"]);
+    assert.deepEqual(tokens, ZH_TOKENS);
+    assert.equal(tokens.map(token => token.text).join(""), ZH_SENTENCE);
+  } finally {
+    b.cleanup();
+  }
+});
+
+test("tokenize-passage: en-US maps an inflected form to its headword and marks the planned word", async () => {
+  const b = backend();
+  try {
+    const text = "She went to the harbor.";
+    const tokens = await tokenize(b, "en-US", text, ["harbor"]);
+    assert.deepEqual(tokens, [
+      { text: "She", wordLike: true, planned: false },
+      { text: " ", wordLike: false, planned: false },
+      { text: "went", wordLike: true, headword: "go", planned: false },
+      { text: " ", wordLike: false, planned: false },
+      { text: "to", wordLike: true, planned: false },
+      { text: " ", wordLike: false, planned: false },
+      { text: "the", wordLike: true, planned: false },
+      { text: " ", wordLike: false, planned: false },
+      { text: "harbor", wordLike: true, headword: "harbor", planned: true },
+      { text: ".", wordLike: false, planned: false },
+    ]);
+    assert.equal(tokens.map(token => token.text).join(""), text);
+  } finally {
+    b.cleanup();
+  }
+});
+
+test("tokenize-passage: empty text has no tokens, whitespace-only text is one non-word token, and digits are not word-like", async () => {
+  const b = backend();
+  try {
+    assert.deepEqual(await tokenize(b, "en-US", "", []), []);
+    assert.deepEqual(await tokenize(b, "en-US", "   ", []), [{ text: "   ", wordLike: false, planned: false }]);
+    assert.deepEqual(await tokenize(b, "en-US", "42 boats", []), [
+      { text: "42", wordLike: false, planned: false },
+      { text: " ", wordLike: false, planned: false },
+      { text: "boats", wordLike: true, planned: false },
+    ]);
+  } finally {
+    b.cleanup();
+  }
+});
+
+test("tokenize-passage: a Latin word in zh-CN text is word-like with no headword, even when the list holds it", async () => {
+  const b = backend();
+  try {
+    const tokens = await tokenize(b, "zh-CN", "我爱café。", []);
+    assert.deepEqual(tokens, [
+      { text: "我", wordLike: true, pinyin: "wǒ", planned: false },
+      { text: "爱", wordLike: true, pinyin: "ài", planned: false },
+      { text: "café", wordLike: true, planned: false },
+      { text: "。", wordLike: false, planned: false },
+    ]);
+  } finally {
+    b.cleanup();
+  }
+});
+
+test("record-tapped-word banks the headword as learning exactly once", async () => {
+  const b = backend();
+  try {
+    assert.deepEqual(await b.call("record-tapped-word", { language: "en-US", word: "went" }), { status: "saved" });
+    assert.deepEqual(await b.call("record-tapped-word", { language: "en-US", word: "went" }), { status: "saved" });
+    const stored = readLearner(b.dataDirectory);
+    assert.deepEqual(stored.locales, { "en-US": { words: [{ word: "go", status: "learning" }], passages: [] } });
+  } finally {
+    b.cleanup();
+  }
+});
+
+test("record-tapped-word leaves a known word known and adds nothing for a non-list word", async () => {
+  const paths = fixturePaths();
+  writeLearner(paths.dataDirectory, { "en-US": { words: [{ word: "go", status: "known" }], passages: [] } });
+  const b = backend(paths);
+  try {
+    const enLocale = { words: [{ word: "go", status: "known" }], passages: [] };
+    assert.deepEqual(await b.call("record-tapped-word", { language: "en-US", word: "went" }), { status: "saved" });
+    assert.deepEqual(readLearner(b.dataDirectory).locales["en-US"], enLocale);
+    assert.deepEqual(await b.call("record-tapped-word", { language: "en-US", word: "sailboat" }), { status: "no-entry" });
+    assert.deepEqual(readLearner(b.dataDirectory).locales["en-US"], enLocale);
+  } finally {
+    b.cleanup();
+  }
+});
+
+test("record-tapped-word reports a failed bank write in its result instead of throwing", async () => {
+  const paths = fixturePaths();
+  // A directory in the profile's place makes every learner.json read and write fail.
+  fs.mkdirSync(path.join(paths.dataDirectory, "learner.json"));
+  const b = backend(paths);
+  try {
+    assert.deepEqual(await b.call("record-tapped-word", { language: "en-US", word: "went" }), {
+      status: "unavailable",
+      reason: "The learner record could not be saved.",
+    });
+  } finally {
+    b.cleanup();
+  }
+});
+
+test("reader preferences default to showing pinyin, and a saved false survives a new activation", async () => {
+  const paths = fixturePaths();
+  const first = backend(paths);
+  try {
+    assert.deepEqual(await first.call("get-reader-preferences"), { showPinyin: true });
+    assert.deepEqual(await first.call("set-reader-preferences", { showPinyin: false }), { showPinyin: false });
+    assert.deepEqual(readLearner(paths.dataDirectory).preferences, { showPinyin: false });
+  } finally {
+    first.cleanup();
+  }
+  const second = backend(paths);
+  try {
+    assert.deepEqual(await second.call("get-reader-preferences"), { showPinyin: false });
+  } finally {
+    second.cleanup();
+  }
+});
+
+test("set-reader-preferences rejects a non-boolean showPinyin", async () => {
+  const b = backend();
+  try {
+    await assert.rejects(b.call("set-reader-preferences", { showPinyin: "yes" }), /Expected showPinyin to be true or false\./);
+  } finally {
+    b.cleanup();
+  }
+});
+
+type ReaderFixture = {
+  document: Document;
+  container: HTMLElement;
+  signal: AbortController;
+  wordButtons: () => HTMLButtonElement[];
+};
+
+/** A passage reader mounted into a fresh document, its `call` routed to the activated backend handlers. */
+function readerFixture(
+  b: Backend,
+  locale: "en-US" | "zh-CN",
+  text: string,
+  plannedWords: string[],
+  highlightPlanned: boolean,
+): ReaderFixture {
+  const { document } = parseHTML("<!doctype html><html><body></body></html>");
+  const container = document.createElement("div");
+  document.body.append(container);
+  const signal = new AbortController();
+  mountPassageReader(container, { call: b.call, locale, text, plannedWords, highlightPlanned, signal: signal.signal });
+  const wordButtons = () => [...container.querySelectorAll<HTMLButtonElement>("button.lh-coach-passage-reader__word")];
+  return { document, container, signal, wordButtons };
+}
+
+function wordButton(container: HTMLElement, word: string): HTMLButtonElement {
+  const button = [...container.querySelectorAll<HTMLButtonElement>("button.lh-coach-passage-reader__word")]
+    .find(candidate => candidate.querySelector(".lh-coach-passage-reader__characters")?.textContent === word);
+  assert.ok(button, `missing the "${word}" word button`);
+  return button;
+}
+
+const pinyinRows = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>(".lh-coach-passage-reader__pinyin")];
+const toggleOf = (container: HTMLElement) => container.querySelector<HTMLInputElement>(".lh-coach-passage-reader__toggle-input");
+
+/** The passage text as rendered: each button contributes its characters, every other node its own text. */
+function renderedText(container: HTMLElement): string {
+  const body = container.querySelector(".lh-coach-passage-reader__text");
+  assert.ok(body, "missing the reader text");
+  return [...body.childNodes].map(node => node.nodeName === "BUTTON"
+    ? ((node as HTMLElement).querySelector(".lh-coach-passage-reader__characters")?.textContent ?? "")
+    : (node.textContent ?? "")).join("");
+}
+
+test("a zh-CN reader shows a pinyin row with a switch, taps open the dictionary card, and punctuation is not a button", async () => {
+  const b = backend();
+  const f = readerFixture(b, "zh-CN", ZH_SENTENCE, ["周末"], true);
+  try {
+    await waitFor(() => f.wordButtons().length === 5, "the five word tokens");
+    const toggle = toggleOf(f.container);
+    assert.ok(toggle, "the Show pinyin switch exists");
+    assert.equal(toggle.checked, true);
+    const weekend = wordButton(f.container, "周末");
+    assert.equal(weekend.querySelector(".lh-coach-passage-reader__pinyin")?.textContent, "zhōu mò");
+    assert.ok(pinyinRows(f.container).every(row => !row.hidden), "pinyin starts visible");
+    assert.equal(renderedText(f.container), ZH_SENTENCE, "the buttons and plain text cover the passage");
+
+    toggle.checked = false;
+    toggle.dispatchEvent(new f.document.defaultView!.Event("change"));
+    assert.ok(pinyinRows(f.container).every(row => row.hidden), "the switch hides the pinyin row");
+
+    weekend.click();
+    const card = () => f.container.querySelector(".lh-coach-word-card");
+    await waitFor(() => Boolean(card() && card()!.childElementCount > 0), "the weekend card");
+    const cardText = card()!.textContent ?? "";
+    assert.match(cardText, /周末/);
+    assert.match(cardText, /HSK 3/);
+    assert.match(cardText, /zhōu mò/);
+    assert.match(cardText, /weekend/);
+  } finally {
+    b.cleanup();
+  }
+});
+
+test("the hidden pinyin row stays hidden after the view is mounted again on a re-activated backend", async () => {
+  const paths = fixturePaths();
+  const first = backend(paths);
+  try {
+    const f = readerFixture(first, "zh-CN", ZH_SENTENCE, ["周末"], false);
+    await waitFor(() => f.wordButtons().length === 5, "tokens");
+    const toggle = toggleOf(f.container)!;
+    toggle.checked = false;
+    toggle.dispatchEvent(new f.document.defaultView!.Event("change"));
+    await waitFor(() => Boolean(readLearner(paths.dataDirectory).preferences), "the saved preference");
+  } finally {
+    first.cleanup();
+  }
+  const second = backend(paths);
+  try {
+    const f = readerFixture(second, "zh-CN", ZH_SENTENCE, ["周末"], false);
+    const toggle = toggleOf(f.container)!;
+    await waitFor(() => f.wordButtons().length === 5 && !toggle.checked, "the remounted reader remembering the switch");
+    assert.ok(pinyinRows(f.container).every(row => row.hidden), "the pinyin row stays hidden");
+  } finally {
+    second.cleanup();
+  }
+});
+
+test("planned words carry data-planned only when highlightPlanned is true", async () => {
+  const b = backend();
+  try {
+    const highlighted = readerFixture(b, "zh-CN", ZH_SENTENCE, ["周末"], true);
+    await waitFor(() => highlighted.wordButtons().length === 5, "tokens");
+    const planned = [...highlighted.container.querySelectorAll("[data-planned]")]
+      .map(element => element.querySelector(".lh-coach-passage-reader__characters")?.textContent);
+    assert.deepEqual(planned, ["周末"]);
+
+    const plain = readerFixture(b, "zh-CN", ZH_SENTENCE, ["周末"], false);
+    await waitFor(() => plain.wordButtons().length === 5, "tokens");
+    assert.equal(plain.container.querySelectorAll("[data-planned]").length, 0, "no highlight without the flag");
+  } finally {
+    b.cleanup();
+  }
+});
+
+test("a token with no entry shows 'no dictionary entry', and an en-US reader has no switch", async () => {
+  const b = backend();
+  try {
+    const f = readerFixture(b, "zh-CN", ZH_SENTENCE, ["周末"], false);
+    await waitFor(() => f.wordButtons().length === 5, "tokens");
+    wordButton(f.container, "饺").click();
+    await waitFor(() => Boolean(f.container.querySelector(".lh-coach-word-card")), "the dumpling card");
+    assert.match(f.container.querySelector(".lh-coach-word-card")!.textContent ?? "", /no dictionary entry/);
+
+    const en = readerFixture(b, "en-US", "She went to the harbor.", ["harbor"], true);
+    await waitFor(() => en.wordButtons().length === 5, "the English tokens");
+    assert.equal(en.container.querySelector(".lh-coach-passage-reader__toggle"), null, "no pinyin switch");
+    assert.equal(en.container.querySelectorAll(".lh-coach-passage-reader__pinyin").length, 0, "no pinyin rows");
+  } finally {
+    b.cleanup();
+  }
+});
+
+test("a failed bank write never blocks the card: the reader ignores the recorded failure", async () => {
+  const paths = fixturePaths();
+  fs.mkdirSync(path.join(paths.dataDirectory, "learner.json"));
+  const b = backend(paths);
+  try {
+    const f = readerFixture(b, "zh-CN", ZH_SENTENCE, ["周末"], true);
+    await waitFor(() => f.wordButtons().length === 5, "tokens");
+    wordButton(f.container, "周末").click();
+    await waitFor(() => Boolean(f.container.querySelector(".lh-coach-word-card")), "the card despite the failed save");
+    assert.match(f.container.querySelector(".lh-coach-word-card")!.textContent ?? "", /weekend/);
+  } finally {
+    b.cleanup();
+  }
+});

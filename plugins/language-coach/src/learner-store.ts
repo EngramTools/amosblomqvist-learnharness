@@ -56,6 +56,11 @@ export type BankWord = { word: string; status: WordBankStatus; schedule?: Review
 /** One graded passage in the learner's history; later question types widen `mode`. */
 export type PassageRecord = { mode: string; score: number; at: number };
 
+export type ReaderPreferences = { showPinyin: boolean };
+/** The stored shape: `showPinyin` stays absent until the learner first touches the switch. */
+type StoredPreferences = { showPinyin?: boolean };
+type StoredFile = { locales: StoredLocales; preferences: StoredPreferences };
+
 function unreadable(): never {
   throw new Error(LEARNER_PROFILE_UNREADABLE);
 }
@@ -174,13 +179,20 @@ function storedLocales(value: unknown): StoredLocales {
   return locales;
 }
 
-function readStoredFile(directory: string): StoredLocales {
+function storedPreferences(value: unknown): StoredPreferences {
+  if (value === undefined) return {};
+  if (!isRecord(value)) unreadable();
+  if (value.showPinyin !== undefined && typeof value.showPinyin !== "boolean") unreadable();
+  return value.showPinyin === undefined ? {} : { showPinyin: value.showPinyin };
+}
+
+function readStoredFile(directory: string): StoredFile {
   const file = path.join(directory, STORE_FILE);
   let raw: string;
   try {
     raw = fs.readFileSync(file, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { locales: {}, preferences: {} };
     throw new Error(LEARNER_PROFILE_UNREADABLE, { cause: error });
   }
   let parsed: unknown;
@@ -190,17 +202,23 @@ function readStoredFile(directory: string): StoredLocales {
     throw new Error(LEARNER_PROFILE_UNREADABLE, { cause: error });
   }
   if (!isRecord(parsed) || parsed.version !== STORE_VERSION) unreadable();
-  return storedLocales(parsed.locales);
+  return { locales: storedLocales(parsed.locales), preferences: storedPreferences(parsed.preferences) };
 }
 
-function writeStoredFile(directory: string, locales: StoredLocales): void {
+function writeStoredFile(directory: string, stored: StoredFile): void {
   const file = path.join(directory, STORE_FILE);
   const temporary = path.join(directory, `.${STORE_FILE}-${randomUUID()}.tmp`);
   fs.mkdirSync(directory, { recursive: true });
+  const hasPreferences = Object.keys(stored.preferences).length > 0;
+  const record = {
+    version: STORE_VERSION,
+    locales: stored.locales,
+    ...(hasPreferences ? { preferences: stored.preferences } : {}),
+  };
   try {
     fs.writeFileSync(
       temporary,
-      JSON.stringify({ version: STORE_VERSION, locales }) + "\n",
+      JSON.stringify(record) + "\n",
       { flag: "wx", mode: 0o600 },
     );
     fs.renameSync(temporary, file);
@@ -225,10 +243,11 @@ function viewOf(locale: CoachLocale, profile: LearnerProfile): LearnerProfileVie
 
 /** The learner profile file, read on every operation so a damaged file always rejects instead of being overwritten. */
 export class LearnerStore {
-  private constructor(private readonly directory: string, private locales: StoredLocales) {}
+  private constructor(private readonly directory: string, private locales: StoredLocales, private preferences: StoredPreferences) {}
 
   static load(directory: string): LearnerStore {
-    return new LearnerStore(directory, readStoredFile(directory));
+    const stored = readStoredFile(directory);
+    return new LearnerStore(directory, stored.locales, stored.preferences);
   }
 
   read(locale: CoachLocale): LearnerProfileView {
@@ -285,6 +304,19 @@ export class LearnerStore {
     this.commit(locale, { ...stored, words: [...stored.words, { word, status: "learning" }] });
   }
 
+  /** The passage-reader preferences; `showPinyin` is true until the learner turns it off. */
+  readerPreferences(): ReaderPreferences {
+    return { showPinyin: this.preferences.showPinyin ?? true };
+  }
+
+  /** Save the passage-reader preferences in the same write pattern as every other learner.json change. */
+  saveReaderPreferences(preferences: ReaderPreferences): ReaderPreferences {
+    const next = { ...this.preferences, ...preferences };
+    writeStoredFile(this.directory, { locales: this.locales, preferences: next });
+    this.preferences = next;
+    return { showPinyin: next.showPinyin ?? true };
+  }
+
   /** Append one graded passage to the history and bank its planned headwords as `learning`, in one write. */
   recordPassage(locale: CoachLocale, passage: PassageRecord, learning: string[]): void {
     const stored = this.locales[locale] ?? { words: [], passages: [] };
@@ -297,7 +329,7 @@ export class LearnerStore {
 
   private commit(locale: CoachLocale, next: StoredLocaleProfile): void {
     const locales = { ...this.locales, [locale]: next };
-    writeStoredFile(this.directory, locales);
+    writeStoredFile(this.directory, { locales, preferences: this.preferences });
     this.locales = locales;
   }
 
