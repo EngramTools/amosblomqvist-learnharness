@@ -12,8 +12,8 @@ export const REFERENCE_OUTPUT_FORMAT = "riff-16khz-16bit-mono-pcm";
 export const MAX_REFERENCE_AUDIO_BYTES = 4 * 1024 * 1024;
 
 const AUDIO_CONTENT_TYPE = "audio/wav";
-const MISSING_KEY = "Add an Azure Speech key in Language coach settings.";
-const MISSING_REGION = "Add an Azure Speech region in Language coach settings.";
+export const MISSING_KEY = "Add an Azure Speech key in Language coach settings.";
+export const MISSING_REGION = "Add an Azure Speech region in Language coach settings.";
 
 export type ReferenceTtsRuntime = {
   /** Test-only transport override; the host always activates without it. */
@@ -47,20 +47,23 @@ export type ReferenceAudioUnavailable = { status: "unavailable"; reason: string 
 export type ReferenceAudioResult = ReferenceAudioOk | ReferenceAudioUnavailable;
 
 type AzureAudio = { status: "ok"; audio: Uint8Array };
-type AzureResult = AzureAudio | ReferenceAudioUnavailable;
-type AzureRequest = {
+export type AzureResult = AzureAudio | ReferenceAudioUnavailable;
+export type AzureRequest = {
   endpoint: string;
+  /** Defaults to the reference clip format. */
+  outputFormat?: string;
+  accept?: string;
   subscriptionKey: string;
   ssml: string;
   timeoutMs: number;
   fetch: typeof fetch;
 };
 
-function unavailable(reason: string): ReferenceAudioUnavailable {
+export function unavailable(reason: string): ReferenceAudioUnavailable {
   return { status: "unavailable", reason };
 }
 
-function endpointFor(region: string, base?: string): string {
+export function endpointFor(region: string, base?: string): string {
   return `${(base ?? `https://${region}.tts.speech.microsoft.com`).replace(/\/+$/, "")}/cognitiveservices/v1`;
 }
 
@@ -90,7 +93,7 @@ async function readAudioResponse(response: Response, timedOut: () => boolean): P
   return { status: "ok", audio };
 }
 
-async function requestAzureAudio(request: AzureRequest): Promise<AzureResult> {
+export async function requestAzureAudio(request: AzureRequest): Promise<AzureResult> {
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -103,9 +106,9 @@ async function requestAzureAudio(request: AzureRequest): Promise<AzureResult> {
       headers: {
         "Ocp-Apim-Subscription-Key": request.subscriptionKey,
         "Content-Type": "application/ssml+xml",
-        "X-Microsoft-OutputFormat": REFERENCE_OUTPUT_FORMAT,
+        "X-Microsoft-OutputFormat": request.outputFormat ?? REFERENCE_OUTPUT_FORMAT,
         "User-Agent": "learnharness-language-coach",
-        Accept: AUDIO_CONTENT_TYPE,
+        Accept: request.accept ?? AUDIO_CONTENT_TYPE,
       },
       body: request.ssml,
       signal: controller.signal,

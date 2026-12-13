@@ -10,16 +10,24 @@ import { LearnerStore, LEARNER_PROFILE_UNREADABLE } from "./learner-store.ts";
 import { checkPassage, type PassageSegmenter } from "./passage-coverage.ts";
 import {
   definition as passageDefinition,
+  PASSAGE_MODES,
   PASSAGE_RECORD_UNAVAILABLE,
   RESULT_VERSION,
   type PassageAnswer,
+  type PassageMode,
   type PassagePayload,
   type PassageResult,
 } from "./passage-contract.ts";
+import { nextPassageMode } from "./passage-mode.ts";
 import { loadVocabulary, lookupWord, type LanguageVocabulary, type Vocabulary } from "./vocab-lookup.ts";
 
 /** The backend options the passage question type reads; the rest of the backend options are irrelevant to it. */
 export type PassageQuestionOptions = { segmenter?: PassageSegmenter; now?: () => number };
+
+/** The scheduled mode: listen-first cannot play without an Azure Speech key and region, so it falls back to read-first. */
+export function scheduledPassageMode(store: LearnerStore, locale: CoachLocale, canListen: boolean): PassageMode {
+  return canListen ? nextPassageMode(store.passages(locale)) : "read-first";
+}
 
 const PASSAGE_NO_LEVEL = "The learner has no working level yet. Pose placement_check first.";
 const WORD_DATA_UNAVAILABLE = "The word data is unavailable.";
@@ -64,7 +72,7 @@ function passagePayloadProblems(payload: unknown): string[] {
   if (!Array.isArray(planned) || !planned.every(word => typeof word === "string")) problems.push("Planned words must be a list of words.");
   problems.push(...declaredNamesProblems(payload.names));
   problems.push(...questionsProblems(payload.questions));
-  if (payload.mode !== "read-first") problems.push("The passage mode must be read-first.");
+  if (!PASSAGE_MODES.includes(payload.mode as PassageMode)) problems.push("The passage mode must be read-first or listen-first.");
   return problems;
 }
 
@@ -85,6 +93,7 @@ function validatePassageQuestion(
   payload: unknown,
   vocabulary: Vocabulary,
   dataDirectory: string,
+  canListen: boolean,
   segmenter?: PassageSegmenter,
 ): string[] | undefined {
   const shapeProblems = passagePayloadProblems(payload);
@@ -97,6 +106,8 @@ function validatePassageQuestion(
   } catch {
     return [LEARNER_PROFILE_UNREADABLE];
   }
+  const scheduled = scheduledPassageMode(store, locale, canListen);
+  if (record.mode !== scheduled) return [`The next passage must be ${scheduled} (scheduled by the plugin).`];
   const workingLevel = store.read(locale).workingLevel;
   if (workingLevel === null) return [PASSAGE_NO_LEVEL];
   const language = vocabulary[locale];
@@ -137,7 +148,7 @@ function gradePassageAnswer(
   const correct = payload.questions.map((question, index) => answer.choices[index] === question.correctIndex);
   const score = correct.filter(Boolean).length / 3;
   try {
-    LearnerStore.load(dataDirectory).recordPassage(locale, { mode: "read-first", score, at: now() }, headwords);
+    LearnerStore.load(dataDirectory).recordPassage(locale, { mode: payload.mode, score, at: now() }, headwords);
   } catch {
     return { status: "unavailable", reason: PASSAGE_RECORD_UNAVAILABLE };
   }
@@ -149,12 +160,13 @@ export function passageQuestionType(
   options: PassageQuestionOptions,
   dataDirectory: string,
   directory: string,
+  canListen: () => boolean,
 ): PluginQuestionTypeDefinition {
   const vocabulary = loadVocabulary(directory);
   return {
     ...passageDefinition,
     validateQuestion: (context: PluginQuestionValidationContext<unknown>) =>
-      validatePassageQuestion(context.input.payload, vocabulary, dataDirectory, options.segmenter),
+      validatePassageQuestion(context.input.payload, vocabulary, dataDirectory, canListen(), options.segmenter),
     validateAnswer: (context: PluginQuestionAnswerValidationContext<unknown, unknown>) => validatePassageAnswer(context.answer),
     gradeAnswer: (gradingContext: PluginQuestionGradingContext<unknown, unknown>) => {
       gradingContext.signal.throwIfAborted();

@@ -1,5 +1,6 @@
 import type { CoachLocale } from "./judge-types.ts";
 import { isRecord } from "./json-record.ts";
+import { scheduledPassageMode } from "./passage-question.ts";
 import {
   LearnerStore,
   normalizeInterests,
@@ -28,7 +29,7 @@ export type LearnerProfileTool = {
   }>;
 };
 
-function profileResult(profile: LearnerProfileView) {
+function profileResult(profile: LearnerProfileView & { nextPassageMode?: string }) {
   return {
     content: [{ type: "text" as const, text: `${LEARNER_DATA_NOTICE}\n${JSON.stringify(profile, null, 2)}` }],
     details: profile,
@@ -41,7 +42,7 @@ function failureResult(error: unknown) {
   return { content: [{ type: "text" as const, text }], details: {}, isError: true };
 }
 
-export function learnerProfileTools(directory: string, language: () => CoachLocale): LearnerProfileTool[] {
+export function learnerProfileTools(directory: string, language: () => CoachLocale, canListen: () => boolean = () => false): LearnerProfileTool[] {
   return [
     {
       name: "learner_profile",
@@ -51,7 +52,9 @@ export function learnerProfileTools(directory: string, language: () => CoachLoca
       execute: async (_toolCallId, _params, signal) => {
         if (signal?.aborted) throw new Error("Learner profile lookup cancelled.");
         try {
-          return profileResult(LearnerStore.load(directory).read(language()));
+          const store = LearnerStore.load(directory);
+          const nextPassageMode = scheduledPassageMode(store, language(), canListen());
+          return profileResult({ ...store.read(language()), nextPassageMode });
         } catch (error) {
           return failureResult(error);
         }

@@ -114,3 +114,61 @@ export function mountPassageResult(container: HTMLElement, result: PassageResult
   container.append(root);
   return () => root.remove();
 }
+
+export type PassagePlayOptions = {
+  call: (operation: string, input?: unknown) => Promise<unknown>;
+  language: CoachLocale;
+  text: string;
+  /** Test seam; the browser plays a data URL through an audio element. */
+  playAudio?: (source: string) => Promise<void>;
+};
+
+function audioSource(reply: unknown): { source?: string; reason?: string } {
+  if (!isRecord(reply)) return { reason: "The passage audio could not be read." };
+  if (reply.status === "unavailable" && typeof reply.reason === "string") return { reason: reply.reason };
+  if (reply.status !== "ok" || typeof reply.audioBase64 !== "string" || typeof reply.contentType !== "string") {
+    return { reason: "The passage audio could not be read." };
+  }
+  return { source: `data:${reply.contentType};base64,${reply.audioBase64}` };
+}
+
+/** A Play button that requests the passage audio only when pressed; an unavailable reason shows beside it. */
+export function mountPassagePlay(container: HTMLElement, options: PassagePlayOptions): () => void {
+  const document = container.ownerDocument;
+  const root = document.createElement("div");
+  root.className = "lh-coach-passage-play";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "Play passage";
+  const status = document.createElement("span");
+  status.className = "lh-coach-passage-play__status";
+  status.setAttribute("role", "status");
+  let live = true;
+  const audio = document.createElement("audio");
+  const play = options.playAudio ?? (async (source: string) => {
+    audio.src = source;
+    if (typeof audio.play === "function") await audio.play();
+  });
+  button.addEventListener("click", async () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    status.textContent = "Loading passage audio…";
+    try {
+      const { source, reason } = audioSource(await options.call("get-passage-audio", { language: options.language, text: options.text }));
+      if (!live) return;
+      status.textContent = reason ?? "";
+      if (source) await play(source);
+    } catch (error) {
+      if (live) status.textContent = error instanceof Error ? error.message : "The passage audio could not be played.";
+    } finally {
+      if (live) button.disabled = false;
+    }
+  });
+  root.append(button, status);
+  container.append(root);
+  return () => {
+    live = false;
+    if (typeof audio.pause === "function") audio.pause();
+    root.remove();
+  };
+}

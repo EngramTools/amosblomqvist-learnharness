@@ -222,6 +222,11 @@ export class LearnerStore {
     return viewOf(locale, profileOf(locale, this.locales[locale]));
   }
 
+  /** The graded passages, oldest first. */
+  passages(locale: CoachLocale): PassageRecord[] {
+    return [...(this.locales[locale]?.passages ?? [])];
+  }
+
   /** The banked headwords the learner already knows. */
   knownWords(locale: CoachLocale): Set<string> {
     return new Set(this.locales[locale]?.words.filter(word => word.status === "known").map(word => word.word));

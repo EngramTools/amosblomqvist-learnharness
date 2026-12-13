@@ -302,13 +302,36 @@ segments the word list does not hold are re-split by greedy longest match agains
 list.
 
 When the learner answers, the plugin scores the three questions (`score` is correct answers
-divided by 3) and records the passage in the history as `{ "mode": "read-first", score, at }`.
-`read-first` is the mode of this question type: the learner reads the whole passage before
+divided by 3) and records the passage in the history as `{ mode, score, at }`.
+`read-first` means the learner reads the whole passage before
 answering the questions. `at` is the time the passage was graded, in milliseconds since the
 epoch. The plugin then banks each planned **headword** as `learning` — never as `known`,
 because a word needs about 10 to 12 meaningful encounters before it counts as learned. A word
 already `learning` or `known` is not duplicated or downgraded, so grading the same passage
 again adds nothing to the bank.
+
+### Listen-first mode and passage audio
+
+The plugin schedules each passage's mode; the teacher must use the `nextPassageMode` that
+`learner_profile` reports, and `graded_passage` rejects any other (`The next passage must be
+listen-first (scheduled by the plugin).`). With fewer than 6 passages in the history the modes
+alternate, starting with `listen-first`. From 6 on, each mode's mean score over its last 6
+passages is compared and the weaker mode is chosen (a tie picks the opposite of the previous
+passage's mode; a mode with no scores yet goes first). Without a saved Azure Speech key and
+region the mode is always `read-first`, because `listen-first` cannot play.
+
+A `listen-first` passage shows only a Play button; its text appears after the questions are
+answered. A `read-first` passage shows the text and offers Play after the answers. Audio is
+requested (`get-passage-audio`) only when Play is pressed, through Azure neural text-to-speech
+with the voice chosen in settings, a 30-second timeout and a 2,000-character limit. Audio is cached in
+`passage-audio` in the plugin data directory (the same bounded cache as the reference audio), so a
+repeat play of the same text and voice costs nothing; failures are never cached.
+
+**Cost.** Azure neural text-to-speech is billed at $15 per 1M characters, each Chinese character
+counts as 2, and the free tier is 0.5M characters per month. A 150-word English passage is about
+900 characters, about $0.014 per first play; a 150-character Chinese passage bills as 300
+characters, about $0.005.
+
 
 ## Development
 
