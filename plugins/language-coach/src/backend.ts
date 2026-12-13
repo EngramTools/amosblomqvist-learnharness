@@ -14,7 +14,7 @@ import { generateLessonPairs } from "./pronunciation-pairs.ts";
 import { gradeReadAloud, splitWords } from "./read-aloud-grade.ts";
 import { readAloudInstructions } from "./read-aloud-contract.ts";
 import { definition as passageDefinition, passageInstructions } from "./passage-contract.ts";
-import { mandarinSegments, type PassageSegmenter } from "./passage-coverage.ts";
+import type { PassageSegmenter } from "./passage-coverage.ts";
 import { tokenizePassageText } from "./passage-tokens.ts";
 import { synthesizePassage, PASSAGE_TTS_TIMEOUT_MS, type PassageAudioResult } from "./passage-tts.ts";
 import { passageQuestionType } from "./passage-question.ts";
@@ -401,13 +401,13 @@ function passageReaderHandlers(
       if (!Array.isArray(plannedWords) || plannedWords.some(word => typeof word !== "string")) {
         throw new Error("Expected planned words.");
       }
-      const tokens = tokenizePassageText(
-        language,
-        record.text,
-        surface => lookupWord(vocabulary, language, surface),
+      const tokens = tokenizePassageText({
+        locale: language,
+        text: record.text,
+        lookup: surface => lookupWord(vocabulary, language, surface),
         plannedWords,
-        options.segmenter ?? mandarinSegments,
-      );
+        segmenter: options.segmenter,
+      });
       return { tokens };
     }),
     ctx.handle("record-tapped-word", input => {

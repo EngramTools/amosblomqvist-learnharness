@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 import { parseHTML } from "linkedom";
 import type { PluginBackendContext } from "learnharness-plugin-api";
 import { activate } from "../src/backend.ts";
@@ -30,6 +31,10 @@ function tempFolder(prefix: string): string {
 
 type FixturePaths = { directory: string; dataDirectory: string };
 
+/** The reader's extra list words. 一会儿 carries the real HSK list's pinyin, which differs from pinyin-pro's
+ *  "yí huì er"; the real segmenter splits 不|客气, so only the greedy merge makes 不客气 one token. */
+const READER_ZH_VOCAB: Array<[string, string, number]> = [...PASSAGE_ZH_VOCAB, ["一会儿", "yíhuìr", 2], ["不客气", "bú kè qi", 1]];
+
 /** The committed fixture vocabulary written into the production loader's layout: <root>/plugin/vocab and <root>/data. */
 function fixturePaths(): FixturePaths {
   const root = tempFolder("passage-reader-");
@@ -37,7 +42,7 @@ function fixturePaths(): FixturePaths {
   const vocab = path.join(directory, "vocab");
   fs.mkdirSync(vocab, { recursive: true });
   fs.writeFileSync(path.join(vocab, "en-US.json"), JSON.stringify(PASSAGE_EN_VOCAB));
-  fs.writeFileSync(path.join(vocab, "zh-CN.json"), JSON.stringify(PASSAGE_ZH_VOCAB));
+  fs.writeFileSync(path.join(vocab, "zh-CN.json"), JSON.stringify(READER_ZH_VOCAB));
   fs.writeFileSync(path.join(vocab, "zh-CN-glosses.json"), JSON.stringify(PASSAGE_ZH_GLOSSES));
   const dataDirectory = path.join(root, "data");
   fs.mkdirSync(dataDirectory, { recursive: true });
@@ -459,4 +464,108 @@ test("a rejected preference save restores the persisted switch and row state", a
     assert.equal(toggle.checked, true);
     assert.ok(pinyinRows(f.container).every(row => !row.hidden));
   } finally { b.cleanup(); }
+});
+
+test("tokenize-passage: a list word carries the dictionary's pinyin even where pinyin-pro reads it differently", async () => {
+  const b = backend();
+  try {
+    const tokens = await tokenize(b, "zh-CN", "我等你一会儿。", []);
+    assert.deepEqual(tokens.find(token => token.text === "一会儿"), { text: "一会儿", wordLike: true, pinyin: "yíhuìr", headword: "一会儿", planned: false });
+    const f = readerFixture(b, "zh-CN", "我等你一会儿。", [], false);
+    await waitFor(() => f.wordButtons().length === 4, "the four word tokens");
+    assert.equal(wordButton(f.container, "一会儿").querySelector(".lh-coach-passage-reader__pinyin")?.textContent, "yíhuìr");
+  } finally {
+    b.cleanup();
+  }
+});
+
+test("tokenize-passage: a list word the real segmenter splits (不|客气) is one token", async () => {
+  const b = backend();
+  try {
+    assert.deepEqual(await tokenize(b, "zh-CN", "不客气。", []), [
+      { text: "不客气", wordLike: true, pinyin: "bú kè qi", headword: "不客气", planned: false },
+      { text: "。", wordLike: false, planned: false },
+    ]);
+  } finally {
+    b.cleanup();
+  }
+});
+
+test("tokenize-passage: a planned inflected form marks every form of its headword", async () => {
+  const b = backend();
+  try {
+    const tokens = await tokenize(b, "en-US", "She went home; they go too.", ["went"]);
+    assert.deepEqual(tokens.filter(token => token.planned).map(token => token.text), ["went", "go"]);
+  } finally {
+    b.cleanup();
+  }
+});
+
+test("tapping a list word in the mounted reader banks it as learning", async () => {
+  const b = backend();
+  const f = readerFixture(b, "zh-CN", ZH_SENTENCE, ["周末"], true);
+  try {
+    await waitFor(() => f.wordButtons().length === 5, "tokens");
+    wordButton(f.container, "周末").click();
+    const learnerFile = path.join(b.dataDirectory, "learner.json");
+    await waitFor(() => fs.existsSync(learnerFile)
+      && isDeepStrictEqual(readLearner(b.dataDirectory).locales["zh-CN"]?.words, [{ word: "周末", status: "learning" }]), "周末 in the zh-CN bank");
+  } finally {
+    f.signal.abort();
+    b.cleanup();
+  }
+});
+
+test("saving the pinyin preference keeps the word bank, and a bank write keeps the preference", async () => {
+  const paths = fixturePaths();
+  const enLocale = { words: [{ word: "go", status: "known" }], passages: [{ mode: "read-first", score: 2, at: 1 }] };
+  writeLearner(paths.dataDirectory, { "en-US": enLocale });
+  const b = backend(paths);
+  try {
+    await b.call("set-reader-preferences", { showPinyin: false });
+    assert.deepEqual(readLearner(paths.dataDirectory).locales, { "en-US": enLocale }, "the preference write keeps the bank and passages");
+
+    assert.deepEqual(await b.call("record-tapped-word", { language: "en-US", word: "harbor" }), { status: "saved" });
+    const stored = readLearner(paths.dataDirectory);
+    assert.deepEqual(stored.locales["en-US"].words, [...enLocale.words, { word: "harbor", status: "learning" }]);
+    assert.deepEqual(stored.preferences, { showPinyin: false }, "the bank write keeps the preference");
+  } finally {
+    b.cleanup();
+  }
+  const again = backend(paths);
+  try {
+    assert.deepEqual(await again.call("get-reader-preferences"), { showPinyin: false });
+  } finally {
+    again.cleanup();
+  }
+});
+
+test("a learner.json whose preferences are malformed is unreadable", async () => {
+  for (const preferences of ["hide", { showPinyin: "no" }]) {
+    const paths = fixturePaths();
+    fs.writeFileSync(path.join(paths.dataDirectory, "learner.json"), JSON.stringify({ version: 1, locales: {}, preferences }));
+    const b = backend(paths);
+    try {
+      await assert.rejects(b.call("get-reader-preferences"), /The learner profile could not be read\./, JSON.stringify(preferences));
+    } finally {
+      b.cleanup();
+    }
+  }
+});
+
+test("a second tap on the same word closes its card", async () => {
+  const b = backend();
+  const f = readerFixture(b, "zh-CN", ZH_SENTENCE, ["周末"], true);
+  try {
+    await waitFor(() => f.wordButtons().length === 5, "tokens");
+    const weekend = wordButton(f.container, "周末");
+    weekend.click();
+    await waitFor(() => Boolean(f.container.querySelector(".lh-coach-passage-reader__word-card")), "the card");
+    weekend.click();
+    assert.equal(f.container.querySelectorAll(".lh-coach-passage-reader__word-card").length, 0, "the card is closed");
+    assert.equal(weekend.getAttribute("aria-expanded"), "false");
+  } finally {
+    f.signal.abort();
+    b.cleanup();
+  }
 });
