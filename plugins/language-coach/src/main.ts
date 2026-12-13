@@ -8,6 +8,7 @@ import { QUESTION_TYPE_ID, type ReadAloudAnswer, type ReadAloudPayload } from ".
 import { CONTRACT_VERSION as LESSON_CONTRACT_VERSION, QUESTION_TYPE_ID as LESSON_TYPE_ID, type PronunciationLessonAnswer, type PronunciationLessonPayload } from "./pronunciation-lesson-contract.ts";
 import { QUESTION_TYPE_ID as PASSAGE_TYPE_ID, type PassageAnswer, type PassagePayload, type PassageResult } from "./passage-contract.ts";
 import { mountPassageQuestions, mountPassageResult, mountPassagePlay, mountPassageText, passageChoicesOf } from "./passage-flow-view.ts";
+import { mountPassageSpeakingOffer } from "./passage-speaking-view.ts";
 import { mountLanguageCoachSettings } from "./settings-view.ts";
 import { spokenReviewRenderer } from "./spoken-review-renderer.ts";
 import { wordReviewRenderer } from "./word-review-renderer.ts";
@@ -104,7 +105,10 @@ export function activate(ctx: PluginFrontendContext, options: LanguageCoachFront
           signal: props.signal,
         });
         const disposePlay = mountPassagePlay(container, { call: ctx.call, language: payload.language, text: payload.text, playAudio: options.playAudio });
-        const dispose = () => { disposePlay(); disposeText(); disposeResult(); };
+        const disposeSpeaking = result.status === "ok"
+          ? mountPassageSpeakingOffer(container, { call: ctx.call, locale: payload.language, plannedWords: result.plannedWords, signal: props.signal })
+          : () => {};
+        const dispose = () => { disposeSpeaking(); disposePlay(); disposeText(); disposeResult(); };
         const remove = () => {
           dispose();
           container.querySelector(".lh-coach-passage-result")?.remove();

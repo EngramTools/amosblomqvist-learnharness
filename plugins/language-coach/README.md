@@ -58,7 +58,10 @@ plugins**).
 - **Azure Speech region** — the Azure region hosting that resource (for example `westus` or
   `eastus`). Recorded clips are sent to Azure for assessment when the target is `en-US`, or
   when the target is `zh-CN` and no TonePerfect key is saved. Reference audio is always sent
-  to Azure, so it needs the region in either target language.
+  to Azure, so it needs the region in either target language. The free-sentence clip in the
+  passage speaking step is sent to Azure regardless of a saved TonePerfect key, because
+  TonePerfect cannot assess unscripted speech; the single words in that step follow the usual
+  routing.
 - **TonePerfect key** — optional; stored like the Azure key. When it is set and the target
   language is `zh-CN`, Mandarin assessment uses TonePerfect instead of Azure. TonePerfect
   covers the assessment only: `zh-CN` reference audio is still synthesized by Azure, so the

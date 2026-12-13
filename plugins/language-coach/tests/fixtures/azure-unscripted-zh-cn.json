@@ -1,0 +1,179 @@
+{
+ "RecognitionStatus": "Success",
+ "Offset": 400000,
+ "Duration": 24700000,
+ "DisplayText": "我周末和朋友一起去公园。",
+ "SNR": 9.239906,
+ "NBest": [
+  {
+   "Confidence": 0.9262671,
+   "Lexical": "我 周末 和朋友 一起去 公园",
+   "ITN": "我 周末 和朋友 一起去 公园",
+   "MaskedITN": "我周末和朋友一起去公园",
+   "Display": "我周末和朋友一起去公园。",
+   "AccuracyScore": 99.0,
+   "FluencyScore": 100.0,
+   "CompletenessScore": 100.0,
+   "PronScore": 99.4,
+   "Words": [
+    {
+     "Word": "我",
+     "Offset": 400000,
+     "Duration": 1700000,
+     "Confidence": 0.0,
+     "AccuracyScore": 97.0,
+     "ErrorType": "None",
+     "Syllables": [
+      {
+       "Syllable": "",
+       "Grapheme": "我",
+       "Offset": 400000,
+       "Duration": 1700000,
+       "AccuracyScore": 73.0
+      }
+     ],
+     "Phonemes": [
+      {
+       "Phoneme": "wo 3",
+       "Offset": 400000,
+       "Duration": 1700000,
+       "AccuracyScore": 73.0
+      }
+     ]
+    },
+    {
+     "Word": "周末",
+     "Offset": 2200000,
+     "Duration": 3900000,
+     "Confidence": 0.0,
+     "AccuracyScore": 100.0,
+     "ErrorType": "None",
+     "Syllables": [
+      {
+       "Syllable": "",
+       "Grapheme": "周",
+       "Offset": 2200000,
+       "Duration": 2000000,
+       "AccuracyScore": 100.0
+      },
+      {
+       "Syllable": "",
+       "Grapheme": "末",
+       "Offset": 4300000,
+       "Duration": 1800000,
+       "AccuracyScore": 100.0
+      }
+     ],
+     "Phonemes": [
+      {
+       "Phoneme": "zhou 1",
+       "Offset": 2200000,
+       "Duration": 2000000,
+       "AccuracyScore": 100.0
+      },
+      {
+       "Phoneme": "mo 4",
+       "Offset": 4300000,
+       "Duration": 1800000,
+       "AccuracyScore": 100.0
+      }
+     ]
+    },
+    {
+     "Word": "和朋友",
+     "Offset": 6200000,
+     "Duration": 6300000,
+     "Confidence": 0.0,
+     "AccuracyScore": 97.0,
+     "ErrorType": "None",
+     "Phonemes": [
+      {
+       "Phoneme": "he 2",
+       "Offset": 6200000,
+       "Duration": 2300000,
+       "AccuracyScore": 100.0
+      },
+      {
+       "Phoneme": "peng 2",
+       "Offset": 8600000,
+       "Duration": 1900000,
+       "AccuracyScore": 100.0
+      },
+      {
+       "Phoneme": "you 3",
+       "Offset": 10600000,
+       "Duration": 1900000,
+       "AccuracyScore": 96.0
+      }
+     ]
+    },
+    {
+     "Word": "一起去",
+     "Offset": 12600000,
+     "Duration": 7100000,
+     "Confidence": 0.0,
+     "AccuracyScore": 100.0,
+     "ErrorType": "None",
+     "Phonemes": [
+      {
+       "Phoneme": "yi 4",
+       "Offset": 12600000,
+       "Duration": 1900000,
+       "AccuracyScore": 100.0
+      },
+      {
+       "Phoneme": "qi 3",
+       "Offset": 14600000,
+       "Duration": 2500000,
+       "AccuracyScore": 100.0
+      },
+      {
+       "Phoneme": "qu 4",
+       "Offset": 17200000,
+       "Duration": 2500000,
+       "AccuracyScore": 100.0
+      }
+     ]
+    },
+    {
+     "Word": "公园",
+     "Offset": 19800000,
+     "Duration": 5300000,
+     "Confidence": 0.0,
+     "AccuracyScore": 100.0,
+     "ErrorType": "None",
+     "Syllables": [
+      {
+       "Syllable": "",
+       "Grapheme": "公",
+       "Offset": 19800000,
+       "Duration": 1900000,
+       "AccuracyScore": 100.0
+      },
+      {
+       "Syllable": "",
+       "Grapheme": "园",
+       "Offset": 21800000,
+       "Duration": 3300000,
+       "AccuracyScore": 100.0
+      }
+     ],
+     "Phonemes": [
+      {
+       "Phoneme": "gong 1",
+       "Offset": 19800000,
+       "Duration": 1900000,
+       "AccuracyScore": 100.0
+      },
+      {
+       "Phoneme": "yuan 2",
+       "Offset": 21800000,
+       "Duration": 3300000,
+       "AccuracyScore": 100.0
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
