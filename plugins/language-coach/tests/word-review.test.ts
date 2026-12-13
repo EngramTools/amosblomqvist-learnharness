@@ -237,6 +237,7 @@ test("validateProblem rejects a word with no gloss or too few same-band peers", 
   assert.deepEqual(validate(meaning("glossless")), ["This word has no meaning options to review yet."], "a word with no gloss is rejected");
   assert.deepEqual(validate(meaning("lonely")), ["This word has no meaning options to review yet."], "a word with too few same-band peers is rejected");
   assert.equal(validate(say("lonely")), undefined, "saying the word needs no same-band peers");
+  assert.deepEqual(validate(say("glossless")), ["This word has no meaning options to review yet."], "say-word shows the meaning, so a word with no gloss waits in every direction");
   backend.cleanup();
 });
 
@@ -536,19 +537,35 @@ test("an unreadable replay history refuses to rate instead of counting as empty"
   backend.cleanup();
 });
 
-test("the replay history keeps the newest 20 graded submissions per word", async () => {
+test("a submission replayed after more than 20 later reviews still does not rate the word; a known word's history is dropped", async () => {
   let now = START;
   const backend = wordReviewFixture({ now: () => now });
   writeLearner(backend.dataDirectory, "en-US", [{ word: "think", status: "learning" }]);
   const { correctIndex } = await backend.call("word-review-options", { language: "en-US", headword: "think" }) as { correctIndex: number };
+  const wrong = { choice: (correctIndex + 1) % 4 };
   for (let attempt = 0; attempt < 25; attempt += 1) {
-    const result = await processAttempt(backend, meaning("think"), { choice: (correctIndex + 1) % 4 }, `attempt-${attempt}`);
+    const result = await processAttempt(backend, meaning("think"), wrong, `attempt-${attempt}`);
     assert.equal(result.review.rating, "Again");
     now = result.review.due!;
   }
-  const history = JSON.parse(fs.readFileSync(path.join(backend.dataDirectory, "word-review-replays.json"), "utf8")) as Record<string, string[]>;
-  assert.equal(history["en-US think"]?.length, 20);
-  const replay = await processAttempt(backend, meaning("think"), { choice: (correctIndex + 1) % 4 }, "attempt-24");
-  assert.equal(replay.review.rating, null, "the newest attempt is still remembered");
+  const replay = await processAttempt(backend, meaning("think"), wrong, "attempt-0");
+  assert.equal(replay.review.rating, null, "the first submission, 25 reviews old, is still remembered");
+  assert.equal(LearnerStore.load(backend.dataDirectory).bankWord("en-US", "think")?.schedule?.reps, 25);
+
+  const historyFile = path.join(backend.dataDirectory, "word-review-replays.json");
+  writeLearner(backend.dataDirectory, "en-US", [{ word: "think", status: "learning", schedule: scheduleGoodTo(21) }]);
+  const known = await processAttempt(backend, meaning("think"), { choice: correctIndex }, "becomes-known");
+  assert.equal(known.review.rating, "Good");
+  assert.equal(LearnerStore.load(backend.dataDirectory).bankWord("en-US", "think")?.status, "known");
+  assert.deepEqual(JSON.parse(fs.readFileSync(historyFile, "utf8")), {}, "a known word is never rated again, so its history is dropped");
+  backend.cleanup();
+});
+
+test("one activation parses each word list once and shares it", t => {
+  const reads = t.mock.method(fs, "readFileSync");
+  const backend = wordReviewFixture({ now: () => START });
+  const listReads = (file: string) => reads.mock.calls.filter(call => String(call.arguments[0]).endsWith(path.join("vocab", file))).length;
+  assert.equal(listReads("en-US.json"), 1);
+  assert.equal(listReads("zh-CN.json"), 1);
   backend.cleanup();
 });

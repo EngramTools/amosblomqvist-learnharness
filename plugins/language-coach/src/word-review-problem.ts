@@ -37,8 +37,6 @@ const REPLAY_UNREADABLE = "The word review history is unreadable.";
 const DISTRACTOR_COUNT = 3;
 /** The file that remembers the graded submissions for each word. */
 const REPLAY_FILE = "word-review-replays.json";
-/** Graded submissions remembered per word; older ones are long past the due-date guard. */
-const REPLAY_LIMIT = 20;
 
 /** A banked word is due when it has never been scheduled or its schedule is past due. */
 function wordDue(entry: BankWord, now: number): boolean {
@@ -73,10 +71,12 @@ function readReplayIdentities(dataDirectory: string): ReplayIdentities {
   return Object.fromEntries(Object.entries(value).map(([key, identities]) => [key, replayIdentityList(identities)]));
 }
 
-/** Remember a graded submission (the newest REPLAY_LIMIT per word), written atomically like the learner store. */
-function writeReplayIdentity(dataDirectory: string, key: string, identity: string): void {
+/** Remember every graded submission of a learning word, so no replay rates it twice however old; a word that became
+ *  known is never rated again, so its entry is dropped. Written atomically like the learner store. */
+function writeReplayIdentity(dataDirectory: string, key: string, identity: string, known: boolean): void {
   const identities = readReplayIdentities(dataDirectory);
-  identities[key] = [...(identities[key] ?? []), identity].slice(-REPLAY_LIMIT);
+  if (known) delete identities[key];
+  else identities[key] = [...(identities[key] ?? []), identity];
   const file = path.join(dataDirectory, REPLAY_FILE);
   const temporary = path.join(dataDirectory, `.${REPLAY_FILE}-${randomUUID()}.tmp`);
   try {
@@ -282,7 +282,7 @@ function rateAndObserve(attempt: Attempt, verdict: Verdict, deps: WordReviewProb
     return { ...verdictFields(verdict), review: { word: headword, rating: null, due: entry.schedule?.due ?? null } };
   }
   const updated = store.rateWord(language, headword, verdict.rating, deps.now());
-  writeReplayIdentity(deps.dataDirectory, key, identity);
+  writeReplayIdentity(deps.dataDirectory, key, identity, updated.status === "known");
   return { ...verdictFields(verdict), review: { word: headword, rating: reviewRatingLabel(verdict.rating), due: updated.schedule!.due } };
 }
 

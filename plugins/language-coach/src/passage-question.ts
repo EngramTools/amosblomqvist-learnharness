@@ -19,7 +19,7 @@ import {
   type PassageResult,
 } from "./passage-contract.ts";
 import { nextPassageMode } from "./passage-mode.ts";
-import { loadVocabulary, lookupWord, type LanguageVocabulary, type Vocabulary } from "./vocab-lookup.ts";
+import { lookupWord, type LanguageVocabulary, type Vocabulary } from "./vocab-lookup.ts";
 
 /** The backend options the passage question type reads; the rest of the backend options are irrelevant to it. */
 export type PassageQuestionOptions = { segmenter?: PassageSegmenter; now?: () => number };
@@ -161,10 +161,9 @@ function gradePassageAnswer(
 export function passageQuestionType(
   options: PassageQuestionOptions,
   dataDirectory: string,
-  directory: string,
+  vocabulary: Vocabulary,
   canListen: () => boolean,
 ): PluginQuestionTypeDefinition {
-  const vocabulary = loadVocabulary(directory);
   return {
     ...passageDefinition,
     validateQuestion: (context: PluginQuestionValidationContext<unknown>) =>
