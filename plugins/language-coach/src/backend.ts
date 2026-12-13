@@ -64,6 +64,9 @@ export type LanguageCoachBackendOptions = {
 /** Azure assesses at most 30 s of speech, so a longer reference text can never be read in one clip. */
 const REFERENCE_TEXT_MAX_LENGTH = 500;
 
+/** The teacher gets this line with the passage instructions; the practice agent poses questions too, so it needs the line as well. */
+const PRACTICE_PASSAGE_MODE_INSTRUCTION = "Use the mode that learner_profile reports as nextPassageMode and ask for nothing else: the plugin schedules it and rejects any other mode.";
+
 function readText(input: unknown, field: "referenceText" | "text"): string {
   if (!isRecord(input) || typeof input[field] !== "string") throw new Error("Expected reference text.");
   const text = input[field].trim();
@@ -432,6 +435,7 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
     disposers.push(ctx.registerQuestionType(pronunciationLessonDefinition));
     disposers.push(ctx.registerQuestionType(passageQuestionType(options, ctx.dataDirectory, ctx.directory, canListen)));
     disposers.push(ctx.registerInstructions({ agents: ["teacher", "practice"], text: LEARNER_PROFILE_INSTRUCTIONS }));
+    disposers.push(ctx.registerInstructions({ agents: ["practice"], text: PRACTICE_PASSAGE_MODE_INSTRUCTION }));
     disposers.push(ctx.registerTools({
       agents: ["teacher", "practice"],
       create: () => learnerProfileTools(ctx.dataDirectory, () => coachProfile(settings).targetLanguage, canListen),

@@ -312,9 +312,12 @@ again adds nothing to the bank.
 
 ### Listen-first mode and passage audio
 
-The plugin schedules each passage's mode; the teacher must use the `nextPassageMode` that
-`learner_profile` reports, and `graded_passage` rejects any other (`The next passage must be
-listen-first (scheduled by the plugin).`). With fewer than 6 passages in the history the modes
+The plugin schedules each passage's mode. The **teacher agent** — the agent the host runs
+under the `teacher` role, with this plugin's teacher instructions — must use the
+`nextPassageMode` that `learner_profile` reports, and the **practice agent** receives the same
+instruction. `graded_passage` rejects any other mode (the general form is `The next passage
+must be <mode> (scheduled by the plugin).`, for example `The next passage must be listen-first
+(scheduled by the plugin).`). With fewer than 6 passages in the history the modes
 alternate, starting with `listen-first`. From 6 on, each mode's mean score over its last 6
 passages is compared and the weaker mode is chosen (a tie picks the opposite of the previous
 passage's mode; a mode with no scores yet goes first). Without a saved Azure Speech key and
