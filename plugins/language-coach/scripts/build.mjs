@@ -35,10 +35,14 @@ export async function runBuild({
   fs.mkdirSync(output, { recursive: true });
   const common = { bundle: true, target: "es2022", minify: true, legalComments: "eof", logLevel: "warning", absWorkingDir: root };
   await build({ ...common, entryPoints: { main: "src/main.ts" }, outdir: output, format: "esm", platform: "browser", splitting: true, chunkNames: "assets/[name]-[hash]" });
-  await build({ ...common, entryPoints: ["src/backend.ts"], outfile: path.join(output, "backend.cjs"), format: "cjs", platform: "node" });
+  // The backend bundle is CommonJS: `import.meta.url` becomes the bundle's own file name, so the plugin finds the
+  // dictionary file the build ships next to it.
+  await build({ ...common, entryPoints: ["src/backend.ts"], outfile: path.join(output, "backend.cjs"), format: "cjs", platform: "node", define: { "import.meta.url": "__filename" } });
   for (const [from, to] of [["manifest.json", "manifest.json"], ["src/styles.css", "styles.css"], ["README.md", "README.md"], ["LICENSE", "LICENSE"], ["FSRS-LICENSE.txt", "FSRS-LICENSE.txt"]]) {
     fs.copyFileSync(path.join(root, from), path.join(output, to));
   }
+  // The passage checker loads the `modern` segmentation dictionary at runtime, so the release ships it next to the bundle.
+  fs.copyFileSync(path.join(root, "node_modules", "@pinyin-pro", "data", "json", "modern.json"), path.join(output, "modern.json"));
   fs.rmSync(path.join(output, "vocab"), { recursive: true, force: true });
   fs.renameSync(staging, path.join(output, "vocab"));
   console.log(`Built ${output}`);

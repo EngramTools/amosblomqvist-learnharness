@@ -1,5 +1,8 @@
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { addDict, removeDict, segment, OutputFormat } from "pinyin-pro";
-import modern from "@pinyin-pro/data/modern";
 import type { CoachLocale } from "./judge-types.ts";
 import type { WordLookup } from "./vocab-lookup.ts";
 
@@ -18,6 +21,8 @@ export type PassageCheckInput = {
   workingLevel: number;
   /** Overrides the real pinyin-pro + modern-dictionary segmenter (tests only). */
   segmenter?: PassageSegmenter;
+  /** Overrides the `modern` dictionary loader (tests only); a failed load is the Mandarin-unavailable problem. */
+  dictionaryLoader?: () => unknown;
 };
 
 export type PassageCheckResult = { accepted: true } | { accepted: false; problems: string[] };
@@ -36,11 +41,33 @@ const PASSAGE_DICTIONARY = "lh-passage";
 /** The HSK list's longest headword is 4 characters (不好意思); merging stops well past it so a long run stays cheap. */
 const MAX_MERGED_WORD_LENGTH = 8;
 
-/** Runs `use` with the pinned `modern` dictionary installed under its own name, and removes it in `finally`:
+/** The `modern` segmentation dictionary: `{ word: [pinyin, rate, property] }`, the shape pinyin-pro's `addDict` takes. */
+type ModernDictionary = Record<string, [string, number, string]>;
+
+/** This module's directory: the bundle's directory in a build, the source directory in a checkout. */
+const moduleDirectory = typeof __dirname === "string" ? __dirname : path.dirname(fileURLToPath(import.meta.url));
+
+/** Where the dictionary file is: the copy the build ships next to the bundle, else the package's own file. */
+function dictionaryFile(): string {
+  const shipped = path.join(moduleDirectory, "modern.json");
+  if (existsSync(shipped)) return shipped;
+  return createRequire(path.join(moduleDirectory, "dictionary.js")).resolve("@pinyin-pro/data/modern.json");
+}
+
+let cachedDictionary: ModernDictionary | undefined;
+
+/** The dictionary, read on first use. It is loaded lazily, so a missing or unreadable dictionary cannot keep the
+ *  plugin from starting: the zh-CN check reports the Mandarin word data as unavailable instead. */
+function loadModernDictionary(): ModernDictionary {
+  if (!cachedDictionary) cachedDictionary = JSON.parse(readFileSync(dictionaryFile(), "utf8")) as ModernDictionary;
+  return cachedDictionary;
+}
+
+/** Runs `use` with the `modern` dictionary installed under its own name, and removes it in `finally`:
  *  pinyin-pro's dictionaries are process-wide, and `modern` left installed would change every later `pinyin()`
  *  reading (read-aloud grading, drill hints, reference audio). Installing it costs about 35-40 ms per call. */
-function withPassageDictionary<T>(use: () => T): T {
-  addDict(modern, PASSAGE_DICTIONARY);
+function withPassageDictionary<T>(dictionary: ModernDictionary, use: () => T): T {
+  addDict(dictionary, PASSAGE_DICTIONARY);
   try {
     return use();
   } finally {
@@ -50,8 +77,9 @@ function withPassageDictionary<T>(use: () => T): T {
 
 /** The real zh-CN segmenter: pinyin-pro with the pinned `modern` dictionary from `@pinyin-pro/data`.
  *  `nonZh: "consecutive"` keeps Latin words and digit runs whole, so each is one token (unknown / known). */
-export function mandarinSegments(text: string): string[] {
-  return withPassageDictionary(() => segment(text, { format: OutputFormat.AllArray, nonZh: "consecutive" }))
+export function mandarinSegments(text: string, dictionaryLoader: () => unknown = loadModernDictionary): string[] {
+  return withPassageDictionary(dictionaryLoader() as ModernDictionary, () =>
+    segment(text, { format: OutputFormat.AllArray, nonZh: "consecutive" }))
     .map(chars => chars.map(item => item.origin).join(""));
 }
 
@@ -93,11 +121,12 @@ function maskSpans(text: string, spans: Array<[number, number]>): string {
   return masked;
 }
 
-/** Longest name first, so a shorter declared name never matches inside a longer one; each occurrence is one known token. */
+/** Longest name first, so a shorter declared name never matches inside a longer one; each occurrence is one known token.
+ *  A name listed twice is one name: matching it a second time would find nothing and report it as absent. */
 function matchDeclaredNames(locale: CoachLocale, text: string, names: string[]): { matches: NameMatch[]; masked: string } {
   const matches: NameMatch[] = [];
   let masked = text;
-  for (const name of [...names].sort((a, b) => b.length - a.length)) {
+  for (const name of [...new Set(names)].sort((a, b) => b.length - a.length)) {
     // A blank name would match zero-width everywhere (and never advance in zh-CN), so it matches nothing.
     const spans = !name.trim() ? [] : locale === "en-US" ? matchEnglishName(masked, name) : matchChineseName(masked, name);
     matches.push({ name, occurrences: spans.length });
@@ -191,7 +220,7 @@ function longestSegmentRunWord(segments: string[], start: number, lookup: Passag
 function tokenizeMandarin(masked: string, input: PassageCheckInput): PassageToken[] | "unavailable" {
   let segments: string[];
   try {
-    segments = (input.segmenter ?? mandarinSegments)(masked);
+    segments = input.segmenter ? input.segmenter(masked) : mandarinSegments(masked, input.dictionaryLoader);
   } catch {
     return "unavailable";
   }
@@ -211,7 +240,7 @@ function tokenizeMandarin(masked: string, input: PassageCheckInput): PassageToke
 
 function declaredNameProblems(names: string[], matches: NameMatch[], lookup: PassageCheckInput["lookup"], workingLevel: number): string[] {
   const occurrencesOf = new Map(matches.map(match => [match.name, match.occurrences]));
-  return [...names]
+  return [...new Set(names)]
     .sort()
     .flatMap(name => {
       if (occurrencesOf.get(name) === 0) return [`Declared name "${name}" does not appear in the text.`];
@@ -351,7 +380,8 @@ export function checkPassage(input: PassageCheckInput): PassageCheckResult {
   const plan = plannedWordProblems(plannedWords, wordTokens, lookup, known, workingLevel);
   const problems = [
     ...declaredNameProblems(names, matches, lookup, workingLevel),
-    ...lengthProblem(locale, text, wordTokens.length),
+    // A declared name is masked out of the tokens, but it is still a word of the passage.
+    ...lengthProblem(locale, text, wordTokens.length + nameTokens),
     ...plan.problems,
     ...unknownListWordProblems(wordTokens, known, workingLevel, plan.plannedHeadwords),
     ...coverageProblem(tokens, nameTokens, known, plan.plannedHeadwords),

@@ -244,6 +244,20 @@ test("en-US length: 119 and 201 word tokens reject while 120 and 200 pass, and d
   }
 });
 
+test("en-US length counts a declared name as one word: 119 words with a name reject, 120 pass", async () => {
+  const backend = passageBackend();
+  try {
+    await setEnLevel(backend, 2);
+    // 112 fillers + 6 planned occurrences + the name: the name is masked out of the tokens, but it is still a word.
+    const short = payload({ text: enText(112, PLANNED_3, ["Ana"]), plannedWords: ["ferry", "harbor", "cargo"], names: ["Ana"] });
+    assert.ok((await validated(backend, short)).includes("Text has 119 words, needs 120 to 200."));
+    const exact = payload({ text: enText(113, PLANNED_3, ["Ana"]), plannedWords: ["ferry", "harbor", "cargo"], names: ["Ana"] });
+    assert.equal(backend.passage.validateQuestion!(validateContext(exact)), undefined);
+  } finally {
+    backend.cleanup();
+  }
+});
+
 test("zh-CN length: 99 and 201 Han characters reject and 100 and 200 pass; punctuation, digits and Latin do not count", async () => {
   const backend = passageBackend();
   try {
@@ -387,6 +401,17 @@ test("a name that is absent from the text rejects with the exact message", async
   }
 });
 
+test("a name listed twice is one name: the passage is checked once and the name is not reported as absent", async () => {
+  const backend = passageBackend();
+  try {
+    await setEnLevel(backend, 2);
+    const input = payload({ text: enText(114, PLANNED_3, ["Ana"]), plannedWords: ["ferry", "harbor", "cargo"], names: ["Ana", "Ana"] });
+    assert.equal(backend.passage.validateQuestion!(validateContext(input)), undefined);
+  } finally {
+    backend.cleanup();
+  }
+});
+
 test("a name that is a list word at or above the working band rejects", async () => {
   const backend = passageBackend();
   try {
@@ -525,6 +550,35 @@ test("a segmenter that throws rejects with the single Mandarin unavailable probl
   } finally {
     backend.cleanup();
   }
+});
+
+test("a dictionary that cannot be loaded rejects with the single Mandarin unavailable problem", () => {
+  const { directory } = passageFixture();
+  const vocabulary = loadVocabulary(directory);
+  const failing = () => { throw new Error("Cannot find package '@pinyin-pro/data/modern'"); };
+  const zh = checkPassage({
+    locale: "zh-CN",
+    text: "水水周末",
+    plannedWords: [],
+    names: [],
+    known: new Set(["水"]),
+    lookup: surface => lookupWord(vocabulary, "zh-CN", surface),
+    workingLevel: 3,
+    dictionaryLoader: failing,
+  });
+  assert.deepEqual(zh, { accepted: false, problems: ["Mandarin word data is unavailable"] });
+  // The dictionary is only needed for zh-CN, so an en-US passage is checked without loading it.
+  const en = checkPassage({
+    locale: "en-US",
+    text: "water water",
+    plannedWords: [],
+    names: [],
+    known: new Set(["water"]),
+    lookup: surface => lookupWord(vocabulary, "en-US", surface),
+    workingLevel: 2,
+    dictionaryLoader: failing,
+  });
+  assert.deepEqual(en, { accepted: false, problems: ["Text has 2 words, needs 120 to 200.", "Plan 3 to 5 new words, got 0."] });
 });
 
 test("structural edge cases each name their problem", async () => {

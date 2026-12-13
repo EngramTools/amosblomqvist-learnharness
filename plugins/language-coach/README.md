@@ -148,10 +148,16 @@ code.
   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
   DEALINGS IN THE SOFTWARE.
 
-- **@pinyin-pro/data** — ISC License, from [chinese-data/pinyin-pro-data](https://github.com/chinese-data/pinyin-pro-data);
-  the package ships no copyright line and declares `"license": "ISC"`. Only the `modern`
-  segmentation dictionary entry (about 2 MB of the 55 MB unpacked package) is bundled, for the
-  graded-passage coverage check.
+- **@pinyin-pro/data** — ISC License, from [chinese-data/pinyin-pro-data](https://github.com/chinese-data/pinyin-pro-data).
+  The published package declares `"license": "ISC"` in its `package.json` and ships neither a `LICENSE` file
+  nor a copyright line of its own; the upstream repository's `LICENSE` file is MIT and names the same holder,
+  `Copyright (c) 2024 Chinese-Data`. That copyright line is reproduced below with the ISC permission notice,
+  so the notice the licence requires travels with every copy of the bundled dictionary: the build copies this
+  README into `language-coach/dist/README.md` and the release zip packages the whole `dist/` tree. Only the
+  `modern` segmentation dictionary (about 2 MB of the 55 MB unpacked package) is bundled, as
+  `dist/modern.json`, which the plugin loads the first time it checks a `zh-CN` passage.
+
+  Copyright (c) 2024 Chinese-Data
 
   Permission to use, copy, modify, and/or distribute this software for any purpose with or
   without fee is hereby granted, provided that the above copyright notice and this
@@ -260,19 +266,26 @@ graded-passage history.
 ## Graded passage
 
 The teacher agent can pose a **graded passage** with the `graded_passage` tool: a short
-reading text written at the learner's working level from their interests, plus exactly three
-comprehension questions with four options each. The passage introduces 3 to 5 planned words
-that the word list places at or above the learner's band, and each planned word appears at
-least twice in the text. Before posing it, the plugin checks the passage against the word
-list:
+reading text pitched at the learner's working band and written from their interests, plus
+exactly three comprehension questions with four options each. The passage introduces 3 to 5
+planned words that the word list places at or above that band, and each planned word appears
+at least twice in the text.
 
-- **Length**: 120 to 200 words for `en-US` (digit runs do not count), or 100 to 200 Han
-  characters for `zh-CN` (punctuation, digits and Latin letters do not count).
+Two terms carry the whole section. The **word list** is the vocabulary bundled for the target
+language — the HSK list for `zh-CN` and the CEFR-J list for `en-US` (see
+[Data and licence attributions](#data-and-licence-attributions)) — and the **working band**
+is the learner's working level from the [Learning profile](#learning-profile), one step on
+that language's proficiency scale. Before posing it, the plugin checks the passage against
+the word list:
+
+- **Length**: 120 to 200 words for `en-US` (digit runs do not count, and each declared name
+  counts as one word), or 100 to 200 Han characters for `zh-CN` (punctuation, digits and
+  Latin letters do not count).
 - **Coverage**: at least 95% of the passage's tokens must be known to the learner. Every
-  list word below the working band, the bank's `known` words (minus its `learning` words),
-  declared proper names and numbers count as known; planned-word occurrences are exempt
-  from the count. Declared names are matched before segmentation: up to 4 names, exact in
-  `en-US` (case-sensitive, `Ana's` matches `Ana`), plain substrings in `zh-CN`.
+  word list word below the working band, the bank's `known` words (minus its `learning`
+  words), declared proper names and numbers count as known; planned-word occurrences are
+  exempt from the count. Declared names are matched before segmentation: up to 4 names, exact
+  in `en-US` (case-sensitive, `Ana's` matches `Ana`), plain substrings in `zh-CN`.
 - **Planned words**: 3 to 5, mapped to their headwords (so `ferries` is `ferry`), no
   duplicates after mapping, each at or above the working band, none already `known`.
 
@@ -280,14 +293,17 @@ When a passage fails the check, `graded_passage` rejects with one problem per li
 exactly what to fix (for example `Coverage is 92%, needs 95%.` with the unknown tokens);
 the teacher agent corrects the listed offenders and calls the tool again. `zh-CN` passages
 are segmented with pinyin-pro and the pinned `modern` dictionary from `@pinyin-pro/data`;
-segments the HSK list does not hold are re-split by greedy longest match against the list.
+segments the word list does not hold are re-split by greedy longest match against the word
+list.
 
 When the learner answers, the plugin scores the three questions (`score` is correct answers
-divided by 3), records the passage in the history as `{ "mode": "read-first", score, at }`,
-and banks each planned **headword** as `learning` — never as `known`, because a word needs
-about 10 to 12 meaningful encounters before it counts as learned. A word already `learning`
-or `known` is not duplicated or downgraded, so grading the same passage again adds nothing
-to the bank.
+divided by 3) and records the passage in the history as `{ "mode": "read-first", score, at }`.
+`read-first` is the mode of this question type: the learner reads the whole passage before
+answering the questions. `at` is the time the passage was graded, in milliseconds since the
+epoch. The plugin then banks each planned **headword** as `learning` — never as `known`,
+because a word needs about 10 to 12 meaningful encounters before it counts as learned. A word
+already `learning` or `known` is not duplicated or downgraded, so grading the same passage
+again adds nothing to the bank.
 
 ## Development
 
@@ -314,9 +330,9 @@ node ../../scripts/package-language-coach.mjs --output /tmp
 app, so typecheck and the tests run against the current `learnharness-plugin-api`
 contract. It only needs re-running when that contract changes. The committed
 `plugins/language-coach/package-lock.json` pins the dependency versions that `npm ci`
-installs — `cmu-pronouncing-dictionary` 3.0.0 and `pinyin-pro` 3.29.5 — so regenerate it
-with `npm install --package-lock-only` in `plugins/language-coach` whenever the
-dependencies change.
+installs — `cmu-pronouncing-dictionary` 3.0.0, `pinyin-pro` 3.29.5 and `@pinyin-pro/data`
+1.3.1 — so regenerate it with `npm install --package-lock-only` in `plugins/language-coach`
+whenever the dependencies change.
 
 ## Assessment
 
