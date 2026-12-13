@@ -24,6 +24,7 @@ import {
   type ReferenceAudioResult,
   type ReferenceTtsRuntime,
 } from "./reference-tts.ts";
+import { passageSpeakingHandlers } from "./passage-speaking-handlers.ts";
 import { LearnerStore } from "./learner-store.ts";
 import { LEARNER_PROFILE_INSTRUCTIONS, learnerProfileTools } from "./learner-profile-tools.ts";
 import { ReviewStore } from "./review-store.ts";
@@ -522,6 +523,14 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
     ...passageAgentHandlers(ctx, { settings, options, dataDirectory: ctx.dataDirectory, vocabulary, canListen, assertActive }),
     ...gradePassageAnswerHandler(ctx, { settings, options, dataDirectory: ctx.dataDirectory, vocabulary, canListen, assertActive }),
     ...assessmentHandlers({ ctx, settings, options, assertActive, reviews, now }),
+    ...passageSpeakingHandlers({
+      ctx,
+      assertActive,
+      judgeFor: locale => judgeFor(settings, locale, options),
+      azure: () => ({ subscriptionKey: settings.azureSpeechKey ?? "", region: settings.azureRegion ?? "", ...options.judge }),
+      vocabulary,
+      segmenter: options.segmenter,
+    }),
   ];
   const disposeAll = () => {
     for (const dispose of disposers.splice(0).reverse()) dispose();
