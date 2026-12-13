@@ -10,6 +10,7 @@ import { QUESTION_TYPE_ID as PASSAGE_TYPE_ID, type PassageAnswer, type PassagePa
 import { mountPassageQuestions, mountPassageResult, mountPassagePlay, mountPassageText, passageChoicesOf } from "./passage-flow-view.ts";
 import { mountPassageSpeakingOffer } from "./passage-speaking-view.ts";
 import { mountLanguageCoachSettings } from "./settings-view.ts";
+import { mountReadOrListenView } from "./read-or-listen-view.ts";
 import { spokenReviewRenderer } from "./spoken-review-renderer.ts";
 import { wordReviewRenderer } from "./word-review-renderer.ts";
 
@@ -122,6 +123,15 @@ export function activate(ctx: PluginFrontendContext, options: LanguageCoachFront
     } satisfies PluginQuestionRenderer<PassagePayload, PassageAnswer>),
     ctx.registerSettings((container, signal) => {
       return mountLanguageCoachSettings(container, ctx, signal);
+    }),
+    ctx.registerAction({ id: "read-or-listen", name: "Read or listen", run: () => ctx.app.openView("read-or-listen") }),
+    ctx.placeAction({ id: "read-or-listen-top-bar", actionId: "read-or-listen", location: "top-bar", sessions: ["practice"] }),
+    ctx.registerView({
+      id: "read-or-listen",
+      name: "Read or listen",
+      mount(container, signal) {
+        return mountReadOrListenView(container, ctx, signal, options);
+      },
     }),
     ctx.registerProblemRenderer(spokenReviewRenderer),
     ctx.registerProblemRenderer(wordReviewRenderer(ctx.call, options.playAudio)),

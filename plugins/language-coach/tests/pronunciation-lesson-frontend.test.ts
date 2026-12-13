@@ -58,6 +58,9 @@ function fixture(options: { pairsFail?: boolean; settings?: { configured: boolea
     },
     registerSettings() { return () => {}; },
     registerProblemRenderer() { return () => {}; },
+    registerAction() { return () => {}; },
+    placeAction() { return () => {}; },
+    registerView() { return () => {}; },
   } as unknown as PluginFrontendContext);
   return { document, renderer: renderer!, cleanup, surfaces, calls, unregistered };
 }

@@ -224,6 +224,9 @@ async function setupFrontend(directory: string) {
     registerQuestionRenderer(value: PluginQuestionRenderer) { if (value.id === "read-aloud") renderer = value; return () => {}; },
     registerProblemRenderer: () => () => {},
     registerSettings: () => () => {},
+    registerAction: () => () => {},
+    placeAction: () => () => {},
+    registerView: () => () => {},
   } as unknown as PluginFrontendContext, { playAudio: async source => { played.push(source); } });
   const container = document.createElement("div");
   document.body.append(container);

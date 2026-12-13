@@ -115,6 +115,9 @@ function createFrontend(document: Document, call: (operation: string, input?: un
     },
     registerSettings() { return () => {}; },
     registerProblemRenderer() { return () => {}; },
+    registerAction() { return () => {}; },
+    placeAction() { return () => {}; },
+    registerView() { return () => {}; },
   } as unknown as PluginFrontendContext);
   assert.ok(renderer, "the lesson renderer registers");
   return { renderer, cleanup };

@@ -353,10 +353,29 @@ with the voice chosen in settings, a 30-second timeout and a 2,000-character lim
 repeat play of the same text and voice costs nothing; failures are never cached.
 
 **Cost.** Azure neural text-to-speech is billed at $15 per 1M characters, each Chinese character
-counts as 2, and the free tier is 0.5M characters per month. A 150-word English passage is about
-900 characters, about $0.014 per first play; a 150-character Chinese passage bills as 300
+counts as 2, and the free tier is 0.5M characters per month. A 150-word English passage is
+about 900 characters, about $0.014 per first play; a 150-character Chinese passage bills as 300
 characters, about $0.005.
 
+### Read or listen
+
+Practice sessions have a **Read or listen** top-bar action. It opens a plugin view that
+asks a plugin-owned **passage agent** to write a graded passage at the learner's working
+level about their interests, in the scheduled mode (the same one `learner_profile`
+reports). The agent runs on the **cheap** model slot — the coverage checker, not the
+model's judgement, guards the level — and its `submit_passage` tool runs the same
+`graded_passage` check: the 95% known-token floor, 3 to 5 planned words each used at
+least twice, and the scheduled mode. A passage that fails the check is never shown: the
+tool returns the offenders to the agent to rewrite, and only an accepted passage ends the
+run.
+
+The view shows "Writing a passage…" until the passage is ready, then runs the same flow
+as a teaching passage — read or listen, three questions, tapping and speaking. If the
+agent stops without an accepted passage, the view shows the error with a Retry button.
+Grading banks the planned headwords as `learning` and records the history entry exactly
+like a teaching-session passage, through the plugin's own `grade-passage-answer` handler.
+It grades the passage the agent's `submit_passage` accepted, never a copy sent by the
+view, and only once per passage: a repeat returns the first result.
 
 ## Development
 

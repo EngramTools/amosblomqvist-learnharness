@@ -49,6 +49,9 @@ async function setup(directory: string, { withKey = true, playAudio, audioDelayM
     registerQuestionRenderer(value: PluginQuestionRenderer) { if (value.id === "read-aloud") renderer = value; return () => {}; },
     registerProblemRenderer: () => () => {},
     registerSettings: () => () => {},
+    registerAction: () => () => {},
+    placeAction: () => () => {},
+    registerView: () => () => {},
   } as unknown as PluginFrontendContext, { playAudio: playAudio ?? (async source => { played.push(source); }) });
   const container = document.createElement("div");
   document.body.append(container);
