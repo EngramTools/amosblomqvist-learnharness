@@ -98,7 +98,11 @@ function wordCardOpener(call: PassageReaderOptions["call"], locale: CoachLocale)
 
 /** The tokens from a `tokenize-passage` reply, or an empty list when the reply is not readable. */
 function tokensOf(reply: unknown): PassageReaderToken[] {
-  return isRecord(reply) && Array.isArray(reply.tokens) ? (reply.tokens as PassageReaderToken[]) : [];
+  if (!isRecord(reply) || !Array.isArray(reply.tokens)) return [];
+  return reply.tokens.every((token): token is PassageReaderToken =>
+    isRecord(token) && typeof token.text === "string" && typeof token.wordLike === "boolean"
+    && typeof token.planned === "boolean" && (token.pinyin === undefined || typeof token.pinyin === "string")
+  ) ? reply.tokens : [];
 }
 
 /** The reader view: every word is a button opening its dictionary card; zh-CN adds a pinyin row above the
@@ -121,10 +125,19 @@ export function mountPassageReader(container: HTMLElement, options: PassageReade
   const setPinyinVisible = (visible: boolean) => {
     for (const row of body.querySelectorAll(".lh-coach-passage-reader__pinyin")) (row as HTMLElement).hidden = !visible;
   };
+  let preferenceVersion = 0;
+  let savedPinyin = true;
   const toggle = zh
     ? pinyinToggle(document, show => {
+        const version = ++preferenceVersion;
         setPinyinVisible(show);
-        void call("set-reader-preferences", { showPinyin: show }).catch(() => {});
+        void call("set-reader-preferences", { showPinyin: show }).then(() => {
+          if (version === preferenceVersion) savedPinyin = show;
+        }, () => {
+          if (signal.aborted || version !== preferenceVersion) return;
+          toggle!.input.checked = savedPinyin;
+          setPinyinVisible(savedPinyin);
+        });
       })
     : undefined;
   if (toggle) root.prepend(toggle.element);
@@ -143,24 +156,28 @@ export function mountPassageReader(container: HTMLElement, options: PassageReade
     setPinyinVisible(toggle ? toggle.input.checked : true);
   };
 
-  void call("tokenize-passage", { language: locale, text, plannedWords }).then(reply => {
+  const preferencesReady = toggle
+    ? call("get-reader-preferences").then(reply => {
+        if (signal.aborted) return;
+        savedPinyin = !isRecord(reply) || reply.showPinyin !== false;
+        if (preferenceVersion !== 0) return;
+        toggle.input.checked = savedPinyin;
+        setPinyinVisible(savedPinyin);
+      }, () => {
+        // No preference reply: the default (shown) stands.
+      })
+    : Promise.resolve();
+
+  void Promise.all([
+    call("tokenize-passage", { language: locale, text, plannedWords }),
+    preferencesReady,
+  ]).then(([reply]) => {
     if (signal.aborted) return;
     const tokens = tokensOf(reply);
     if (tokens.length > 0 || text === "") renderTokens(tokens);
   }, () => {
     // The plain text already shows the passage.
   });
-
-  if (toggle) {
-    void call("get-reader-preferences").then(reply => {
-      if (signal.aborted) return;
-      const show = !isRecord(reply) || reply.showPinyin !== false;
-      toggle.input.checked = show;
-      setPinyinVisible(show);
-    }, () => {
-      // No preference reply: the default (shown) stands.
-    });
-  }
 
   return () => {
     cards.close();

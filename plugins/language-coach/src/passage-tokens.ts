@@ -21,7 +21,7 @@ const HAN_SEGMENT = /^\p{Script=Han}+$/u;
 const MAX_MERGED_WORD_LENGTH = 8;
 
 const isHanCharacter = (character: string) => /\p{Script=Han}/u.test(character);
-const isLatinCharacter = (character: string) => /\p{Script=Latin}/u.test(character);
+const isLetterCharacter = (character: string) => /\p{L}/u.test(character);
 const isDigitCharacter = (character: string) => /[0-9]/.test(character);
 
 function plainToken(text: string): PassageReaderToken {
@@ -53,8 +53,8 @@ function wordToken(locale: CoachLocale, surface: string, entry: WordLookup, plan
 }
 
 /** A single Han character the list does not hold: pinyin-pro supplies its reading. */
-function characterToken(character: string): PassageReaderToken {
-  return { text: character, wordLike: true, pinyin: pinyin(character), planned: false };
+function characterToken(character: string, reading: string): PassageReaderToken {
+  return { text: character, wordLike: true, pinyin: reading, planned: false };
 }
 
 /** en-US: letter words (apostrophes and hyphens stay inside) are word tokens; digit runs and the gaps are plain text. */
@@ -99,6 +99,7 @@ function longestPrefixWord(segment: string, index: number, lookup: PassageLookup
 /** A Han segment the list does not hold is re-split: the longest list-word prefix, then one token per leftover character. */
 function reSplitHanSegment(segment: string, lookup: PassageLookup, planned: ReadonlySet<string>): PassageReaderToken[] {
   const tokens: PassageReaderToken[] = [];
+  const readings = pinyin(segment, { type: "array" });
   let index = 0;
   while (index < segment.length) {
     const word = longestPrefixWord(segment, index, lookup);
@@ -106,19 +107,19 @@ function reSplitHanSegment(segment: string, lookup: PassageLookup, planned: Read
       tokens.push(wordToken("zh-CN", word.surface, word.entry, planned));
       index += word.surface.length;
     } else {
-      tokens.push(characterToken(segment.charAt(index)));
+      tokens.push(characterToken(segment.charAt(index), readings[index]!));
       index += 1;
     }
   }
   return tokens;
 }
 
-type NonHanKind = "latin" | "digit" | "other";
+type NonHanKind = "letter" | "digit" | "other";
 
 const nonHanKindOf = (character: string): NonHanKind =>
-  isLatinCharacter(character) ? "latin" : isDigitCharacter(character) ? "digit" : "other";
+  isLetterCharacter(character) ? "letter" : isDigitCharacter(character) ? "digit" : "other";
 
-/** A non-Han segment (pinyin-pro groups them with `nonZh: "consecutive"`): Latin runs are word-like
+/** A non-Han segment (pinyin-pro groups them with `nonZh: "consecutive"`): Unicode letter runs are word-like
  *  tokens with no list lookup (café), digit runs and the rest are plain text. */
 function splitNonHanSegment(segment: string): PassageReaderToken[] {
   const tokens: PassageReaderToken[] = [];
@@ -128,7 +129,7 @@ function splitNonHanSegment(segment: string): PassageReaderToken[] {
     let end = index + 1;
     while (end < segment.length && nonHanKindOf(segment.charAt(end)) === kind) end += 1;
     const run = segment.slice(index, end);
-    tokens.push(kind === "latin" ? { text: run, wordLike: true, planned: false } : plainToken(run));
+    tokens.push(kind === "letter" ? { text: run, wordLike: true, planned: false } : plainToken(run));
     index = end;
   }
   return tokens;

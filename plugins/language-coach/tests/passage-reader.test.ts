@@ -388,3 +388,75 @@ test("a failed bank write never blocks the card: the reader ignores the recorded
     b.cleanup();
   }
 });
+
+
+test("tokenize-passage: non-list polyphonic compounds retain contextual readings", async () => {
+  const b = backend();
+  try {
+    const tokens = await tokenize(b, "zh-CN", "重逢音乐", []);
+    assert.equal(tokens.map(token => token.text).join(""), "重逢音乐");
+    assert.deepEqual(tokens.map(token => token.pinyin), ["chóng", "féng", "yīn", "yuè"]);
+  } finally { b.cleanup(); }
+});
+
+test("tokenize-passage: Unicode letter runs in zh-CN are tappable, digits and punctuation stay plain", async () => {
+  const b = backend();
+  try {
+    const tokens = await tokenize(b, "zh-CN", "我Привет42。", []);
+    assert.deepEqual(tokens.slice(1), [
+      { text: "Привет", wordLike: true, planned: false },
+      { text: "42", wordLike: false, planned: false },
+      { text: "。", wordLike: false, planned: false },
+    ]);
+  } finally { b.cleanup(); }
+});
+
+test("async preference init never flashes saved-hidden pinyin on remount or reverts a local toggle", async () => {
+  const b = backend();
+  try {
+    await b.call("set-reader-preferences", { showPinyin: false });
+    for (const localToggle of [false, true]) {
+      let resolve!: (reply: unknown) => void;
+      const preference = new Promise<unknown>(done => { resolve = done; });
+      const f = readerFixture({ ...b, call: (op, input) => op === "get-reader-preferences" ? preference : b.call(op, input) }, "zh-CN", ZH_SENTENCE, [], false);
+      await new Promise(done => setTimeout(done, 20));
+      assert.ok(pinyinRows(f.container).every(row => row.hidden), "no visible pinyin before saved preference arrives");
+      if (localToggle) {
+        const toggle = toggleOf(f.container)!;
+        toggle.checked = false;
+        toggle.dispatchEvent(new f.document.defaultView!.Event("change"));
+      }
+      resolve({ showPinyin: localToggle });
+      await new Promise(done => setTimeout(done, 20));
+      assert.ok(f.wordButtons().length > 0);
+      assert.equal(toggleOf(f.container)!.checked, false);
+      assert.ok(pinyinRows(f.container).every(row => row.hidden));
+    }
+  } finally { b.cleanup(); }
+});
+
+test("malformed token replies keep plain text readable without unhandled rejections", async () => {
+  const b = backend();
+  try {
+    for (const bad of [null, { text: 3, wordLike: true, planned: false }, { text: "x", wordLike: "yes", planned: false }, { text: "x", wordLike: true, planned: 1 }, { text: "x", wordLike: true, planned: false, pinyin: {} }]) {
+      const f = readerFixture({ ...b, call: async () => ({ tokens: [ZH_TOKENS[0], bad] }) }, "en-US", "Readable passage", [], false);
+      await new Promise(done => setTimeout(done, 10));
+      assert.equal(renderedText(f.container), "Readable passage");
+      assert.equal(f.wordButtons().length, 0);
+    }
+  } finally { b.cleanup(); }
+});
+
+test("a rejected preference save restores the persisted switch and row state", async () => {
+  const b = backend();
+  try {
+    const f = readerFixture({ ...b, call: (op, input) => op === "set-reader-preferences" ? Promise.reject(new Error("write failed")) : b.call(op, input) }, "zh-CN", ZH_SENTENCE, [], false);
+    await waitFor(() => f.wordButtons().length === 5, "tokens");
+    const toggle = toggleOf(f.container)!;
+    toggle.checked = false;
+    toggle.dispatchEvent(new f.document.defaultView!.Event("change"));
+    await new Promise(done => setTimeout(done, 10));
+    assert.equal(toggle.checked, true);
+    assert.ok(pinyinRows(f.container).every(row => !row.hidden));
+  } finally { b.cleanup(); }
+});
