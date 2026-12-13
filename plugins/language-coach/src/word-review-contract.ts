@@ -29,13 +29,19 @@ export type WordReviewObservation = {
   };
 };
 
+const LANGUAGES: readonly CoachLocale[] = ["en-US", "zh-CN"];
+const RATINGS = ["Again", "Good", "Easy"] as const;
+
+const isOneOf = <T extends string>(values: readonly T[], value: unknown): value is T => values.includes(value as T);
+const isNonBlank = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
+
 /** Read a validated problem payload without trusting the host's schema result. */
 export function readWordReviewPayload(value: unknown): WordReviewPayload {
   if (!isRecord(value)) throw new Error("The word review payload is unavailable.");
   const { language, headword, direction } = value;
-  if (language !== "en-US" && language !== "zh-CN") throw new Error("The word review language is invalid.");
-  if (typeof headword !== "string" || !headword.trim()) throw new Error("The word review headword is invalid.");
-  if (direction !== "read-meaning" && direction !== "hear-meaning" && direction !== "say-word") throw new Error("The word review direction is invalid.");
+  if (!isOneOf(LANGUAGES, language)) throw new Error("The word review language is invalid.");
+  if (!isNonBlank(headword)) throw new Error("The word review headword is invalid.");
+  if (!isOneOf(WORD_REVIEW_DIRECTIONS, direction)) throw new Error("The word review direction is invalid.");
   return { language, headword: headword.normalize("NFC"), direction };
 }
 
@@ -46,15 +52,20 @@ function readResult(value: unknown): ReadAloudResult | undefined {
   return undefined;
 }
 
+const nullOr = (value: unknown, check: (value: unknown) => boolean) => value === null || check(value);
+const undefinedOr = (value: unknown, check: (value: unknown) => boolean) => value === undefined || check(value);
+
+function isReview(value: unknown): boolean {
+  if (!isRecord(value) || typeof value.word !== "string") return false;
+  if (!nullOr(value.rating, rating => isOneOf(RATINGS, rating))) return false;
+  return nullOr(value.due, due => typeof due === "number");
+}
+
 /** Validate a saved processing observation on the frontend boundary. */
 export function readWordReviewObservation(value: unknown): WordReviewObservation | undefined {
-  if (!isRecord(value) || !isRecord(value.review)) return undefined;
-  const review = value.review;
-  if (typeof review.word !== "string") return undefined;
-  if (review.rating !== null && review.rating !== "Again" && review.rating !== "Good" && review.rating !== "Easy") return undefined;
-  if (review.due !== null && typeof review.due !== "number") return undefined;
-  if (value.correct !== undefined && typeof value.correct !== "boolean") return undefined;
-  if (value.result !== undefined && readResult(value.result) === undefined) return undefined;
+  if (!isRecord(value) || !isReview(value.review)) return undefined;
+  if (!undefinedOr(value.correct, correct => typeof correct === "boolean")) return undefined;
+  if (!undefinedOr(value.result, result => readResult(result) !== undefined)) return undefined;
   return value as unknown as WordReviewObservation;
 }
 
@@ -90,5 +101,6 @@ export const wordReviewInstructions = [
   "This plugin schedules vocabulary reviews from the learner's word bank.",
   "When word review is due, call word_review_queue before posing. If it returns words, pose ONE with the word_review tool using that word's exact language, headword and direction, mode recall, and a modelSolution naming the word and its meaning.",
   "After each result, call word_review_queue again and pose the next word it returns, until the queue returns no words. A word whose pose is rejected for having no review options is skipped; take another word from the queue.",
+  "The learner sees the statement, so it must not give the answer away: for hear-meaning and say-word never write the word itself, and for read-meaning and hear-meaning never write its meaning.",
   "Do not invent a due word or reuse a word the queue did not return. The learner answers or records; processing reports the result and updates the word's FSRS schedule. A word scheduled 21 or more days out becomes known.",
 ].join(" ");

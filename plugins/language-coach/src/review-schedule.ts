@@ -1,5 +1,7 @@
 import { createEmptyCard, fsrs, generatorParameters, Rating, type Card, type Grade } from "ts-fsrs";
 
+import { isRecord } from "./json-record.ts";
+
 export type { Grade } from "ts-fsrs";
 
 /** Provider scores at or above this are not weak evidence. Mirrors the result view's low-score mark. */
@@ -67,28 +69,17 @@ export function rateNewReviewSchedule(rating: Grade, now: number): ReviewSchedul
   return rateReviewSchedule(scheduleFromCard(createEmptyCard(now)), rating, now);
 }
 
+const SCHEDULE_NUMBERS = ["due", "stability", "difficulty", "elapsed_days", "scheduled_days", "learning_steps", "reps", "lapses", "state"] as const;
+
+const isFiniteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+
 /** Read a persisted schedule, or undefined when the shape is invalid. */
 export function readReviewSchedule(value: unknown): ReviewSchedule | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-  const schedule = value as Record<string, unknown>;
-  const number = (field: string): number | undefined => {
-    const entry = schedule[field];
-    return typeof entry === "number" && Number.isFinite(entry) ? entry : undefined;
-  };
-  const due = number("due");
-  const stability = number("stability");
-  const difficulty = number("difficulty");
-  const elapsed_days = number("elapsed_days");
-  const scheduled_days = number("scheduled_days");
-  const learning_steps = number("learning_steps");
-  const reps = number("reps");
-  const lapses = number("lapses");
-  const state = number("state");
-  if (due === undefined || stability === undefined || difficulty === undefined) return undefined;
-  if (elapsed_days === undefined || scheduled_days === undefined || learning_steps === undefined) return undefined;
-  if (reps === undefined || lapses === undefined || state === undefined || state < 0 || state > 3) return undefined;
-  const last_review = schedule.last_review === null ? null : number("last_review");
-  if (last_review === undefined) return undefined;
+  if (!isRecord(value) || !SCHEDULE_NUMBERS.every(field => isFiniteNumber(value[field]))) return undefined;
+  const { last_review } = value;
+  if (last_review !== null && !isFiniteNumber(last_review)) return undefined;
+  const { due, stability, difficulty, elapsed_days, scheduled_days, learning_steps, reps, lapses, state } = value as ReviewSchedule;
+  if (state < 0 || state > 3) return undefined;
   return { due, stability, difficulty, elapsed_days, scheduled_days, learning_steps, reps, lapses, state, last_review };
 }
 

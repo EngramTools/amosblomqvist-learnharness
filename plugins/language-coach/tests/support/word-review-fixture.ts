@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type {
   PluginBackendContext,
+  PluginInstructions,
   PluginProblemSubmissionValidationContext,
   PluginProblemTypeDefinition,
   PluginProblemValidationContext,
@@ -72,6 +73,8 @@ export type WordReviewBackend = {
   dataDirectory: string;
   call: (name: string, input?: unknown) => Promise<unknown>;
   problem: PluginProblemTypeDefinition;
+  /** Every instruction contribution the activated backend registered. */
+  instructions: PluginInstructions[];
   queue: () => Promise<{ items: DueWordReview[]; text: string }>;
   process: (payload: WordReviewPayload, submission: unknown) => Promise<unknown>;
   validateProblem: (payload: WordReviewPayload) => string[] | undefined;
@@ -105,6 +108,7 @@ export function wordReviewFixture(options: WordReviewFixtureOptions): WordReview
   const handlers = new Map<string, (input: unknown) => unknown | Promise<unknown>>();
   let problem: PluginProblemTypeDefinition | undefined;
   const tools: PluginTools[] = [];
+  const instructions: PluginInstructions[] = [];
   const runtime: LanguageCoachBackendOptions = {
     now: options.now,
     judge: {
@@ -130,7 +134,8 @@ export function wordReviewFixture(options: WordReviewFixtureOptions): WordReview
       if (value.id === "word-review") problem = value;
       return () => {};
     },
-    registerInstructions() {
+    registerInstructions(value: PluginInstructions) {
+      instructions.push(value);
       return () => {};
     },
     registerTools(value: PluginTools) {
@@ -183,6 +188,7 @@ export function wordReviewFixture(options: WordReviewFixtureOptions): WordReview
       if (!problem) throw new Error("The word-review problem type is not registered.");
       return problem;
     },
+    instructions,
     queue,
     process,
     validateProblem,

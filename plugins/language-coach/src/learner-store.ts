@@ -4,7 +4,6 @@ import { randomUUID } from "node:crypto";
 import type { CoachLocale } from "./judge-types.ts";
 import { isRecord } from "./json-record.ts";
 import {
-  isReviewDue,
   KNOWN_INTERVAL_DAYS,
   rateNewReviewSchedule,
   rateReviewSchedule,
@@ -127,16 +126,19 @@ function storedWorkingLevel(value: unknown, locale: CoachLocale): number | undef
   }
 }
 
+const isBankStatus = (value: unknown): value is WordBankStatus => value === "learning" || value === "known";
+
+function storedBankWord(entry: unknown): BankWord {
+  if (!isRecord(entry)) unreadable();
+  const { word, status } = entry;
+  if (typeof word !== "string" || !isBankStatus(status)) unreadable();
+  if (entry.schedule === undefined) return { word, status };
+  return { word, status, schedule: readReviewSchedule(entry.schedule) ?? unreadable() };
+}
+
 function storedBankWords(value: unknown): BankWord[] {
   if (!Array.isArray(value)) unreadable();
-  const words: BankWord[] = [];
-  for (const entry of value) {
-    if (!isRecord(entry) || typeof entry.word !== "string" || (entry.status !== "learning" && entry.status !== "known")) unreadable();
-    const schedule = entry.schedule === undefined ? undefined : readReviewSchedule(entry.schedule);
-    if (entry.schedule !== undefined && schedule === undefined) unreadable();
-    words.push({ word: entry.word, status: entry.status, ...(schedule ? { schedule } : {}) });
-  }
-  return words;
+  return value.map(storedBankWord);
 }
 
 function storedPassages(value: unknown): PassageRecord[] {
@@ -253,12 +255,12 @@ export class LearnerStore {
     return this.locales[locale]?.words.find(entry => entry.word === word);
   }
 
-  /** Due `learning` words, most overdue first; a word with no schedule is due now and leads. */
+  /** Due `learning` words, most overdue first; a word with no schedule is due now, so it follows every word already overdue. */
   dueLearning(locale: CoachLocale, now: number): BankWord[] {
-    const words = this.locales[locale]?.words ?? [];
-    return words
-      .filter(entry => entry.status === "learning" && (entry.schedule === undefined || isReviewDue(entry.schedule, now)))
-      .sort((left, right) => (left.schedule?.due ?? Number.NEGATIVE_INFINITY) - (right.schedule?.due ?? Number.NEGATIVE_INFINITY));
+    const dueAt = (entry: BankWord) => entry.schedule?.due ?? now;
+    return (this.locales[locale]?.words ?? [])
+      .filter(entry => entry.status === "learning" && dueAt(entry) <= now)
+      .sort((left, right) => dueAt(left) - dueAt(right));
   }
 
   /** Rate a banked word's own schedule. A first rating creates its card; an interval of

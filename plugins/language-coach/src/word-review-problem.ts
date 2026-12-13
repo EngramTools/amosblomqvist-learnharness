@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type {
@@ -33,74 +33,130 @@ export type WordReviewProblemDeps = {
 const NOT_DUE = "That word is not due.";
 const NOT_REVIEWABLE = "This word has no meaning options to review yet.";
 const CHOICE_REQUIRED = "A choice from 0 to 3 is required.";
+const REPLAY_UNREADABLE = "The word review history is unreadable.";
 const DISTRACTOR_COUNT = 3;
-/** The file that remembers all graded submissions for each word. */
+/** The file that remembers the graded submissions for each word. */
 const REPLAY_FILE = "word-review-replays.json";
+/** Graded submissions remembered per word; older ones are long past the due-date guard. */
+const REPLAY_LIMIT = 20;
 
 /** A banked word is due when it has never been scheduled or its schedule is past due. */
 function wordDue(entry: BankWord, now: number): boolean {
   return entry.schedule === undefined || isReviewDue(entry.schedule, now);
 }
 
-/** The remembered identities of all processed submissions, per banked word. */
+/** The remembered identities of processed submissions, per banked word. */
 type ReplayIdentities = Record<string, string[]>;
 
-/** The remembered identities; a missing or unreadable file remembers nothing. */
-function readReplayIdentities(dataDirectory: string): ReplayIdentities {
-  let value: unknown;
-  try {
-    value = JSON.parse(fs.readFileSync(path.join(dataDirectory, REPLAY_FILE), "utf8"));
-  } catch {
-    return {};
-  }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
-  const identities: ReplayIdentities = {};
-  for (const [key, identity] of Object.entries(value)) {
-    if (typeof identity === "string") identities[key] = [identity];
-    else if (Array.isArray(identity) && identity.every(item => typeof item === "string")) identities[key] = identity;
-  }
-  return identities;
+function replayIdentityList(value: unknown): string[] {
+  if (Array.isArray(value) && value.every(item => typeof item === "string")) return value;
+  throw new Error(REPLAY_UNREADABLE);
 }
 
-/** Remember every graded submission so an older replay never rates a word twice. */
+/** The remembered identities. A missing file remembers nothing; an unreadable one throws, because
+ *  counting it as empty could rate a replayed submission twice. */
+function readReplayIdentities(dataDirectory: string): ReplayIdentities {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(path.join(dataDirectory, REPLAY_FILE), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw new Error(REPLAY_UNREADABLE, { cause: error });
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch (error) {
+    throw new Error(REPLAY_UNREADABLE, { cause: error });
+  }
+  if (!isRecord(value)) throw new Error(REPLAY_UNREADABLE);
+  return Object.fromEntries(Object.entries(value).map(([key, identities]) => [key, replayIdentityList(identities)]));
+}
+
+/** Remember a graded submission (the newest REPLAY_LIMIT per word), written atomically like the learner store. */
 function writeReplayIdentity(dataDirectory: string, key: string, identity: string): void {
   const identities = readReplayIdentities(dataDirectory);
-  identities[key] = [...(identities[key] ?? []), identity];
-  fs.writeFileSync(path.join(dataDirectory, REPLAY_FILE), `${JSON.stringify(identities, null, 2)}\n`);
+  identities[key] = [...(identities[key] ?? []), identity].slice(-REPLAY_LIMIT);
+  const file = path.join(dataDirectory, REPLAY_FILE);
+  const temporary = path.join(dataDirectory, `.${REPLAY_FILE}-${randomUUID()}.tmp`);
+  try {
+    fs.writeFileSync(temporary, `${JSON.stringify(identities, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+    fs.renameSync(temporary, file);
+  } finally {
+    fs.rmSync(temporary, { force: true });
+  }
+}
+
+/** One learner attempt at a posed problem. */
+type Attempt = { problemId: string; payload: WordReviewPayload; submission: unknown };
+
+function submittedAnswer(direction: WordReviewPayload["direction"], submission: unknown): unknown {
+  if (!isRecord(submission)) return undefined;
+  return direction === "say-word" ? submission.recording : submission.choice;
 }
 
 /** The identity of one learner attempt: the problem instance, the direction, the answer. */
-function submissionIdentity(problemId: string, payload: WordReviewPayload, submission: unknown): string {
-  const answer = isRecord(submission)
-    ? payload.direction === "say-word" ? submission.recording : submission.choice
-    : undefined;
-  return createHash("sha256").update(JSON.stringify([problemId, payload.direction, answer])).digest("hex");
+function submissionIdentity(attempt: Attempt): string {
+  const { problemId, payload, submission } = attempt;
+  return createHash("sha256").update(JSON.stringify([problemId, payload.direction, submittedAnswer(payload.direction, submission)])).digest("hex");
 }
 
-/** The same-band peers whose glosses differ from the correct gloss and from each other. */
-function distractorGlosses(
-  table: LanguageVocabulary,
-  band: number,
-  exclude: string,
-  correctGloss: string,
-  count: number,
-): { headword: string; gloss: string }[] {
-  if (table.status !== "ready") return [];
-  const candidates: { headword: string; gloss: string }[] = [];
+type Peer = { headword: string; gloss: string };
+
+const bandPeers = new WeakMap<LanguageVocabulary, Map<number, Peer[]>>();
+
+function groupPeersByBand(table: Extract<LanguageVocabulary, { status: "ready" }>): Map<number, Peer[]> {
+  const bands = new Map<number, Peer[]>();
   for (const [headword, data] of table.words) {
-    if (headword === exclude || data.band !== band) continue;
     const gloss = table.glosses[headword]?.[0];
     if (gloss === undefined) continue;
-    candidates.push({ headword, gloss });
+    const peers = bands.get(data.band) ?? [];
+    peers.push({ headword, gloss });
+    bands.set(data.band, peers);
   }
-  candidates.sort((left, right) => (left.headword < right.headword ? -1 : left.headword > right.headword ? 1 : 0));
+  for (const peers of bands.values()) peers.sort((left, right) => (left.headword < right.headword ? -1 : 1));
+  return bands;
+}
+
+/** A band's glossed headwords in code-point order, grouped once per loaded dictionary. */
+function peersOf(table: LanguageVocabulary, band: number): Peer[] {
+  if (table.status !== "ready") return [];
+  let bands = bandPeers.get(table);
+  if (!bands) {
+    bands = groupPeersByBand(table);
+    bandPeers.set(table, bands);
+  }
+  return bands.get(band) ?? [];
+}
+
+/** Stable per-headword numbers: where the walk over the band starts, its stride, and the correct option's position. */
+type OptionSeed = { start: number; stride: number; position: number };
+
+function optionSeed(language: CoachLocale, headword: string): OptionSeed {
+  const digest = createHash("sha256").update(JSON.stringify([language, headword])).digest();
+  return { start: digest.readUInt32BE(0), stride: digest.readUInt32BE(4), position: digest.readUInt32BE(8) };
+}
+
+const greatestCommonDivisor = (left: number, right: number): number => (right === 0 ? left : greatestCommonDivisor(right, left % right));
+
+/** A stride coprime with the band size, so the walk visits every peer once. */
+function coprimeStride(seed: number, size: number): number {
+  if (size < 3) return 1;
+  let stride = 1 + (seed % (size - 1));
+  while (greatestCommonDivisor(stride, size) !== 1) stride = (stride % (size - 1)) + 1;
+  return stride;
+}
+
+/** Three same-band peers whose glosses differ from the correct gloss and each other, picked by a headword-seeded walk. */
+function distractorGlosses(peers: Peer[], correctGloss: string, seed: OptionSeed): Peer[] {
   const chosen = new Set([correctGloss]);
-  const distractors: { headword: string; gloss: string }[] = [];
-  for (const candidate of candidates) {
-    if (chosen.has(candidate.gloss)) continue;
-    chosen.add(candidate.gloss);
-    distractors.push(candidate);
-    if (distractors.length === count) break;
+  const distractors: Peer[] = [];
+  const stride = coprimeStride(seed.stride, peers.length);
+  for (let step = 0; step < peers.length && distractors.length < DISTRACTOR_COUNT; step++) {
+    const peer = peers[(seed.start + step * stride) % peers.length]!;
+    if (chosen.has(peer.gloss)) continue;
+    chosen.add(peer.gloss);
+    distractors.push(peer);
   }
   return distractors;
 }
@@ -116,19 +172,17 @@ function buildMeaningOptions(vocabulary: Vocabulary, language: CoachLocale, head
   if (found.status !== "found") return { reason: "no-entry" };
   const correct = found.glosses[0];
   if (correct === undefined) return { reason: "no-gloss" };
-  const distractors = distractorGlosses(vocabulary[language], found.band, found.headword, correct, DISTRACTOR_COUNT);
+  const seed = optionSeed(language, found.headword);
+  const distractors = distractorGlosses(peersOf(vocabulary[language], found.band), correct, seed);
   if (distractors.length < DISTRACTOR_COUNT) return { reason: "too-few" };
-  const entries = [{ headword: found.headword, gloss: correct }, ...distractors];
-  entries.sort((left, right) => (left.headword < right.headword ? -1 : left.headword > right.headword ? 1 : 0));
-  return {
-    built: {
-      options: entries.map(entry => entry.gloss),
-      correctIndex: entries.findIndex(entry => entry.headword === found.headword),
-    },
-  };
+  const correctIndex = seed.position % (DISTRACTOR_COUNT + 1);
+  const options = distractors.map(distractor => distractor.gloss);
+  options.splice(correctIndex, 0, correct);
+  return { built: { options, correctIndex } };
 }
 
-/** The correct gloss plus three same-band distractor glosses, in a stable order; the correct one is identified by index. */
+/** The correct gloss plus three same-band distractor glosses, in a stable order; the correct one is identified by index.
+ *  Both the distractors and the correct position are seeded by the language and headword. */
 export function wordReviewOptions(vocabulary: Vocabulary, language: CoachLocale, headword: string): WordReviewOptions {
   const built = buildMeaningOptions(vocabulary, language, headword);
   if ("reason" in built) {
@@ -146,29 +200,37 @@ export function wordReviewable(vocabulary: Vocabulary, payload: WordReviewPayloa
   return built.reason === "too-few" && payload.direction === "say-word";
 }
 
+function isDueLearning(entry: BankWord | undefined, now: number): boolean {
+  return entry?.status === "learning" && wordDue(entry, now);
+}
+
 function validateDueWord(payload: WordReviewPayload, deps: WordReviewProblemDeps): string[] | undefined {
   const entry = LearnerStore.load(deps.dataDirectory).bankWord(payload.language, payload.headword);
-  if (!entry || entry.status !== "learning" || !wordDue(entry, deps.now())) return [NOT_DUE];
+  if (!isDueLearning(entry, deps.now())) return [NOT_DUE];
   if (!wordReviewable(deps.vocabulary, payload)) return [NOT_REVIEWABLE];
   return undefined;
 }
 
+const CHOICES = [0, 1, 2, 3];
+
+/** The submitted option index, or undefined unless it is an integer from 0 to 3. */
+function submittedChoice(submission: unknown): number | undefined {
+  const choice = isRecord(submission) ? submission.choice : undefined;
+  return CHOICES.find(option => option === choice);
+}
+
+function hasRecording(submission: unknown): boolean {
+  return isRecord(submission) && typeof submission.recording === "string" && submission.recording.trim() !== "";
+}
+
 function validateWordReviewSubmission(payload: WordReviewPayload, submission: unknown): string[] | undefined {
-  if (payload.direction === "say-word") {
-    if (!isRecord(submission) || typeof submission.recording !== "string" || !submission.recording.trim()) {
-      return ["A recording is required."];
-    }
-    return undefined;
-  }
-  if (!isRecord(submission) || !Number.isInteger(submission.choice)) return [CHOICE_REQUIRED];
-  const choice = submission.choice as number;
-  return choice >= 0 && choice <= 3 ? undefined : [CHOICE_REQUIRED];
+  if (payload.direction === "say-word") return hasRecording(submission) ? undefined : ["A recording is required."];
+  return submittedChoice(submission) === undefined ? [CHOICE_REQUIRED] : undefined;
 }
 
 function readChoice(submission: unknown): number {
-  if (!isRecord(submission) || !Number.isInteger(submission.choice)) throw new Error(CHOICE_REQUIRED);
-  const choice = submission.choice as number;
-  if (choice < 0 || choice > 3) throw new Error(CHOICE_REQUIRED);
+  const choice = submittedChoice(submission);
+  if (choice === undefined) throw new Error(CHOICE_REQUIRED);
   return choice;
 }
 
@@ -195,43 +257,50 @@ function ratingForSayWord(result: Extract<ReadAloudResult, { status: "ok" }>): G
 
 type Verdict = { rating: Grade; correct?: boolean; result?: ReadAloudResult };
 
-/** The shared guard spoken review has: re-read the bank entry after any await, and never rate a word twice. */
-function rateAndObserve(
-  payload: WordReviewPayload,
-  verdict: Verdict,
-  deps: WordReviewProblemDeps,
-  problemId: string,
-  submission: unknown,
-): WordReviewObservation {
-  const store = LearnerStore.load(deps.dataDirectory);
-  const entry = store.bankWord(payload.language, payload.headword);
-  if (!entry) throw new Error(NOT_DUE);
-  const fields = {
+function verdictFields(verdict: Verdict): Pick<WordReviewObservation, "correct" | "result"> {
+  return {
     ...(verdict.correct === undefined ? {} : { correct: verdict.correct }),
     ...(verdict.result === undefined ? {} : { result: verdict.result }),
   };
-  const unrated = { ...fields, review: { word: payload.headword, rating: null, due: entry.schedule?.due ?? null } };
-  if (entry.status === "known") return unrated;
-  const key = `${payload.language} ${payload.headword}`;
-  const identity = submissionIdentity(problemId, payload, submission);
-  if (readReplayIdentities(deps.dataDirectory)[key]?.includes(identity)) return unrated;
-  if (!wordDue(entry, deps.now())) return unrated;
-  const updated = store.rateWord(payload.language, payload.headword, verdict.rating, deps.now());
+}
+
+/** A word is rated once per attempt: never when known, not due (re-checked after any await), or already graded for this attempt. */
+function shouldRate(entry: BankWord, deps: WordReviewProblemDeps, key: string, identity: string): boolean {
+  if (entry.status === "known" || !wordDue(entry, deps.now())) return false;
+  return !readReplayIdentities(deps.dataDirectory)[key]?.includes(identity);
+}
+
+/** The shared guard spoken review has: re-read the bank entry after any await, and never rate a word twice. */
+function rateAndObserve(attempt: Attempt, verdict: Verdict, deps: WordReviewProblemDeps): WordReviewObservation {
+  const { language, headword } = attempt.payload;
+  const store = LearnerStore.load(deps.dataDirectory);
+  const entry = store.bankWord(language, headword);
+  if (!entry) throw new Error(NOT_DUE);
+  const key = `${language} ${headword}`;
+  const identity = submissionIdentity(attempt);
+  if (!shouldRate(entry, deps, key, identity)) {
+    return { ...verdictFields(verdict), review: { word: headword, rating: null, due: entry.schedule?.due ?? null } };
+  }
+  const updated = store.rateWord(language, headword, verdict.rating, deps.now());
   writeReplayIdentity(deps.dataDirectory, key, identity);
-  return { ...fields, review: { word: payload.headword, rating: reviewRatingLabel(verdict.rating), due: updated.schedule!.due } };
+  return { ...verdictFields(verdict), review: { word: headword, rating: reviewRatingLabel(verdict.rating), due: updated.schedule!.due } };
+}
+
+function attemptOf(payload: WordReviewPayload, context: PluginProblemProcessingContext<unknown, unknown>): Attempt {
+  return { problemId: context.problemId, payload, submission: context.submission };
 }
 
 function processMeaning(payload: WordReviewPayload, context: PluginProblemProcessingContext<unknown, unknown>, deps: WordReviewProblemDeps): WordReviewObservation {
   const options = wordReviewOptions(deps.vocabulary, payload.language, payload.headword);
   const correct = readChoice(context.submission) === options.correctIndex;
-  return rateAndObserve(payload, { rating: correct ? Rating.Good : Rating.Again, correct }, deps, context.problemId, context.submission);
+  return rateAndObserve(attemptOf(payload, context), { rating: correct ? Rating.Good : Rating.Again, correct }, deps);
 }
 
 async function processSayWord(payload: WordReviewPayload, context: PluginProblemProcessingContext<unknown, unknown>, deps: WordReviewProblemDeps): Promise<WordReviewObservation> {
   const judged = await deps.judge(payload.language).assess(readRecording(context.submission), payload.headword, payload.language, context.signal);
   const result = gradeReadAloud(payload.headword, payload.language, judged);
   if (result.status !== "ok") return { result, review: { word: payload.headword, rating: null, due: null } };
-  return rateAndObserve(payload, { rating: ratingForSayWord(result), result }, deps, context.problemId, context.submission);
+  return rateAndObserve(attemptOf(payload, context), { rating: ratingForSayWord(result), result }, deps);
 }
 
 /** The practice problem type: a due banked word, graded by the same judge as a read-aloud drill. */

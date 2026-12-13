@@ -80,12 +80,12 @@ function mountPlay(container: HTMLElement, payload: WordReviewPayload, call: Cal
   container.append(button, status);
 }
 
+type MeaningEditorOptions = { options: string[]; call: Call; playAudio?: PlayAudio };
+
 function mountMeaningEditor(
   container: HTMLElement,
   context: PluginProblemEditorProps<WordReviewPayload>,
-  options: string[],
-  call: Call,
-  playAudio?: PlayAudio,
+  { options, call, playAudio }: MeaningEditorOptions,
 ): PluginProblemEditorHandle {
   const document = container.ownerDocument;
   const root = document.createElement("div");
@@ -166,41 +166,44 @@ function reviewText(observation: WordReviewObservation | undefined): string {
   return due === null ? "No next review was recorded." : `Next review: ${new Date(due).toISOString().slice(0, 10)}`;
 }
 
+function appendParagraph(root: HTMLElement, className: string, text: string): void {
+  const paragraph = root.ownerDocument.createElement("p");
+  paragraph.className = className;
+  paragraph.textContent = text;
+  root.append(paragraph);
+}
+
+/** Whether the observation carries the result its direction needs: a graded recording or a checked choice. */
+function hasDirectionResult(observation: WordReviewObservation | undefined, direction: WordReviewPayload["direction"]): observation is WordReviewObservation {
+  if (!observation) return false;
+  return direction === "say-word" ? observation.result !== undefined : observation.correct !== undefined;
+}
+
+function mountOutcome(root: HTMLElement, observation: WordReviewObservation | undefined, direction: WordReviewPayload["direction"]): void {
+  if (!hasDirectionResult(observation, direction)) {
+    appendParagraph(root, "lh-coach-word-review__result", "The word review result is unavailable.");
+  } else if (observation.result) {
+    mountReadAloudResult(root, { result: observation.result });
+  } else {
+    appendParagraph(root, "lh-coach-word-review__result", observation.correct === true ? "Correct" : "Not correct");
+  }
+}
+
 function mountSubmitted(container: HTMLElement, context: PluginProblemMountContext<WordReviewPayload> & {
   readonly submission: WordReviewSubmission;
   readonly processing?: PluginProblemProcessingOutcome;
 }): void {
-  const document = container.ownerDocument;
-  const root = document.createElement("div");
+  const root = container.ownerDocument.createElement("div");
   root.className = "lh-coach-word-review";
   container.append(root);
-  const observation = context.processing && "result" in context.processing
-    ? readWordReviewObservation(context.processing.result)
-    : undefined;
-  if (context.processing && "error" in context.processing) {
-    const error = document.createElement("p");
-    error.className = "lh-coach-read-aloud__prose";
-    error.textContent = context.processing.error;
-    root.append(error);
+  const processing = context.processing;
+  if (processing && "error" in processing) {
+    appendParagraph(root, "lh-coach-read-aloud__prose", processing.error);
     return;
   }
-  if (!observation || (context.input.payload.direction === "say-word" ? !observation.result : observation.correct === undefined)) {
-    const unavailable = document.createElement("p");
-    unavailable.className = "lh-coach-word-review__result";
-    unavailable.textContent = "The word review result is unavailable.";
-    root.append(unavailable);
-  } else if (context.input.payload.direction === "say-word") {
-    if (observation.result) mountReadAloudResult(root, { result: observation.result });
-  } else {
-    const result = document.createElement("p");
-    result.className = "lh-coach-word-review__result";
-    result.textContent = observation.correct === true ? "Correct" : "Not correct";
-    root.append(result);
-  }
-  const review = document.createElement("p");
-  review.className = "lh-coach-word-review__review";
-  review.textContent = reviewText(observation);
-  root.append(review);
+  const observation = processing && "result" in processing ? readWordReviewObservation(processing.result) : undefined;
+  mountOutcome(root, observation, context.input.payload.direction);
+  appendParagraph(root, "lh-coach-word-review__review", reviewText(observation));
 }
 
 /** The practice problem renderer: meaning options or a recording editor, then the result and next due date. */
@@ -211,7 +214,7 @@ export function wordReviewRenderer(call: Call, playAudio?: PlayAudio) {
     async mountSubmissionEditor(container: HTMLElement, context: PluginProblemEditorProps<WordReviewPayload>) {
       const payload = context.input.payload;
       if (payload.direction === "say-word") return mountSayEditor(container, context, await readMeaning(call, payload));
-      return mountMeaningEditor(container, context, await readOptions(call, payload), call, playAudio);
+      return mountMeaningEditor(container, context, { options: await readOptions(call, payload), call, playAudio });
     },
     mountSubmitted,
   } satisfies PluginProblemRenderer<WordReviewPayload, WordReviewSubmission>;
