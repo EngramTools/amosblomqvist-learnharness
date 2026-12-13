@@ -89,5 +89,6 @@ export const wordReviewProblemDefinition = {
 export const wordReviewInstructions = [
   "This plugin schedules vocabulary reviews from the learner's word bank.",
   "When word review is due, call word_review_queue before posing. If it returns words, pose ONE with the word_review tool using that word's exact language, headword and direction, mode recall, and a modelSolution naming the word and its meaning.",
+  "After each result, call word_review_queue again and pose the next word it returns, until the queue returns no words. A word whose pose is rejected for having no review options is skipped; take another word from the queue.",
   "Do not invent a due word or reuse a word the queue did not return. The learner answers or records; processing reports the result and updates the word's FSRS schedule. A word scheduled 21 or more days out becomes known.",
 ].join(" ");

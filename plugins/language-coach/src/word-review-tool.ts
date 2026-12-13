@@ -72,7 +72,7 @@ export function dueWordReviewTool(directory: string, language: () => CoachLocale
           due: entry.schedule?.due ?? null,
         }));
       return {
-        content: [{ type: "text", text: items.length ? `${DATA_NOTICE}\n${JSON.stringify(items, null, 2)}` : "No word reviews are due." }],
+        content: [{ type: "text", text: `${DATA_NOTICE}\n${items.length ? JSON.stringify(items, null, 2) : "No word reviews are due."}` }],
         details: { items },
       };
     },
