@@ -64,8 +64,9 @@ export function activate(ctx: PluginFrontendContext, options: LanguageCoachFront
         };
       },
       mountAnswerEditor(container, props) {
+        // A partial selection is published as unready, so the draft the host hands back to update() keeps it.
         const questions = mountPassageQuestions(container, props.input.payload.questions, choices => {
-          props.onChange({ status: "ready", value: { choices } });
+          props.onChange({ status: choices.includes(null) ? "unready" : "ready", value: { choices } });
         }, { choices: passageChoicesOf(props.answer), active: props.active });
         return {
           update(next) {

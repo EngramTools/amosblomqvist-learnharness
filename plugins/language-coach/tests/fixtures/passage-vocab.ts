@@ -4,7 +4,7 @@
  * Bands are CEFR-J (1-4) for en-US and HSK (1-7) for zh-CN. The words were chosen so tests build exact
  * token counts: band-1 fillers ("water", "水"), band-2+ planned words, the "ferries"→"ferry" inflection,
  * list words the tests never plan ("harbor", "boat", "hello"), and the zh words the segmenter
- * splits (分|钟, 鸡|蛋, 牛|奶) with 钟 above the band.
+ * splits (分|钟, 鸡|蛋, 牛|奶, 中|国) with 钟 above the band.
  */
 export const PASSAGE_EN_VOCAB = {
   entries: [
@@ -30,6 +30,7 @@ export const PASSAGE_ZH_VOCAB = [
   ["朋友", "péng you", 1],
   ["学习", "xué xí", 1],
   ["中", "zhōng", 1],
+  ["中国", "zhōng guó", 1],
   ["我们", "wǒ men", 1],
   ["分钟", "fēn zhōng", 1],
   ["鸡蛋", "jī dàn", 2],

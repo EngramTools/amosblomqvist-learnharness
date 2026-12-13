@@ -159,7 +159,7 @@ function choose(container: HTMLElement, document: Document, questionIndex: numbe
   radio.dispatchEvent(new document.defaultView!.Event("change"));
 }
 
-test("the passage card renders the text and questions, fires onChange only when complete, and the answered view shows score and words", async () => {
+test("the passage card renders the text and questions, publishes ready only when complete, and the answered view shows score and words", async () => {
   const f = fixture();
   const controller = new AbortController();
   const input = payload();
@@ -182,7 +182,7 @@ test("the passage card renders the text and questions, fires onChange only when 
 
     choose(editorContainer, f.document, 0, 0);
     choose(editorContainer, f.document, 1, 1);
-    assert.ok(published.value === undefined, "a partial answer never fires onChange");
+    assert.deepEqual(published.value, { status: "unready", value: { choices: [0, 1, null] } }, "a partial answer is published unready, never ready");
 
     choose(editorContainer, f.document, 2, 2);
     assert.deepEqual(published.value, { status: "ready", value: { choices: [0, 1, 2] } });
@@ -244,6 +244,37 @@ test("the answer editor restores a saved answer, follows update(), and publishes
     editor.update({ answer: { status: "empty" }, active: true });
     assert.deepEqual(checkedOptions(container), [-1, -1, -1]);
     assert.ok([...container.querySelectorAll<HTMLInputElement>('input[type="radio"]')].every(radio => !radio.disabled));
+  } finally {
+    controller.abort();
+    f.cleanup();
+  }
+});
+
+test("a half-answered passage survives the host's update() re-renders and remounts, and the last choice publishes ready", async () => {
+  const f = fixture();
+  const controller = new AbortController();
+  const input = payload();
+  try {
+    const container = f.document.createElement("div");
+    f.document.body.append(container);
+    const published: PluginQuestionAnswerState[] = [];
+    // The host's draft is the latest publication; it calls update() with it on every render (collapse, expand).
+    const draft = (): PluginQuestionAnswerState => published.at(-1) ?? { status: "empty" };
+    const editor = await f.renderer.mountAnswerEditor(container, editorProps(controller.signal, input, value => { published.push(value); }));
+    choose(container, f.document, 0, 2);
+    choose(container, f.document, 1, 1);
+    editor.update({ answer: draft(), active: false });
+    editor.update({ answer: draft(), active: true });
+    assert.deepEqual(checkedOptions(container), [2, 1, -1]);
+    assert.deepEqual(draft(), { status: "unready", value: { choices: [2, 1, null] } });
+    choose(container, f.document, 2, 3);
+    assert.deepEqual(draft(), { status: "ready", value: { choices: [2, 1, 3] } });
+
+    const remounted = f.document.createElement("div");
+    f.document.body.append(remounted);
+    const partial: PluginQuestionAnswerState = { status: "unready", value: { choices: [2, 1, null] } };
+    await f.renderer.mountAnswerEditor(remounted, { ...editorProps(controller.signal, input, () => {}), answer: partial });
+    assert.deepEqual(checkedOptions(remounted), [2, 1, -1], "a remount restores an unready draft");
   } finally {
     controller.abort();
     f.cleanup();

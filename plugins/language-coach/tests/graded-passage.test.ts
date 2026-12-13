@@ -493,8 +493,13 @@ test("zh-CN merges adjacent segments into the longest list word, so a split know
   const text = "我们分钟鸡蛋牛奶";
   // The real segmenter splits all three words, so the merge (not the dictionary) is what keeps them whole.
   assert.deepEqual(mandarinSegments(text), ["我们", "分", "钟", "鸡", "蛋", "牛", "奶"]);
-  const result = checkPassage({ locale: "zh-CN", text, plannedWords: [], names: [], known, lookup: surface => lookupWord(vocabulary, "zh-CN", surface), workingLevel: 3 });
+  const lookup = (surface: string) => lookupWord(vocabulary, "zh-CN", surface);
+  const result = checkPassage({ locale: "zh-CN", text, plannedWords: [], names: [], known, lookup, workingLevel: 3 });
   assert.deepEqual(result, { accepted: false, problems: ["Text has 8 characters, needs 100 to 200.", "Plan 3 to 5 new words, got 0."] });
+  // The first segment is a list word itself (中), and the longer merge (中国) still wins, so 国 is never a token.
+  assert.deepEqual(mandarinSegments("我们中国。"), ["我们", "中", "国", "。"]);
+  const china = checkPassage({ locale: "zh-CN", text: "我们中国。", plannedWords: [], names: [], known, lookup, workingLevel: 3 });
+  assert.deepEqual(china, { accepted: false, problems: ["Text has 4 characters, needs 100 to 200.", "Plan 3 to 5 new words, got 0."] });
 });
 
 test("a zh-CN passage check leaves pinyin-pro's readings for read-aloud and pronunciation unchanged", async () => {

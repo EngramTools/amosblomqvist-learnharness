@@ -25,23 +25,24 @@ export type PassageQuestionsState = { choices?: readonly unknown[] | null; activ
 
 export type PassageQuestionsHandle = { update(next: PassageQuestionsState): void; dispose(): void };
 
-/** The choices a controlled answer carries, when it is a ready `{ choices: [...] }`. */
+/** The choices a controlled answer carries: a ready `{ choices: [...] }`, or an unready partial one (`null` = unanswered). */
 export function passageChoicesOf(answer: PluginQuestionAnswerState): readonly unknown[] | undefined {
-  return answer.status === "ready" && isRecord(answer.value) && Array.isArray(answer.value.choices) ? answer.value.choices : undefined;
+  return answer.status !== "empty" && isRecord(answer.value) && Array.isArray(answer.value.choices) ? answer.value.choices : undefined;
 }
 
-/** The three comprehension questions, one radio group each; `onChange` fires only once every question has a choice,
- *  each time with a fresh copy, and the initial state (a restored answer, an inactive card) is shown as given. */
+/** The three comprehension questions, one radio group each. Every change publishes a fresh copy of the choices, `null`
+ *  for a question not answered yet, so the host's draft always matches the radios; the initial state (a restored
+ *  answer, an inactive card) is shown as given. */
 export function mountPassageQuestions(
   container: HTMLElement,
   questions: PassageQuestion[],
-  onChange: (choices: number[]) => void,
+  onChange: (choices: Array<number | null>) => void,
   initial: PassageQuestionsState = { active: true },
 ): PassageQuestionsHandle {
   const document = container.ownerDocument;
   const root = document.createElement("div");
   root.className = "lh-coach-passage-questions";
-  const choices: Array<number | undefined> = questions.map(() => undefined);
+  const choices: Array<number | null> = questions.map(() => null);
   const radios: HTMLInputElement[][] = questions.map((question, questionIndex) => {
     const item = document.createElement("fieldset");
     item.className = "lh-coach-passage-questions__item";
@@ -57,7 +58,7 @@ export function mountPassageQuestions(
       radio.name = `lh-coach-passage-question-${questionIndex}`;
       radio.addEventListener("change", () => {
         choices[questionIndex] = optionIndex;
-        if (choices.every(choice => choice !== undefined)) onChange([...choices] as number[]);
+        onChange([...choices]);
       });
       const text = document.createElement("span");
       text.textContent = option;
@@ -72,7 +73,7 @@ export function mountPassageQuestions(
     radios.forEach((group, questionIndex) => {
       if (next.choices !== undefined) {
         const choice = next.choices?.[questionIndex];
-        choices[questionIndex] = typeof choice === "number" && Number.isInteger(choice) && choice >= 0 && choice < group.length ? choice : undefined;
+        choices[questionIndex] = typeof choice === "number" && Number.isInteger(choice) && choice >= 0 && choice < group.length ? choice : null;
       }
       group.forEach((radio, optionIndex) => {
         radio.checked = choices[questionIndex] === optionIndex;
