@@ -28,7 +28,7 @@ export const MANDARIN_UNAVAILABLE = "Mandarin word data is unavailable";
 const EN_WORD_COUNT = { min: 120, max: 200 } as const;
 const ZH_HAN_COUNT = { min: 100, max: 200 } as const;
 const PLANNED_COUNT = { min: 3, max: 5 } as const;
-const EN_TOKEN = /[A-Za-z]+(?:[-'’][A-Za-z]+)*|\d+/g;
+const EN_TOKEN = /\p{L}+(?:[-'’]\p{L}+)*|\d+/gu;
 const HAN_GLOBAL = /[\p{Script=Han}]/gu;
 const HAN_SEGMENT = /^\p{Script=Han}+$/u;
 
@@ -69,7 +69,7 @@ const isWordToken = (token: PassageToken): token is WordToken => token.kind === 
 /** en-US: exact, case-sensitive, word-bounded, with a trailing possessive 's belonging to the name span. */
 function matchEnglishName(text: string, name: string): Array<[number, number]> {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const pattern = new RegExp(`(?<![A-Za-z])${escaped}(?:['’]s)?(?![A-Za-z])`, "g");
+  const pattern = new RegExp(`(?<![\\p{L}])${escaped}(?:['’]s)?(?![\\p{L}])`, "gu");
   return [...text.matchAll(pattern)].map(match => [match.index, match.index + match[0].length] as [number, number]);
 }
 

@@ -705,3 +705,25 @@ test("the teacher instructions and the teach tool are registered for passages", 
     backend.cleanup();
   }
 });
+
+
+test("English reports the complete accented unknown token and uses Unicode name boundaries", () => {
+  const input = {
+    locale: "en-US" as const, text: "café", plannedWords: [], names: [],
+    known: new Set<string>(), lookup: () => ({ status: "no-entry" as const }), workingLevel: 2,
+  };
+  const result = checkPassage(input);
+  assert.ok(!result.accepted && result.problems.includes('Coverage is 0%, needs 95%. Unknown tokens: "café".'));
+  for (const text of ["éAna", "Anaé"]) {
+    const named = checkPassage({ ...input, text, names: ["Ana"] });
+    assert.ok(!named.accepted && named.problems.includes('Declared name "Ana" does not appear in the text.'));
+  }
+});
+
+test("the README defines bank status, working level comparisons, and package licence scope", () => {
+  const readme = fs.readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  assert.ok(readme.includes("each banked word"));
+  assert.ok(readme.includes("below means strictly less than"));
+  assert.ok(readme.includes("band-1 `water`"));
+  assert.ok(readme.includes("The ISC notice below applies to the pinned published package"));
+});

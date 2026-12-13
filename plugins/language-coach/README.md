@@ -150,7 +150,8 @@ code.
 
 - **@pinyin-pro/data** — ISC License, from [chinese-data/pinyin-pro-data](https://github.com/chinese-data/pinyin-pro-data).
   The published package declares `"license": "ISC"` in its `package.json` and ships neither a `LICENSE` file
-  nor a copyright line of its own; the upstream repository's `LICENSE` file is MIT and names the same holder,
+  nor a copyright line of its own. The ISC notice below applies to the pinned published package;
+  the upstream repository separately supplies an MIT `LICENSE` naming
   `Copyright (c) 2024 Chinese-Data`. That copyright line is reproduced below with the ISC permission notice,
   so the notice the licence requires travels with every copy of the bundled dictionary: the build copies this
   README into `language-coach/dist/README.md` and the release zip packages the whole `dist/` tree. Only the
@@ -260,7 +261,7 @@ never saved, saving a blank field leaves the question open.
 
 The profile lives in `learner.json` in this plugin's data directory
 (`<plugins-directory>/language-coach/data/`), beside the other plugin data. The same file
-holds the learner's **word bank** — each graded word as `learning` or `known` — and the
+holds the learner's **word bank** — each banked word as `learning` or `known` — and the
 graded-passage history.
 
 ## Graded passage
@@ -275,15 +276,19 @@ Two terms carry the whole section. The **word list** is the vocabulary bundled f
 language — the HSK list for `zh-CN` and the CEFR-J list for `en-US` (see
 [Data and licence attributions](#data-and-licence-attributions)) — and the **working band**
 is the learner's working level from the [Learning profile](#learning-profile), one step on
-that language's proficiency scale. Before posing it, the plugin checks the passage against
+that language's proficiency scale. They denote the same stored numeric value: below means strictly less than
+that value, and at or above means greater than or equal to it. Before posing it, the plugin checks the passage against
 the word list:
 
 - **Length**: 120 to 200 words for `en-US` (digit runs do not count, and each declared name
   counts as one word), or 100 to 200 Han characters for `zh-CN` (punctuation, digits and
   Latin letters do not count).
 - **Coverage**: at least 95% of the passage's tokens must be known to the learner. Every
-  word list word below the working band, the bank's `known` words (minus its `learning`
-  words), declared proper names and numbers count as known; planned-word occurrences are
+  word list word below the working band and every banked `known` headword enter the known
+  set; then every banked `learning` headword is removed, including words below the working
+  band. For example, at working level 2, band-1 `water` normally counts as known, but a
+  `learning` entry for `water` makes its occurrences unknown for coverage. Declared proper
+  names and numbers count as known; planned-word occurrences are
   exempt from the count. Declared names are matched before segmentation: up to 4 names, exact
   in `en-US` (case-sensitive, `Ana's` matches `Ana`), plain substrings in `zh-CN`.
 - **Planned words**: 3 to 5, mapped to their headwords (so `ferries` is `ferry`), no
