@@ -45,15 +45,20 @@ function wordDue(entry: BankWord, now: number): boolean {
 /** The remembered identities of all processed submissions, per banked word. */
 type ReplayIdentities = Record<string, string[]>;
 
-/** The remembered identities; a missing or unreadable file remembers nothing. */
+/** The remembered identities; only a missing file remembers nothing — a corrupt one fails closed. */
 function readReplayIdentities(dataDirectory: string): ReplayIdentities {
-  let value: unknown;
+  const file = path.join(dataDirectory, REPLAY_FILE);
+  let text: string;
   try {
-    value = JSON.parse(fs.readFileSync(path.join(dataDirectory, REPLAY_FILE), "utf8"));
-  } catch {
-    return {};
+    text = fs.readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw error;
   }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+  const value: unknown = JSON.parse(text);
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(`The word review replay ledger ${REPLAY_FILE} is corrupt.`);
+  }
   const identities: ReplayIdentities = {};
   for (const [key, identity] of Object.entries(value)) {
     if (typeof identity === "string") identities[key] = [identity];
@@ -66,7 +71,10 @@ function readReplayIdentities(dataDirectory: string): ReplayIdentities {
 function writeReplayIdentity(dataDirectory: string, key: string, identity: string): void {
   const identities = readReplayIdentities(dataDirectory);
   identities[key] = [...(identities[key] ?? []), identity];
-  fs.writeFileSync(path.join(dataDirectory, REPLAY_FILE), `${JSON.stringify(identities, null, 2)}\n`);
+  const file = path.join(dataDirectory, REPLAY_FILE);
+  const temporary = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temporary, `${JSON.stringify(identities, null, 2)}\n`);
+  fs.renameSync(temporary, file);
 }
 
 /** The identity of one learner attempt: the problem instance, the direction, the answer. */

@@ -475,7 +475,8 @@ The plugin registers a `word-review` problem type (tool `word_review`) and a
 `word_review_queue` tool for the practice agent. Due `learning` words are served in three
 directions chosen by the word's review count: `read-meaning` (read the word and choose its
 meaning), `hear-meaning` (hear the word and choose its meaning; needs an Azure key and
-region) and `say-word` (see the meaning and say the word, judged like a read-aloud drill).
+region) and `say-word` (see the meaning and say the word, judged like a read-aloud drill;
+needs an Azure key and region, or a TonePerfect key for Mandarin).
 A correct meaning is FSRS Good and a wrong one Again; saying maps the lowest unit score to
 Again (below 60), Good (60–84) or Easy (85 or more). Each rating moves the word's own FSRS
 schedule, and a review whose next interval reaches 21 days moves the word from `learning`
