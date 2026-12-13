@@ -29,13 +29,12 @@ const unheard = { RecognitionStatus: "Success", DisplayText: "I like the zoo.", 
 type Case = { language: "en-US" | "zh-CN"; words: string[]; sentence: unknown; wordReading: (word: string) => unknown };
 
 /** Runs one flow: answer, grade, take the speaking step, say each word, say a sentence. */
-async function runFlow(flow: Case, pick?: string) {
+async function runFlow(flow: Case) {
   const azure = await stubSpeechServer((request, response) => {
     const header = JSON.parse(Buffer.from(String(request.headers["pronunciation-assessment"]), "base64").toString());
-    sendJson(response, 200, header.ReferenceText === "" ? current.sentence : flow.wordReading(header.ReferenceText));
+    sendJson(response, 200, header.ReferenceText === "" ? flow.sentence : flow.wordReading(header.ReferenceText));
   });
   stubs.push(azure);
-  const current = { sentence: flow.sentence };
   const backend = speakingBackend({ judge: { endpointBase: azure.host } });
   await backend.call("save-settings", { key: "azure-key", region: "westus" });
   const { document } = parseHTML("<!doctype html><html><body></body></html>");
@@ -58,7 +57,7 @@ async function runFlow(flow: Case, pick?: string) {
   const container = document.createElement("div");
   document.body.append(container);
   renderer!.mountAnswered!(container, { ...context, answer, grading: { result: graded as unknown as JsonValue } });
-  return { document, container, graded, controller, azure, backend, current, finish: () => { controller.abort(); stop(); backend.cleanup(); } };
+  return { container, graded, azure, finish: () => { controller.abort(); stop(); backend.cleanup(); } };
 }
 
 async function say(scope: Element, capture: Capture): Promise<void> {
@@ -71,13 +70,13 @@ async function say(scope: Element, capture: Capture): Promise<void> {
   await settle();
 }
 
-const cases: Array<[string, Case, string, string, RegExp]> = [
-  ["en-US", { language: "en-US", words: ["friends", "park"], sentence: fixture("azure-unscripted-en-us.json"), wordReading: text => scripted(text, ["f"]) }, "friend", "Last weekend I went to the park with my friends.", /f 94 · ɹ 94 · ɛ 94 · n 94 · d 94 · z 94/],
-  ["zh-CN", { language: "zh-CN", words: ["朋友", "公园"], sentence: fixture("azure-unscripted-zh-cn.json"), wordReading: text => scripted(text, ["peng 2", "you 3"]) }, "朋友", "我周末和朋友一起去公园。", /hé 100 · péng 100 · yǒu 96/],
+const cases: Array<[string, Case, string, RegExp]> = [
+  ["en-US", { language: "en-US", words: ["friends", "park"], sentence: fixture("azure-unscripted-en-us.json"), wordReading: text => scripted(text, ["f"]) }, "Last weekend I went to the park with my friends.", /f 94 · ɹ 94 · ɛ 94 · n 94 · d 94 · z 94/],
+  ["zh-CN", { language: "zh-CN", words: ["朋友", "公园"], sentence: fixture("azure-unscripted-zh-cn.json"), wordReading: text => scripted(text, ["peng 2", "you 3"]) }, "我周末和朋友一起去公园。", /hé 100 · péng 100 · yǒu 96/],
 ];
 
-for (const [name, flow, , recognised, units] of cases) {
-  test(`${name}: the passage result offers the speaking step; each planned word is graded, then a sentence`, async t => {
+for (const [name, flow, recognised, units] of cases) {
+  test(`${name}: the passage result offers the speaking step; each planned word is graded, then a sentence`, async () => {
     const capture = installCapture();
     const f = await runFlow(flow);
     try {
@@ -104,7 +103,7 @@ for (const [name, flow, , recognised, units] of cases) {
   });
 }
 
-test("a sentence without the chosen word says so", async t => {
+test("a sentence without the chosen word says so", async () => {
   const capture = installCapture();
   const f = await runFlow({ language: "en-US", words: ["friends", "park"], sentence: unheard, wordReading: text => scripted(text, ["p"]) });
   try {
