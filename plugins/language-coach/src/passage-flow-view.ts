@@ -114,3 +114,79 @@ export function mountPassageResult(container: HTMLElement, result: PassageResult
   container.append(root);
   return () => root.remove();
 }
+
+export type PassagePlayOptions = {
+  call: (operation: string, input?: unknown) => Promise<unknown>;
+  language: CoachLocale;
+  text: string;
+  /** Test seam; the browser plays a data URL through an audio element. */
+  playAudio?: (source: string) => Promise<void>;
+};
+
+const UNREADABLE_AUDIO = "The passage audio could not be read.";
+
+function audioSource(reply: unknown): { source?: string; reason?: string } {
+  if (!isRecord(reply)) return { reason: UNREADABLE_AUDIO };
+  if (reply.status === "unavailable" && typeof reply.reason === "string") return { reason: reply.reason };
+  if (reply.status !== "ok") return { reason: UNREADABLE_AUDIO };
+  const { audioBase64, contentType } = reply;
+  if (typeof audioBase64 !== "string" || typeof contentType !== "string") return { reason: UNREADABLE_AUDIO };
+  return { source: `data:${contentType};base64,${audioBase64}` };
+}
+
+type PlayControls = {
+  button: HTMLButtonElement;
+  status: HTMLElement;
+  isLive: () => boolean;
+  play: (source: string) => Promise<void>;
+};
+
+/** One press: request the passage audio, show any unavailable reason, then play it. */
+async function playPassage(controls: PlayControls, options: PassagePlayOptions): Promise<void> {
+  const { button, status, isLive } = controls;
+  button.disabled = true;
+  status.textContent = "Loading passage audio…";
+  try {
+    const { source, reason } = audioSource(await options.call("get-passage-audio", { language: options.language, text: options.text }));
+    if (!isLive()) return;
+    status.textContent = reason ?? "";
+    if (source) await controls.play(source);
+  } catch (error) {
+    if (isLive()) status.textContent = error instanceof Error ? error.message : "The passage audio could not be played.";
+  } finally {
+    if (isLive()) button.disabled = false;
+  }
+}
+
+function elementPlayer(audio: HTMLAudioElement): (source: string) => Promise<void> {
+  return async source => {
+    audio.src = source;
+    if (typeof audio.play === "function") await audio.play();
+  };
+}
+
+/** A Play button that requests the passage audio only when pressed; an unavailable reason shows beside it. */
+export function mountPassagePlay(container: HTMLElement, options: PassagePlayOptions): () => void {
+  const document = container.ownerDocument;
+  const root = document.createElement("div");
+  root.className = "lh-coach-passage-play";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "Play passage";
+  const status = document.createElement("span");
+  status.className = "lh-coach-passage-play__status";
+  status.setAttribute("role", "status");
+  let live = true;
+  const audio = document.createElement("audio");
+  const controls: PlayControls = { button, status, isLive: () => live, play: options.playAudio ?? elementPlayer(audio) };
+  button.addEventListener("click", () => {
+    if (!button.disabled) void playPassage(controls, options);
+  });
+  root.append(button, status);
+  container.append(root);
+  return () => {
+    live = false;
+    if (typeof audio.pause === "function") audio.pause();
+    root.remove();
+  };
+}

@@ -15,6 +15,7 @@ import { gradeReadAloud, splitWords } from "./read-aloud-grade.ts";
 import { readAloudInstructions } from "./read-aloud-contract.ts";
 import { definition as passageDefinition, passageInstructions } from "./passage-contract.ts";
 import { type PassageSegmenter } from "./passage-coverage.ts";
+import { synthesizePassage, PASSAGE_TTS_TIMEOUT_MS, type PassageAudioResult } from "./passage-tts.ts";
 import { passageQuestionType } from "./passage-question.ts";
 import {
   synthesizeReference,
@@ -65,6 +66,9 @@ export type LanguageCoachBackendOptions = {
 
 /** Azure assesses at most 30 s of speech, so a longer reference text can never be read in one clip. */
 const REFERENCE_TEXT_MAX_LENGTH = 500;
+
+/** The teacher gets this line with the passage instructions; the practice agent poses questions too, so it needs the line as well. */
+const PRACTICE_PASSAGE_MODE_INSTRUCTION = "Use the mode that learner_profile reports as nextPassageMode and ask for nothing else: the plugin schedules it and rejects any other mode.";
 
 function readText(input: unknown, field: "referenceText" | "text"): string {
   if (!isRecord(input) || typeof input[field] !== "string") throw new Error("Expected reference text.");
@@ -338,6 +342,21 @@ function assessmentHandlers(deps: AssessmentHandlerDeps): (() => void)[] {
         judgeClient: judgeFor(settings, locale, options),
       });
     }),
+    ctx.handle("get-passage-audio", async (input): Promise<PassageAudioResult> => {
+      assertActive();
+      const record = isRecord(input) ? input : {};
+      const language = normalizeTargetLanguage(record.language);
+      return synthesizePassage({
+        subscriptionKey: settings.azureSpeechKey ?? "",
+        region: settings.azureRegion ?? "",
+        voice: voiceFor(settings, language),
+        text: typeof record.text === "string" ? record.text : "",
+        locale: language,
+        cacheDirectory: path.join(ctx.dataDirectory, "passage-audio"),
+        ...options.referenceTts,
+        timeoutMs: options.referenceTts?.timeoutMs ?? PASSAGE_TTS_TIMEOUT_MS,
+      });
+    }),
     ctx.handle(LESSON_PAIRS_OPERATION, input => {
       assertActive();
       const language = normalizeTargetLanguage(isRecord(input) ? input.language : undefined);
@@ -432,6 +451,8 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
     if (disposed || ctx.signal.aborted) throw new Error("Language coach is disabled.");
   };
 
+  const canListen = () => Boolean(settings.azureSpeechKey?.trim() && settings.azureRegion?.trim());
+
   const disposers = [
     ...settingsHandlers(ctx, settings, assertActive),
     ...learnerHandlers(ctx, settings, assertActive),
@@ -446,11 +467,12 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
     disposers.push(ctx.registerInstructions({ agents: ["teacher"], text: `${readAloudInstructions} ${pronunciationLessonInstructions} ${passageInstructions}` }));
     disposers.push(ctx.registerQuestionType(readAloudQuestionType(options, () => settings, ctx.dataDirectory, reviews)));
     disposers.push(ctx.registerQuestionType(pronunciationLessonDefinition));
-    disposers.push(ctx.registerQuestionType(passageQuestionType(options, ctx.dataDirectory, ctx.directory)));
+    disposers.push(ctx.registerQuestionType(passageQuestionType(options, ctx.dataDirectory, ctx.directory, canListen)));
     disposers.push(ctx.registerInstructions({ agents: ["teacher", "practice"], text: LEARNER_PROFILE_INSTRUCTIONS }));
+    disposers.push(ctx.registerInstructions({ agents: ["practice"], text: PRACTICE_PASSAGE_MODE_INSTRUCTION }));
     disposers.push(ctx.registerTools({
       agents: ["teacher", "practice"],
-      create: () => learnerProfileTools(ctx.dataDirectory, () => coachProfile(settings).targetLanguage),
+      create: () => learnerProfileTools(ctx.dataDirectory, () => coachProfile(settings).targetLanguage, canListen),
     }));
     if (reviews) registerSpokenReview(ctx, disposers, reviews, settings, options, now);
     registerWordReview(ctx, disposers, ctx.dataDirectory, settings, options, now, assertActive);

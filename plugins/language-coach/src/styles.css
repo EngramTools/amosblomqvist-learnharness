@@ -365,3 +365,9 @@
   font-size: 0.85rem;
   color: var(--lh-muted, #666);
 }
+
+.lh-coach-passage-play {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
