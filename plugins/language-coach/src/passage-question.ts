@@ -89,13 +89,15 @@ function knownHeadwords(language: LanguageVocabulary, workingLevel: number, stor
   return known;
 }
 
-function validatePassageQuestion(
-  payload: unknown,
-  vocabulary: Vocabulary,
-  dataDirectory: string,
-  canListen: boolean,
-  segmenter?: PassageSegmenter,
-): string[] | undefined {
+type PassageValidation = {
+  vocabulary: Vocabulary;
+  dataDirectory: string;
+  canListen: boolean;
+  segmenter?: PassageSegmenter;
+};
+
+function validatePassageQuestion(payload: unknown, validation: PassageValidation): string[] | undefined {
+  const { vocabulary, dataDirectory, canListen, segmenter } = validation;
   const shapeProblems = passagePayloadProblems(payload);
   if (shapeProblems.length > 0) return shapeProblems;
   const record = payload as PassagePayload;
@@ -166,7 +168,7 @@ export function passageQuestionType(
   return {
     ...passageDefinition,
     validateQuestion: (context: PluginQuestionValidationContext<unknown>) =>
-      validatePassageQuestion(context.input.payload, vocabulary, dataDirectory, canListen(), options.segmenter),
+      validatePassageQuestion(context.input.payload, { vocabulary, dataDirectory, canListen: canListen(), segmenter: options.segmenter }),
     validateAnswer: (context: PluginQuestionAnswerValidationContext<unknown, unknown>) => validatePassageAnswer(context.answer),
     gradeAnswer: (gradingContext: PluginQuestionGradingContext<unknown, unknown>) => {
       gradingContext.signal.throwIfAborted();

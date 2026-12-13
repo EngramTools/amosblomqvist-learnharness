@@ -16,8 +16,10 @@ import type {
 } from "learnharness-plugin-api";
 import { activate as activateBackend } from "../src/backend.ts";
 import { activate as activateFrontend } from "../src/main.ts";
+import { LearnerStore } from "../src/learner-store.ts";
 import type { PassageAnswer, PassagePayload, PassageQuestion } from "../src/passage-contract.ts";
 import { nextPassageMode, type PassageHistoryEntry } from "../src/passage-mode.ts";
+import type { ReferenceTtsRuntime } from "../src/reference-tts.ts";
 import { PASSAGE_EN_VOCAB, PASSAGE_ZH_GLOSSES, PASSAGE_ZH_VOCAB } from "./fixtures/passage-vocab.ts";
 import { sendJson, stubSpeechServer, type StubServer } from "./support/http-stub.ts";
 
@@ -52,6 +54,12 @@ test("only the last 6 passages of each mode count", () => {
     ...Array.from({ length: 6 }, (_, i) => entry("read-first", 0.9, 7 + i)),
   ];
   assert.equal(nextPassageMode(history), "read-first", "the old 0 is outside the window, so listening (1) beats reading (0.9)");
+  const sixth = [
+    entry("listen-first", 0, 0),
+    ...Array.from({ length: 5 }, (_, i) => entry("listen-first", 1, 1 + i)),
+    ...Array.from({ length: 6 }, (_, i) => entry("read-first", 0.9, 6 + i)),
+  ];
+  assert.equal(nextPassageMode(sixth), "listen-first", "the 0 is the 6th listen-first score, so listening (0.833) is weaker than reading (0.9)");
 });
 
 const QUESTIONS: PassageQuestion[] = [
@@ -76,7 +84,7 @@ type Fixture = {
   cleanup: () => void;
 };
 
-function fixture(referenceTts: { endpointBase?: string; timeoutMs?: number } = {}): Fixture {
+function fixture(referenceTts: ReferenceTtsRuntime = {}): Fixture {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "passage-listening-"));
   temporary.push(root);
   const directory = path.join(root, "plugin");
@@ -159,10 +167,31 @@ test("the scheduler gates graded-passage and learner_profile; no Azure key sched
     assert.deepEqual(validate(f, payload("listen-first")), ["The next passage must be read-first (scheduled by the plugin)."]);
     assert.equal(validate(f, payload("read-first")), undefined);
 
-    await f.call("save-settings", { key: "k", region: "eastus" });
+    await f.call("save-settings", { key: "k" });
+    assert.equal(await profileMode(f), "read-first", "a key without a region cannot play");
+    assert.deepEqual(validate(f, payload("listen-first")), ["The next passage must be read-first (scheduled by the plugin)."]);
+
+    await f.call("save-settings", { region: "eastus" });
     assert.equal(await profileMode(f), "listen-first");
     assert.deepEqual(validate(f, payload("read-first")), ["The next passage must be listen-first (scheduled by the plugin)."]);
     assert.equal(validate(f, payload("listen-first")), undefined);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("grading a listen-first passage records listen-first, the scheduler's input", async () => {
+  const f = fixture();
+  try {
+    await f.call("save-learner-profile", { locale: "en-US", workingLevel: 2 });
+    await f.call("save-settings", { key: "k", region: "eastus" });
+    const input = payload("listen-first");
+    f.passage.gradeAnswer!({
+      input: { question: "q", type: "check", nodeId: "n", payload: input },
+      answer: { choices: [0, 1, 2] },
+      signal: new AbortController().signal,
+    } as never);
+    assert.deepEqual(LearnerStore.load(f.dataDirectory).passages("en-US").map(passage => passage.mode), ["listen-first"]);
   } finally {
     f.cleanup();
   }
@@ -194,6 +223,8 @@ test("get-passage-audio escapes the text, caches per voice and never caches fail
     assert.equal(first.status, "ok");
     assert.ok(first.audioBase64);
     assert.equal(server.requests.length, 1);
+    assert.equal(server.requests[0]!.headers["x-microsoft-outputformat"], "audio-24khz-48kbitrate-mono-mp3");
+    assert.ok(fs.readdirSync(path.join(f.dataDirectory, "passage-audio")).length > 0, "cached under passage-audio");
     const body = server.requests[0]!.body.toString();
     assert.match(body, /你好 &amp; &lt;好&gt; 吗/);
     assert.match(body, /zh-CN-XiaoxiaoNeural/);
@@ -203,30 +234,60 @@ test("get-passage-audio escapes the text, caches per voice and never caches fail
     await f.call("get-passage-audio", { language: "zh-CN", text });
     assert.equal(server.requests.length, 2, "another voice is another entry");
 
+    const longest = await f.call("get-passage-audio", { language: "zh-CN", text: "好".repeat(2000) }) as { status: string };
+    assert.equal(longest.status, "ok", "exactly 2,000 characters still plays");
+    assert.equal(server.requests.length, 3);
     const long = await f.call("get-passage-audio", { language: "zh-CN", text: "好".repeat(2001) }) as { status: string };
     assert.equal(long.status, "unavailable");
-    assert.equal(server.requests.length, 2);
+    assert.equal(server.requests.length, 3);
   } finally {
     f.cleanup();
     await server.close();
   }
 });
 
-test("a server error and a timeout are unavailable and not cached", async () => {
-  for (const [status, delay, timeoutMs] of [[500, 0, undefined], [200, 300, 50]] as const) {
+test("a server error and a timeout are unavailable, name the passage audio and are not cached", async () => {
+  const cases = [
+    [500, 0, undefined, "Azure passage audio failed (500)."],
+    [200, 300, 50, "Azure passage audio timed out."],
+  ] as const;
+  for (const [status, delay, timeoutMs, reason] of cases) {
     const server = await speechServer(status, delay);
     const f = fixture({ endpointBase: server.host, timeoutMs });
     try {
       await f.call("save-settings", { key: "k", region: "eastus" });
       for (let attempt = 1; attempt <= 2; attempt++) {
-        const result = await f.call("get-passage-audio", { language: "en-US", text: "Hello." }) as { status: string };
-        assert.equal(result.status, "unavailable");
+        const result = await f.call("get-passage-audio", { language: "en-US", text: "Hello." });
+        assert.deepEqual(result, { status: "unavailable", reason });
         assert.equal(server.requests.length, attempt, "the failure was not cached");
       }
     } finally {
       f.cleanup();
       await server.close();
     }
+  }
+});
+
+test("passage audio waits 30 seconds by default before it times out", async t => {
+  const signals: AbortSignal[] = [];
+  const pendingFetch = ((_url: unknown, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    const signal = init!.signal!;
+    signals.push(signal);
+    signal.addEventListener("abort", () => reject(new Error("aborted")));
+  })) as typeof fetch;
+  const f = fixture({ fetch: pendingFetch });
+  try {
+    await f.call("save-settings", { key: "k", region: "eastus" });
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const result = f.call("get-passage-audio", { language: "en-US", text: "Hello." });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(signals.length, 1, "the request was sent");
+    t.mock.timers.tick(29_999);
+    assert.equal(signals[0]!.aborted, false, "still waiting just under 30 s");
+    t.mock.timers.tick(1);
+    assert.deepEqual(await result, { status: "unavailable", reason: "Azure passage audio timed out." });
+  } finally {
+    f.cleanup();
   }
 });
 
@@ -260,7 +321,9 @@ test("a listen-first passage withholds its text until answered; Play requests au
       answer: { choices: [0, 1, 2] },
       grading: { result: { status: "ok", version: 1, score: 1, correct: [true, true, true], plannedWords: ["ferry"] } as unknown as JsonValue },
     });
-    assert.equal(f.document.body.textContent?.includes("ferry"), true, "the text appears after the answers");
+    const revealed = answered.querySelector(".lh-coach-passage__text");
+    assert.ok(revealed, "the text appears after the answers");
+    assert.equal(revealed.textContent?.includes("water"), true);
   } finally {
     controller.abort();
     f.cleanup();

@@ -65,6 +65,7 @@ export async function synthesizePassage(options: PassageTtsOptions): Promise<Pas
     ssml: ssmlFor(options),
     outputFormat: PASSAGE_OUTPUT_FORMAT,
     accept: CONTENT_TYPE,
+    audioName: "passage audio",
     timeoutMs: options.timeoutMs ?? PASSAGE_TTS_TIMEOUT_MS,
     fetch: options.fetch ?? fetch,
   });

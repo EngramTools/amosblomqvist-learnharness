@@ -52,6 +52,8 @@ export type AzureRequest = {
   endpoint: string;
   /** Defaults to the reference clip format. */
   outputFormat?: string;
+  /** What failure messages call the audio; defaults to "reference audio". */
+  audioName?: string;
   accept?: string;
   subscriptionKey: string;
   ssml: string;
@@ -76,24 +78,25 @@ async function discardBody(response: Response): Promise<void> {
   try { await response.arrayBuffer(); } catch { /* connection cleanup best-effort */ }
 }
 
-async function readAudioResponse(response: Response, timedOut: () => boolean): Promise<AzureResult> {
+async function readAudioResponse(response: Response, timedOut: () => boolean, audioName: string): Promise<AzureResult> {
   if (!response.ok) {
     await discardBody(response);
-    return unavailable(`Azure reference audio failed (${response.status}).`);
+    return unavailable(`Azure ${audioName} failed (${response.status}).`);
   }
   let body: ArrayBuffer;
   try {
     body = await response.arrayBuffer();
   } catch {
-    return unavailable(timedOut() ? "Azure reference audio timed out." : "Azure returned unreadable reference audio.");
+    return unavailable(timedOut() ? `Azure ${audioName} timed out.` : `Azure returned unreadable ${audioName}.`);
   }
   const audio = new Uint8Array(body);
-  if (!audio.length) return unavailable("Azure returned empty reference audio.");
-  if (audio.length > MAX_REFERENCE_AUDIO_BYTES) return unavailable("Azure returned too much reference audio.");
+  if (!audio.length) return unavailable(`Azure returned empty ${audioName}.`);
+  if (audio.length > MAX_REFERENCE_AUDIO_BYTES) return unavailable(`Azure returned too much ${audioName}.`);
   return { status: "ok", audio };
 }
 
 export async function requestAzureAudio(request: AzureRequest): Promise<AzureResult> {
+  const audioName = request.audioName ?? "reference audio";
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -115,8 +118,8 @@ export async function requestAzureAudio(request: AzureRequest): Promise<AzureRes
       // A redirect is never followed, so the subscription key cannot reach another origin.
       redirect: "manual",
     }).catch(() => null);
-    if (!response) return unavailable(timedOut ? "Azure reference audio timed out." : "Azure reference audio could not be reached.");
-    return await readAudioResponse(response, () => timedOut);
+    if (!response) return unavailable(timedOut ? `Azure ${audioName} timed out.` : `Azure ${audioName} could not be reached.`);
+    return await readAudioResponse(response, () => timedOut, audioName);
   } finally {
     clearTimeout(timer);
   }
