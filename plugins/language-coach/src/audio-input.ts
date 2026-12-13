@@ -30,3 +30,15 @@ export function readRecording(answer: unknown): Uint8Array {
   if (!isRecord(answer) || typeof answer.recording !== "string") throw new Error("Expected a recorded WAV clip.");
   return decodeWavBase64(answer.recording.trim());
 }
+
+const SENTENCE_TOO_LONG = "Recording is too long (30 seconds at most).";
+
+/** A free-sentence clip: the same bounds as a read-aloud clip, with the speaking step's own too-long message. */
+export function readSentenceRecording(answer: unknown): Uint8Array {
+  try {
+    return readRecording(answer);
+  } catch (error) {
+    if (error instanceof Error && error.message === CLIP_TOO_LONG) throw new Error(SENTENCE_TOO_LONG);
+    throw error;
+  }
+}
