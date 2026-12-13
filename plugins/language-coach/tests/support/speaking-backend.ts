@@ -12,6 +12,14 @@ const EN_VOCAB = {
   inflections: [["went", { headword: "go", band: 1 }], ["friends", { headword: "friend", band: 1 }]],
 };
 
+/** Small Mandarin word data in the HSK build's shape: the fixture sentences' words, 我们 (so 我 is not found inside it),
+ *  and list words the real segmenter splits (不|客气, 中|国). */
+const ZH_VOCAB = [
+  ["我", "wǒ", 1], ["我们", "wǒ men", 1], ["和", "hé", 1], ["去", "qù", 1], ["朋友", "péng you", 1], ["一起", "yì qǐ", 1],
+  ["公园", "gōng yuán", 2], ["周末", "zhōu mò", 3], ["不客气", "bú kè qi", 1], ["中国", "zhōng guó", 1], ["觉得", "jué de", 1],
+  ["很", "hěn", 1], ["好", "hǎo", 1],
+];
+
 export type SpeakingBackend = {
   call: (name: string, input?: unknown) => Promise<unknown>;
   dataDirectory: string;
@@ -19,12 +27,15 @@ export type SpeakingBackend = {
   cleanup: () => void;
 };
 
-/** The real backend over the English word data; `options` points its judges at stubs. */
-export function speakingBackend(options: LanguageCoachBackendOptions = {}): SpeakingBackend {
+/** The real backend over the English and Mandarin word data; `options` points its judges at stubs, and `zhVocab`
+ *  replaces the Mandarin list file's content. */
+export function speakingBackend(options: LanguageCoachBackendOptions = {}, zhVocab = JSON.stringify(ZH_VOCAB)): SpeakingBackend {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "passage-speaking-"));
   const directory = path.join(root, "plugin");
   fs.mkdirSync(path.join(directory, "vocab"), { recursive: true });
   fs.writeFileSync(path.join(directory, "vocab", "en-US.json"), JSON.stringify(EN_VOCAB));
+  fs.writeFileSync(path.join(directory, "vocab", "zh-CN.json"), zhVocab);
+  fs.writeFileSync(path.join(directory, "vocab", "zh-CN-glosses.json"), "{}");
   const dataDirectory = path.join(root, "data");
   fs.mkdirSync(dataDirectory);
   const handlers = new Map<string, (input: unknown) => unknown | Promise<unknown>>();

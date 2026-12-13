@@ -30,8 +30,11 @@ type Case = { language: "en-US" | "zh-CN"; words: string[]; sentence: unknown; w
 
 /** Runs one flow: answer, grade, take the speaking step, say each word, say a sentence. */
 async function runFlow(flow: Case) {
+  // Every scripted word request's reference text, so a test can check which word each row graded.
+  const references: string[] = [];
   const azure = await stubSpeechServer((request, response) => {
     const header = JSON.parse(Buffer.from(String(request.headers["pronunciation-assessment"]), "base64").toString());
+    if (header.ReferenceText !== "") references.push(header.ReferenceText);
     sendJson(response, 200, header.ReferenceText === "" ? flow.sentence : flow.wordReading(header.ReferenceText));
   });
   stubs.push(azure);
@@ -57,7 +60,7 @@ async function runFlow(flow: Case) {
   const container = document.createElement("div");
   document.body.append(container);
   renderer!.mountAnswered!(container, { ...context, answer, grading: { result: graded as unknown as JsonValue } });
-  return { container, graded, azure, finish: () => { controller.abort(); stop(); backend.cleanup(); } };
+  return { container, graded, azure, references, finish: () => { controller.abort(); stop(); backend.cleanup(); } };
 }
 
 async function say(scope: Element, capture: Capture): Promise<void> {
@@ -89,6 +92,7 @@ for (const [name, flow, recognised, units] of cases) {
         await say(row, capture);
         assert.equal(row.querySelectorAll(".lh-coach-read-aloud__word").length > 0, true, `a graded row for ${(row as HTMLElement).dataset.word}`);
       }
+      assert.deepEqual(f.references, f.graded.status === "ok" ? f.graded.plannedWords : [], "each row graded its own planned word");
       const section = f.container.querySelector(".lh-coach-speaking__sentence")!;
       await say(section, capture);
       assert.match(section.textContent ?? "", /Used the word/);
@@ -136,6 +140,24 @@ test("the speaking recording stops by itself at 30 seconds", async t => {
     t.mock.timers.tick(1);
     await settle();
     assert.equal(f.azure.requests.length, 1, "the clip was sent once the limit stopped it");
+  } finally {
+    capture.restore();
+    f.finish();
+  }
+});
+
+test("picking another word makes it the sentence's target", async () => {
+  const capture = installCapture();
+  const f = await runFlow({ language: "en-US", words: ["friends", "park"], sentence: fixture("azure-unscripted-en-us.json"), wordReading: text => scripted(text, ["p"]) });
+  try {
+    f.container.querySelector<HTMLButtonElement>(".lh-coach-speaking-offer__button")!.click();
+    const section = f.container.querySelector(".lh-coach-speaking__sentence")!;
+    const park = [...section.querySelectorAll<HTMLInputElement>('input[type="radio"]')].find(radio => radio.value === "park")!;
+    park.checked = true;
+    park.dispatchEvent(new section.ownerDocument.defaultView!.Event("change"));
+    await say(section, capture);
+    assert.match(section.textContent ?? "", /Used the word/);
+    assert.equal(section.querySelector(".lh-coach-speaking__units")?.textContent?.startsWith("park:"), true, "the park word's scores, not friends'");
   } finally {
     capture.restore();
     f.finish();

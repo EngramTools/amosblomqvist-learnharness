@@ -56,8 +56,11 @@ test("en-US: the unscripted request carries an empty reference text, and the mat
 });
 
 test("zh-CN: 朋友 is found inside the Azure word 和朋友, whose syllables come back", async () => {
-  const b = await backend(await stub(ZH));
+  const azure = await stub(ZH);
+  const b = await backend(azure);
   const result = await sentence(b, "朋友", "zh-CN");
+  const header = JSON.parse(Buffer.from(String(azure.requests[0]!.headers["pronunciation-assessment"]), "base64").toString());
+  assert.deepEqual([header.ReferenceText, header.EnableMiscue, header.PhonemeAlphabet, header.EnableProsodyAssessment], ["", false, "SAPI", undefined], "zh-CN is unscripted with SAPI phonemes and no prosody");
   assert.equal(result.understood, true);
   assert.equal(result.word.word, "和朋友");
   assert.deepEqual(result.word.syllables.map((syllable: { syllable: string }) => syllable.syllable), ["he2", "peng2", "you3"]);
@@ -102,6 +105,62 @@ test("understood rule: zh-CN 我 is not found in 我们 and is found as its own 
   };
   assert.equal(await run("我们去", ["我们", "去"]), false);
   assert.equal(await run("我去", ["我", "去"]), true);
+});
+
+type ChineseCase = { text: string; words: string[]; target: string; segments?: string[] };
+
+/** A zh-CN recognition of `text` whose Azure words are `words`, judged with the real segmenter unless `segments` is given. */
+async function chineseSentence({ text, words, target, segments }: ChineseCase) {
+  const server = await stub({ RecognitionStatus: "Success", DisplayText: text, NBest: [{ AccuracyScore: 90, FluencyScore: 80, Words: words.map(Word => ({ Word, AccuracyScore: 90, ErrorType: "None" })) }] });
+  const b = speakingBackend({ judge: { endpointBase: server.host }, segmenter: segments && (() => segments) });
+  await b.call("save-settings", { key: "azure-key", region: "westus" });
+  try {
+    return await sentence(b, target, "zh-CN");
+  } finally {
+    b.cleanup();
+  }
+}
+
+test("understood rule: zh-CN list words the segmenter splits are found whole, as the reader shows them", async () => {
+  const thanks = await chineseSentence({ text: "不客气。", words: ["不客气"], target: "不客气" });
+  assert.equal(thanks.understood, true, "不|客气 is the list word 不客气");
+  assert.equal(thanks.word.word, "不客气");
+  const china = await chineseSentence({ text: "我觉得中国很好。", words: ["我", "觉得", "中国", "很好"], target: "中国" });
+  assert.equal(china.understood, true, "中|国 is the list word 中国");
+  assert.equal(china.word.word, "中国");
+  const real = await chineseSentence({ text: "我们去", words: ["我们", "去"], target: "我" });
+  assert.equal(real.understood, false, "the real segmenter and the list keep 我们 whole");
+});
+
+test("the matched word is the Azure word at the match, not the first word containing it", async () => {
+  const b = await backend(await stub(recognition("The party had art.")));
+  const english = await sentence(b, "art");
+  b.cleanup();
+  assert.equal(english.understood, true);
+  assert.equal(english.word.word, "art");
+  const skipped = await backend(await stub({ ...recognition("The party had art."), NBest: [{ AccuracyScore: 90, FluencyScore: 80, Words: ["the", "had", "art"].map(Word => ({ Word, AccuracyScore: 90, ErrorType: "None" })) }] }));
+  const uncovered = await sentence(skipped, "party");
+  skipped.cleanup();
+  assert.deepEqual([uncovered.understood, uncovered.word], [true, null], "no Azure word covers party, so no later word stands in");
+  const chinese = await chineseSentence({ text: "我们和我", words: ["我们", "和", "我"], target: "我", segments: ["我们", "和", "我"] });
+  assert.equal(chinese.understood, true);
+  assert.equal(chinese.word.word, "我");
+});
+
+test("an unscripted reply without an accuracy or fluency score is unavailable, never a zero", async () => {
+  for (const scores of [{ AccuracyScore: 90 }, { FluencyScore: 80 }]) {
+    const b = await backend(await stub({ RecognitionStatus: "Success", DisplayText: "My friends came.", NBest: [{ ...scores, Words: [] }] }));
+    assert.deepEqual(await sentence(b, "friend"), { status: "unavailable", reason: "Azure returned an unexpected pronunciation payload." }, JSON.stringify(scores));
+    b.cleanup();
+  }
+});
+
+test("unreadable Mandarin word data makes a zh-CN sentence unavailable instead of unheard", async () => {
+  const server = await stub(ZH);
+  const b = speakingBackend({ judge: { endpointBase: server.host } }, "not json");
+  await b.call("save-settings", { key: "azure-key", region: "westus" });
+  assert.deepEqual(await sentence(b, "朋友", "zh-CN"), { status: "unavailable", reason: "Mandarin word data is unavailable" });
+  b.cleanup();
 });
 
 test("targets that normalise to nothing are rejected with no request", async () => {
