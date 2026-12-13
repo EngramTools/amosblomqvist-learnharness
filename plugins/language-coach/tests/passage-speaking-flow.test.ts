@@ -51,6 +51,9 @@ async function runFlow(flow: Case) {
     },
     registerProblemRenderer: () => () => {},
     registerSettings: () => () => {},
+    registerAction: () => () => {},
+    placeAction: () => () => {},
+    registerView: () => () => {},
   } as unknown as PluginFrontendContext);
   const controller = new AbortController();
   const payload: PassagePayload = { language: flow.language, text: "Text.", plannedWords: flow.words, names: [], questions: QUESTIONS, mode: "read-first" };

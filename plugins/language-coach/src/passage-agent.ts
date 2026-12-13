@@ -11,7 +11,7 @@ import { isRecord } from "./json-record.ts";
 import type { LearnerProfileView } from "./learner-store.ts";
 import { LearnerStore } from "./learner-store.ts";
 import { learnerProfileTools } from "./learner-profile-tools.ts";
-import type { PassageAnswer, PassageMode, PassagePayload } from "./passage-contract.ts";
+import type { PassageAnswer, PassageMode, PassagePayload, PassageResult } from "./passage-contract.ts";
 import { definition as passageDefinition } from "./passage-contract.ts";
 import type { PassageSegmenter } from "./passage-coverage.ts";
 import {
@@ -27,6 +27,8 @@ import type { Vocabulary } from "./vocab-lookup.ts";
 export const PASSAGE_NO_LEVEL = "Run the placement check first (ask the teacher in a teaching session).";
 /** The read-or-listen start message when the cheap model slot is unset. */
 export const CHEAP_SLOT_MISSING = "Configure the cheap model slot in LearnHarness settings to use Read or listen.";
+/** The grading message when the agent id names no accepted passage. */
+export const NO_ACCEPTED_PASSAGE = "No accepted passage for this request.";
 
 /** The dependencies the passage agent and its handlers share with the rest of the backend. */
 export type PassageAgentDeps = {
@@ -130,41 +132,77 @@ function passageAgentDefinition(id: string, model: PluginModelSpec, ctx: PluginB
   };
 }
 
+/** The request id of a start-passage input; throws when it is missing or blank. */
+function requestIdOf(input: unknown): string {
+  const requestId = isRecord(input) ? input.requestId : undefined;
+  if (typeof requestId !== "string" || !requestId.trim()) throw new Error("Expected a request id.");
+  return requestId;
+}
+
+/** The agent id of a get-passage-agent or grade-passage-answer input; throws when it is missing or blank. */
+function agentIdOf(input: unknown): string {
+  const id = isRecord(input) ? input.id : undefined;
+  if (typeof id !== "string" || !id.trim()) throw new Error("Expected an agent id.");
+  return id;
+}
+
+/** The learner's profile with the scheduled mode; throws the placement message when there is no working level. */
+function requireLevel(deps: PassageAgentDeps): LearnerProfileView & { nextPassageMode: PassageMode } {
+  const locale = coachProfile(deps.settings).targetLanguage;
+  const store = LearnerStore.load(deps.dataDirectory);
+  const profile = store.read(locale);
+  if (profile.workingLevel === null) throw new Error(PASSAGE_NO_LEVEL);
+  return { ...profile, nextPassageMode: scheduledPassageMode(store, locale, deps.canListen()) };
+}
+
+/** Starts one passage run: the level check, the cheap model, the agent registered once per model, then one prompt. */
+function passageStarter(ctx: PluginBackendContext, deps: PassageAgentDeps): (requestId: string) => Promise<{ id: string }> {
+  const registered = new Set<string>();
+
+  // Recorded only once register returns, so a failed registration is attempted again on the next start.
+  const ensureRegistered = (model: PluginModelSpec): string => {
+    const definitionId = passageAgentDefinitionId(model);
+    if (registered.has(definitionId)) return definitionId;
+    const unregister = ctx.agents.register(passageAgentDefinition(definitionId, model, ctx, deps));
+    registered.add(definitionId);
+    ctx.cleanup(unregister);
+    return definitionId;
+  };
+
+  const sendPrompt = async (definitionId: string, prompt: string, requestId: string) => {
+    const conversation = ctx.agents.create(definitionId);
+    await ctx.agents.send(conversation.id, prompt, { requestId, purpose: "user" });
+    return { id: conversation.id };
+  };
+
+  return async requestId => {
+    const profile = requireLevel(deps);
+    const model = cheapModel(await ctx.inference.catalog());
+    return sendPrompt(ensureRegistered(model), passagePrompt(profile), requestId);
+  };
+}
+
 /** The read-or-listen backend handlers: start a passage agent per request, and read its status and accepted passage. */
 export function passageAgentHandlers(ctx: PluginBackendContext, deps: PassageAgentDeps): (() => void)[] {
-  const registered = new Set<string>();
-  const conversations = new Map<string, string>();
+  const startPassage = passageStarter(ctx, deps);
+  // One start per request id, reserved in the same tick as the check, so a concurrent or replayed call shares it.
+  const starts = new Map<string, Promise<{ id: string }>>();
 
   return [
-    ctx.handle("start-passage", async input => {
+    ctx.handle("start-passage", input => {
       deps.assertActive();
-      const requestId = isRecord(input) ? input.requestId : undefined;
-      if (typeof requestId !== "string" || !requestId.trim()) throw new Error("Expected a request id.");
-      const existing = conversations.get(requestId);
-      if (existing) return { id: existing };
-
-      const locale = coachProfile(deps.settings).targetLanguage;
-      const store = LearnerStore.load(deps.dataDirectory);
-      const profile = store.read(locale);
-      if (profile.workingLevel === null) throw new Error(PASSAGE_NO_LEVEL);
-
-      const model = cheapModel(await ctx.inference.catalog());
-      const definitionId = passageAgentDefinitionId(model);
-      if (!registered.has(definitionId)) {
-        registered.add(definitionId);
-        ctx.cleanup(ctx.agents.register(passageAgentDefinition(definitionId, model, ctx, deps)));
-      }
-      const conversation = ctx.agents.create(definitionId);
-      const prompt = passagePrompt({ ...profile, nextPassageMode: scheduledPassageMode(store, locale, deps.canListen()) });
-      await ctx.agents.send(conversation.id, prompt, { requestId, purpose: "user" });
-      conversations.set(requestId, conversation.id);
-      return { id: conversation.id };
+      const requestId = requestIdOf(input);
+      const reserved = starts.get(requestId);
+      if (reserved) return reserved;
+      const started = startPassage(requestId);
+      starts.set(requestId, started);
+      // A failed start releases its request id, so a retry with the same id runs again from the top.
+      started.catch(() => { if (starts.get(requestId) === started) starts.delete(requestId); });
+      return started;
     }),
     ctx.handle("get-passage-agent", input => {
       deps.assertActive();
-      const id = isRecord(input) ? input.id : undefined;
-      if (typeof id !== "string" || !id.trim()) throw new Error("Expected an agent id.");
-      const snapshot = ctx.agents.get(id);
+      const snapshot = ctx.agents.get(agentIdOf(input));
       const passage = acceptedPassage(snapshot);
       return {
         status: snapshot.status,
@@ -175,24 +213,31 @@ export function passageAgentHandlers(ctx: PluginBackendContext, deps: PassageAge
   ];
 }
 
-/** The view's grading bridge: the same logic as the graded-passage gradeAnswer, over the same word-bank writes. */
+/** The passage a passage agent's submit_passage accepted (it passed the coverage and mode checks), or the no-passage error. */
+function storedPassage(ctx: PluginBackendContext, id: string): PassagePayload {
+  const snapshot = ctx.agents.get(id);
+  const passage = snapshot.definitionId.startsWith("passage_") ? acceptedPassage(snapshot) : undefined;
+  if (!passage) throw new Error(NO_ACCEPTED_PASSAGE);
+  return passage;
+}
+
+/** The view's grading bridge: the agent's stored passage graded once, by the same logic and word-bank writes as gradeAnswer. */
 export function gradePassageAnswerHandler(ctx: PluginBackendContext, deps: PassageAgentDeps): (() => void)[] {
+  const graded = new Map<string, PassageResult>();
   return [
     ctx.handle("grade-passage-answer", input => {
       deps.assertActive();
-      const record = isRecord(input) ? input : undefined;
-      const payload = record?.payload;
-      const answer = record?.answer;
-      if (!isRecord(payload)) throw new Error("Expected a passage payload.");
+      const id = agentIdOf(input);
+      const answer = isRecord(input) ? input.answer : undefined;
       const problems = validatePassageAnswer(answer);
       if (problems) throw new Error(problems[0]);
-      return gradePassageAnswer(
-        payload as unknown as PassagePayload,
-        answer as PassageAnswer,
-        deps.vocabulary,
-        deps.dataDirectory,
-        deps.options.now ?? Date.now,
-      );
+      // A repeat (a double click or a remount) returns the first result instead of writing a second history entry.
+      const previous = graded.get(id);
+      if (previous) return previous;
+      const result = gradePassageAnswer(storedPassage(ctx, id), answer as PassageAnswer, deps.vocabulary, deps.dataDirectory, deps.options.now ?? Date.now);
+      // An unavailable result wrote nothing, so a later attempt may still record the answer.
+      if (result.status === "ok") graded.set(id, result);
+      return result;
     }),
   ];
 }

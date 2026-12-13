@@ -2,11 +2,36 @@ import type { PluginFrontendContext } from "learnharness-plugin-api";
 import { isRecord } from "./json-record.ts";
 import type { PassagePayload, PassageResult } from "./passage-contract.ts";
 import { mountPassagePlay, mountPassageQuestions, mountPassageResult, mountPassageText } from "./passage-flow-view.ts";
+import { mountPassageSpeakingOffer } from "./passage-speaking-view.ts";
 
 export type ReadOrListenContext = Pick<PluginFrontendContext, "call" | "onNotification">;
 export type ReadOrListenOptions = { playAudio?: (source: string) => Promise<void> };
 
 const WRITING_TEXT = "Writing a passage…";
+const STOPPED_TEXT = "The passage agent stopped without writing a passage.";
+/** Agent states in which a run without an accepted passage will not produce one. Host send makes a session running before start-passage returns. */
+const ENDED_STATUSES = new Set(["idle", "interrupted", "waiting"]);
+
+/** The error to show for an agent reply without a passage: its own error, or the stopped message once the run has ended. */
+function replyError(reply: Record<string, unknown>): string | undefined {
+  if (typeof reply.error === "string") return reply.error;
+  return typeof reply.status === "string" && ENDED_STATUSES.has(reply.status) ? STOPPED_TEXT : undefined;
+}
+
+/** The message of a thrown error, or the fallback for anything else. */
+function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback;
+}
+
+/** The agent id in a start-passage reply; throws when there is none. */
+function startedAgentId(reply: unknown): string {
+  const id = isRecord(reply) ? reply.id : undefined;
+  if (typeof id !== "string") throw new Error("Read or listen could not start.");
+  return id;
+}
+
+/** What a passage stage renders inside: the frontend calls, the audio option and the view's signal. */
+type StageEnvironment = { ctx: ReadOrListenContext; options: ReadOrListenOptions; signal: AbortSignal };
 
 /** A fresh request id for each start, so a Retry never reuses an already-accepted run. */
 function nextRequestId(counter: { value: number }): string {
@@ -17,11 +42,10 @@ function nextRequestId(counter: { value: number }): string {
 /** The graded-passage answer flow rendered inside the read-or-listen view: read/listen, three questions, then the result. */
 function mountPassageStage(
   container: HTMLElement,
-  payload: PassagePayload,
-  ctx: ReadOrListenContext,
-  options: ReadOrListenOptions,
-  signal: AbortSignal,
+  passage: { agentId: string; payload: PassagePayload },
+  { ctx, options, signal }: StageEnvironment,
 ): () => void {
+  const { agentId, payload } = passage;
   const document = container.ownerDocument;
   const root = document.createElement("div");
   root.className = "lh-coach-read-or-listen__passage";
@@ -80,6 +104,9 @@ function mountPassageStage(
       signal,
     }));
     disposers.push(mountPassagePlay(answered, { call: ctx.call, language: payload.language, text: payload.text, playAudio: options.playAudio }));
+    if (result.status === "ok") {
+      disposers.push(mountPassageSpeakingOffer(answered, { call: ctx.call, locale: payload.language, plannedWords: result.plannedWords, signal }));
+    }
     root.append(answered);
   };
 
@@ -87,7 +114,8 @@ function mountPassageStage(
     if (submit.disabled || finished) return;
     submit.disabled = true;
     status.textContent = "Checking…";
-    void ctx.call("grade-passage-answer", { payload, answer: { choices } }).then(result => {
+    // The backend grades the passage it accepted for this agent; the payload never travels back.
+    void ctx.call("grade-passage-answer", { id: agentId, answer: { choices } }).then(result => {
       showAnswered(result as PassageResult);
     }, error => {
       status.textContent = error instanceof Error ? error.message : "The answers could not be graded.";
@@ -115,6 +143,8 @@ export function mountReadOrListenView(
 
   let live = true;
   let agentId: string | undefined;
+  // The agent whose passage is on screen: later replies for it leave the learner's answers and result alone.
+  let shownAgent: string | undefined;
   let disposeStage: (() => void) | undefined;
   const counter = { value: 0 };
 
@@ -150,39 +180,50 @@ export function mountReadOrListenView(
     });
   };
 
-  const applyAgent = (reply: unknown) => {
-    if (!live) return;
-    if (isRecord(reply) && isRecord(reply.passage)) {
-      const payload = reply.passage as unknown as PassagePayload;
-      replaceStage(() => { disposeStage = mountPassageStage(root, payload, ctx, options, signal); });
-      return;
-    }
-    if (isRecord(reply) && typeof reply.error === "string") {
-      showError(reply.error, () => void start());
-      return;
-    }
-    showWriting();
+  const showPassage = (id: string, payload: PassagePayload) => {
+    shownAgent = id;
+    replaceStage(() => { disposeStage = mountPassageStage(root, { agentId: id, payload }, { ctx, options, signal }); });
+  };
+
+  const isCurrentAgent = (id: string) => live && id === agentId;
+
+  // A reply counts only while its agent is still the current one and its passage is not already on screen.
+  const applyAgent = (id: string, reply: unknown) => {
+    if (!isCurrentAgent(id) || shownAgent === id) return;
+    const record = isRecord(reply) ? reply : {};
+    const error = replyError(record);
+    if (isRecord(record.passage)) showPassage(id, record.passage as unknown as PassagePayload);
+    else if (error === undefined) showWriting();
+    else showError(error, () => void start());
   };
 
   const refresh = async () => {
-    if (!agentId) return;
+    const id = agentId;
+    if (!id) return;
     try {
-      applyAgent(await ctx.call("get-passage-agent", { id: agentId }));
+      applyAgent(id, await ctx.call("get-passage-agent", { id }));
     } catch (error) {
-      showError(error instanceof Error ? error.message : "Read or listen could not be read.", () => void start());
+      if (isCurrentAgent(id)) showError(errorMessage(error, "Read or listen could not be read."), () => void start());
     }
   };
 
+  // Only the latest start may set the agent: an earlier start that resolves late is ignored.
+  let currentRequest: string | undefined;
+  const isCurrent = (requestId: string) => live && requestId === currentRequest;
+
   const start = async () => {
     const requestId = nextRequestId(counter);
+    currentRequest = requestId;
+    agentId = undefined;
+    shownAgent = undefined;
     showWriting();
     try {
-      const reply = await ctx.call("start-passage", { requestId });
-      agentId = isRecord(reply) && typeof reply.id === "string" ? reply.id : undefined;
-      if (!agentId) throw new Error("Read or listen could not start.");
+      const id = startedAgentId(await ctx.call("start-passage", { requestId }));
+      if (!isCurrent(requestId)) return;
+      agentId = id;
       await refresh();
     } catch (error) {
-      showError(error instanceof Error ? error.message : "Read or listen could not start.", () => void start());
+      if (isCurrent(requestId)) showError(errorMessage(error, "Read or listen could not start."), () => void start());
     }
   };
 
