@@ -136,6 +136,9 @@ function fixture(referenceTts: ReferenceTtsRuntime = {}): Fixture {
     },
     registerProblemRenderer: () => () => {},
     registerSettings: () => () => {},
+    registerAction: () => () => {},
+    placeAction: () => () => {},
+    registerView: () => () => {},
   } as unknown as PluginFrontendContext, { playAudio: async source => { played.push(source); } });
   return {
     call,

@@ -18,6 +18,7 @@ import type { PassageSegmenter } from "./passage-coverage.ts";
 import { tokenizePassageText } from "./passage-tokens.ts";
 import { synthesizePassage, PASSAGE_TTS_TIMEOUT_MS, type PassageAudioResult } from "./passage-tts.ts";
 import { passageQuestionType } from "./passage-question.ts";
+import { gradePassageAnswerHandler, passageAgentHandlers } from "./passage-agent.ts";
 import {
   synthesizeReference,
   type ReferenceAudioResult,
@@ -518,6 +519,8 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
     ...learnerHandlers(ctx, settings, assertActive),
     ...vocabularyHandlers(ctx, vocabulary, assertActive),
     ...passageReaderHandlers(ctx, vocabulary, options, assertActive),
+    ...passageAgentHandlers(ctx, { settings, options, dataDirectory: ctx.dataDirectory, vocabulary, canListen, assertActive }),
+    ...gradePassageAnswerHandler(ctx, { settings, options, dataDirectory: ctx.dataDirectory, vocabulary, canListen, assertActive }),
     ...assessmentHandlers({ ctx, settings, options, assertActive, reviews, now }),
   ];
   const disposeAll = () => {

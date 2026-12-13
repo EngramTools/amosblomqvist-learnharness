@@ -30,6 +30,15 @@ function fixture() {
     registerSettings() {
       return () => {};
     },
+    registerAction() {
+      return () => {};
+    },
+    placeAction() {
+      return () => {};
+    },
+    registerView() {
+      return () => {};
+    },
   } as unknown as PluginFrontendContext);
   return { document, renderer: renderer!, cleanup };
 }

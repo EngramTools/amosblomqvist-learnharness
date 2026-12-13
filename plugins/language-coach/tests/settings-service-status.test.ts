@@ -41,6 +41,9 @@ function mountSaved(state: SavedState) {
       else if ("mount" in registration) mount = registration.mount as (target: HTMLElement, signal: AbortSignal) => void;
       return () => {};
     },
+    registerAction: () => () => {},
+    placeAction: () => () => {},
+    registerView: () => () => {},
   } as unknown as PluginFrontendContext);
   const controller = new AbortController();
   assert.ok(mount);

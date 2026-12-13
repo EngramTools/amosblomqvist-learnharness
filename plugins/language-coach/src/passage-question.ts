@@ -89,14 +89,14 @@ function knownHeadwords(language: LanguageVocabulary, workingLevel: number, stor
   return known;
 }
 
-type PassageValidation = {
+export type PassageValidation = {
   vocabulary: Vocabulary;
   dataDirectory: string;
   canListen: boolean;
   segmenter?: PassageSegmenter;
 };
 
-function validatePassageQuestion(payload: unknown, validation: PassageValidation): string[] | undefined {
+export function validatePassageQuestion(payload: unknown, validation: PassageValidation): string[] | undefined {
   const { vocabulary, dataDirectory, canListen, segmenter } = validation;
   const shapeProblems = passagePayloadProblems(payload);
   if (shapeProblems.length > 0) return shapeProblems;
@@ -127,7 +127,7 @@ function validatePassageQuestion(payload: unknown, validation: PassageValidation
   return result.accepted ? undefined : result.problems;
 }
 
-function validatePassageAnswer(answer: unknown): string[] | undefined {
+export function validatePassageAnswer(answer: unknown): string[] | undefined {
   if (!isRecord(answer) || !Array.isArray(answer.choices)) return ["3 choices from 0 to 3 are required."];
   const choices = answer.choices;
   if (choices.length !== 3) return [`3 choices are required, got ${choices.length}.`];
@@ -135,7 +135,7 @@ function validatePassageAnswer(answer: unknown): string[] | undefined {
   return undefined;
 }
 
-function gradePassageAnswer(
+export function gradePassageAnswer(
   payload: PassagePayload,
   answer: PassageAnswer,
   vocabulary: Vocabulary,

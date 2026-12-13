@@ -117,6 +117,15 @@ function fixture(): FrontendFixture {
     registerSettings() {
       return () => {};
     },
+    registerAction() {
+      return () => {};
+    },
+    placeAction() {
+      return () => {};
+    },
+    registerView() {
+      return () => {};
+    },
   } as unknown as PluginFrontendContext);
 
   return {

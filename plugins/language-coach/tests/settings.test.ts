@@ -139,6 +139,15 @@ function frontendFixture(
       mount = mountedFrom(registration);
       return () => {};
     },
+    registerAction() {
+      return () => {};
+    },
+    placeAction() {
+      return () => {};
+    },
+    registerView() {
+      return () => {};
+    },
   } as unknown as PluginFrontendContext);
   return { document, get mount() { return mount; }, get notify() { return notify; }, cleanup };
 }
