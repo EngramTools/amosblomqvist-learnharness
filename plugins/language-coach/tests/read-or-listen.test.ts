@@ -6,7 +6,7 @@ import { LearnerStore } from "../src/learner-store.ts";
 import { LEARNER_DATA_NOTICE } from "../src/learner-profile-tools.ts";
 import { CHEAP_SLOT_MISSING, NO_ACCEPTED_PASSAGE, PASSAGE_NO_LEVEL } from "../src/passage-agent.ts";
 import type { PassageAnswer, PassagePayload, PassageQuestion } from "../src/passage-contract.ts";
-import { type FrontendFixture, passageAgentBackend, withBackend, withFixture } from "./support/read-or-listen-fixture.ts";
+import { type FrontendFixture, type PassageAgentBackend, passageAgentBackend, withBackend, withFixture } from "./support/read-or-listen-fixture.ts";
 
 /** Lets pending replies settle (a handful of timer turns). */
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
@@ -411,4 +411,81 @@ test("a run that stops without a passage, or errors after mount, shows the messa
   fixture.notify("agents-changed");
   await waitFor(() => container.textContent?.includes("The model is unavailable.") ?? false, "the error after mount");
   assert.ok(buttonLabelled(container, "Retry"), "Retry is offered");
+}));
+
+type Hold = { when?: (input: unknown) => boolean; fail?: boolean };
+
+/** Holds the next call of a backend handler that matches `when` until the returned release runs, as a slow reply
+ *  would; with `fail` the held call then throws instead of answering. */
+function holdNext(backend: PassageAgentBackend, name: string, hold: Hold = {}): () => void {
+  const original = backend.handlers.get(name)!;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let holding = true;
+  backend.handlers.set(name, async input => {
+    if (!holding || !(hold.when?.(input) ?? true)) return original(input);
+    holding = false;
+    await held;
+    if (hold.fail) throw new Error("The old agent could not be read.");
+    return original(input);
+  });
+  return release;
+}
+
+/** A view whose first agent stopped without a passage, showing Retry; the next read of that agent is held. */
+async function stoppedViewWithHeldRead(fixture: FrontendFixture, hold: Hold = {}) {
+  await setEnLevel(fixture.backend, 2);
+  const container = fixture.mountView();
+  await waitFor(() => fixture.backend.agents.sends.length === 1, "the first start");
+  await settle();
+  const firstId = fixture.backend.agents.sends[0]!.id;
+  fixture.backend.agents.sessions.get(firstId)!.status = "idle";
+  fixture.notify("agents-changed");
+  await waitFor(() => !!buttonLabelled(container, "Retry"), "Retry");
+  const releaseRead = holdNext(fixture.backend, "get-passage-agent", { ...hold, when: input => isRecord(input) && input.id === firstId });
+  fixture.notify("agents-changed");
+  await settle();
+  return { container, releaseRead };
+}
+
+/** The new start's writing status is on screen, with no error or Retry from the previous agent. */
+function assertStillWriting(container: HTMLElement): void {
+  assert.ok(container.textContent?.includes("Writing a passage…"), "the new start's writing status stays");
+  assert.ok(!container.textContent?.includes("stopped without writing") && !container.textContent?.includes("could not be read"), container.textContent ?? "");
+  assert.equal(buttonLabelled(container, "Retry"), undefined, "no Retry from the previous agent");
+}
+
+test("a reply for the previous agent arriving after Retry does not replace the new start", () => withFixture(async fixture => {
+  const { container, releaseRead } = await stoppedViewWithHeldRead(fixture);
+  buttonLabelled(container, "Retry")!.click();
+  await waitFor(() => fixture.backend.agents.sends.length === 2, "the retry start");
+  await settle();
+  releaseRead();
+  await settle();
+  assertStillWriting(container);
+}));
+
+test("a failed read of the previous agent arriving after Retry does not replace the new start", () => withFixture(async fixture => {
+  const { container, releaseRead } = await stoppedViewWithHeldRead(fixture, { fail: true });
+  buttonLabelled(container, "Retry")!.click();
+  await waitFor(() => fixture.backend.agents.sends.length === 2, "the retry start");
+  await settle();
+  releaseRead();
+  await settle();
+  assertStillWriting(container);
+}));
+
+test("a reply for the previous agent arriving while the Retry start is pending is ignored", () => withFixture(async fixture => {
+  const { container, releaseRead } = await stoppedViewWithHeldRead(fixture);
+  const releaseStart = holdNext(fixture.backend, "start-passage");
+  buttonLabelled(container, "Retry")!.click();
+  await settle();
+  assert.equal(fixture.backend.agents.sends.length, 1, "the retry start is still pending");
+  releaseRead();
+  await settle();
+  assertStillWriting(container);
+  releaseStart();
+  await waitFor(() => fixture.backend.agents.sends.length === 2, "the retry start");
+  await settle();
+  assertStillWriting(container);
 }));
