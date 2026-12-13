@@ -552,33 +552,23 @@ test("a segmenter that throws rejects with the single Mandarin unavailable probl
   }
 });
 
-test("a dictionary that cannot be loaded rejects with the single Mandarin unavailable problem", () => {
+test("a Latin word in zh-CN text is unknown even when the list holds it and the bank knows it", () => {
   const { directory } = passageFixture();
   const vocabulary = loadVocabulary(directory);
-  const failing = () => { throw new Error("Cannot find package '@pinyin-pro/data/modern'"); };
-  const zh = checkPassage({
+  // café is a zh-CN list word in the fixture (band 4) and the learner knows it, yet as Latin text it is an unknown token.
+  const result = checkPassage({
     locale: "zh-CN",
-    text: "水水周末",
+    text: "水水café",
     plannedWords: [],
     names: [],
-    known: new Set(["水"]),
+    known: new Set(["水", "café"]),
     lookup: surface => lookupWord(vocabulary, "zh-CN", surface),
     workingLevel: 3,
-    dictionaryLoader: failing,
   });
-  assert.deepEqual(zh, { accepted: false, problems: ["Mandarin word data is unavailable"] });
-  // The dictionary is only needed for zh-CN, so an en-US passage is checked without loading it.
-  const en = checkPassage({
-    locale: "en-US",
-    text: "water water",
-    plannedWords: [],
-    names: [],
-    known: new Set(["water"]),
-    lookup: surface => lookupWord(vocabulary, "en-US", surface),
-    workingLevel: 2,
-    dictionaryLoader: failing,
+  assert.deepEqual(result, {
+    accepted: false,
+    problems: ["Text has 2 characters, needs 100 to 200.", "Plan 3 to 5 new words, got 0.", 'Coverage is 66%, needs 95%. Unknown tokens: "café".'],
   });
-  assert.deepEqual(en, { accepted: false, problems: ["Text has 2 words, needs 120 to 200.", "Plan 3 to 5 new words, got 0."] });
 });
 
 test("structural edge cases each name their problem", async () => {

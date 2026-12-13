@@ -30,6 +30,8 @@ export function passageChoicesOf(answer: PluginQuestionAnswerState): readonly un
   return answer.status !== "empty" && isRecord(answer.value) && Array.isArray(answer.value.choices) ? answer.value.choices : undefined;
 }
 
+let questionsMounts = 0;
+
 /** The three comprehension questions, one radio group each. Every change publishes a fresh copy of the choices, `null`
  *  for a question not answered yet, so the host's draft always matches the radios; the initial state (a restored
  *  answer, an inactive card) is shown as given. */
@@ -42,6 +44,9 @@ export function mountPassageQuestions(
   const document = container.ownerDocument;
   const root = document.createElement("div");
   root.className = "lh-coach-passage-questions";
+  // Radios with one name form one group across the whole document, so each mount gets its own names: two passage
+  // cards on one page must never clear each other's choices.
+  const groupPrefix = `lh-coach-passage-${++questionsMounts}`;
   const choices: Array<number | null> = questions.map(() => null);
   const radios: HTMLInputElement[][] = questions.map((question, questionIndex) => {
     const item = document.createElement("fieldset");
@@ -55,7 +60,7 @@ export function mountPassageQuestions(
       row.className = "lh-coach-passage-questions__option";
       const radio = document.createElement("input");
       radio.type = "radio";
-      radio.name = `lh-coach-passage-question-${questionIndex}`;
+      radio.name = `${groupPrefix}-${questionIndex}`;
       radio.addEventListener("change", () => {
         choices[questionIndex] = optionIndex;
         onChange([...choices]);

@@ -154,8 +154,8 @@ code.
   `Copyright (c) 2024 Chinese-Data`. That copyright line is reproduced below with the ISC permission notice,
   so the notice the licence requires travels with every copy of the bundled dictionary: the build copies this
   README into `language-coach/dist/README.md` and the release zip packages the whole `dist/` tree. Only the
-  `modern` segmentation dictionary (about 2 MB of the 55 MB unpacked package) is bundled, as
-  `dist/modern.json`, which the plugin loads the first time it checks a `zh-CN` passage.
+  `modern` segmentation dictionary (about 2 MB of the 55 MB unpacked package) is bundled, into the backend
+  bundle, for the graded-passage coverage check.
 
   Copyright (c) 2024 Chinese-Data
 

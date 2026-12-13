@@ -151,9 +151,14 @@ function payload(): PassagePayload {
   return { language: "en-US", text: PASSAGE_TEXT, plannedWords: ["ferry", "harbor", "cargo"], names: [], questions: QUESTIONS, mode: "read-first" };
 }
 
+/** The radios of one question, in option order. */
+function questionRadios(container: HTMLElement, questionIndex: number): HTMLInputElement[] {
+  const item = container.querySelectorAll(".lh-coach-passage-questions__item")[questionIndex];
+  return item ? [...item.querySelectorAll<HTMLInputElement>('input[type="radio"]')] : [];
+}
+
 function choose(container: HTMLElement, document: Document, questionIndex: number, optionIndex: number): void {
-  const radios = container.querySelectorAll<HTMLInputElement>(`input[name="lh-coach-passage-question-${questionIndex}"]`);
-  const radio = radios[optionIndex];
+  const radio = questionRadios(container, questionIndex)[optionIndex];
   assert.ok(radio, `missing option ${optionIndex} of question ${questionIndex}`);
   radio.checked = true;
   radio.dispatchEvent(new document.defaultView!.Event("change"));
@@ -215,8 +220,7 @@ test("the passage card renders the text and questions, publishes ready only when
 
 /** The checked option of each question, -1 where none is checked. */
 function checkedOptions(container: HTMLElement): number[] {
-  return [0, 1, 2].map(questionIndex =>
-    [...container.querySelectorAll<HTMLInputElement>(`input[name="lh-coach-passage-question-${questionIndex}"]`)].findIndex(radio => radio.checked));
+  return [0, 1, 2].map(questionIndex => questionRadios(container, questionIndex).findIndex(radio => radio.checked));
 }
 
 test("the answer editor restores a saved answer, follows update(), and publishes fresh copies", async () => {
@@ -275,6 +279,29 @@ test("a half-answered passage survives the host's update() re-renders and remoun
     const partial: PluginQuestionAnswerState = { status: "unready", value: { choices: [2, 1, null] } };
     await f.renderer.mountAnswerEditor(remounted, { ...editorProps(controller.signal, input, () => {}), answer: partial });
     assert.deepEqual(checkedOptions(remounted), [2, 1, -1], "a remount restores an unready draft");
+  } finally {
+    controller.abort();
+    f.cleanup();
+  }
+});
+
+test("two passage cards in one document get their own radio groups, so one never clears the other's choices", async () => {
+  const f = fixture();
+  const controller = new AbortController();
+  const input = payload();
+  try {
+    const names = (container: HTMLElement) => [0, 1, 2].map(questionIndex => new Set(questionRadios(container, questionIndex).map(radio => radio.name)));
+    const first = f.document.createElement("div");
+    const second = f.document.createElement("div");
+    f.document.body.append(first, second);
+    await f.renderer.mountAnswerEditor(first, editorProps(controller.signal, input, () => {}));
+    await f.renderer.mountAnswerEditor(second, editorProps(controller.signal, input, () => {}));
+    const firstNames = names(first);
+    const secondNames = names(second);
+    // Within a card each question's 4 radios share one group; across the page every group name is distinct.
+    for (const group of [...firstNames, ...secondNames]) assert.equal(group.size, 1);
+    const all = [...firstNames, ...secondNames].map(group => [...group][0]);
+    assert.equal(new Set(all).size, 6, `radio group names collide: ${all.join(", ")}`);
   } finally {
     controller.abort();
     f.cleanup();

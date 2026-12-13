@@ -1,8 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { addDict, removeDict, segment, OutputFormat } from "pinyin-pro";
+import modern from "@pinyin-pro/data/modern";
 import type { CoachLocale } from "./judge-types.ts";
 import type { WordLookup } from "./vocab-lookup.ts";
 
@@ -21,8 +18,6 @@ export type PassageCheckInput = {
   workingLevel: number;
   /** Overrides the real pinyin-pro + modern-dictionary segmenter (tests only). */
   segmenter?: PassageSegmenter;
-  /** Overrides the `modern` dictionary loader (tests only); a failed load is the Mandarin-unavailable problem. */
-  dictionaryLoader?: () => unknown;
 };
 
 export type PassageCheckResult = { accepted: true } | { accepted: false; problems: string[] };
@@ -41,33 +36,11 @@ const PASSAGE_DICTIONARY = "lh-passage";
 /** The HSK list's longest headword is 4 characters (不好意思); merging stops well past it so a long run stays cheap. */
 const MAX_MERGED_WORD_LENGTH = 8;
 
-/** The `modern` segmentation dictionary: `{ word: [pinyin, rate, property] }`, the shape pinyin-pro's `addDict` takes. */
-type ModernDictionary = Record<string, [string, number, string]>;
-
-/** This module's directory: the bundle's directory in a build, the source directory in a checkout. */
-const moduleDirectory = typeof __dirname === "string" ? __dirname : path.dirname(fileURLToPath(import.meta.url));
-
-/** Where the dictionary file is: the copy the build ships next to the bundle, else the package's own file. */
-function dictionaryFile(): string {
-  const shipped = path.join(moduleDirectory, "modern.json");
-  if (existsSync(shipped)) return shipped;
-  return createRequire(path.join(moduleDirectory, "dictionary.js")).resolve("@pinyin-pro/data/modern.json");
-}
-
-let cachedDictionary: ModernDictionary | undefined;
-
-/** The dictionary, read on first use. It is loaded lazily, so a missing or unreadable dictionary cannot keep the
- *  plugin from starting: the zh-CN check reports the Mandarin word data as unavailable instead. */
-function loadModernDictionary(): ModernDictionary {
-  if (!cachedDictionary) cachedDictionary = JSON.parse(readFileSync(dictionaryFile(), "utf8")) as ModernDictionary;
-  return cachedDictionary;
-}
-
-/** Runs `use` with the `modern` dictionary installed under its own name, and removes it in `finally`:
+/** Runs `use` with the pinned `modern` dictionary installed under its own name, and removes it in `finally`:
  *  pinyin-pro's dictionaries are process-wide, and `modern` left installed would change every later `pinyin()`
  *  reading (read-aloud grading, drill hints, reference audio). Installing it costs about 35-40 ms per call. */
-function withPassageDictionary<T>(dictionary: ModernDictionary, use: () => T): T {
-  addDict(dictionary, PASSAGE_DICTIONARY);
+function withPassageDictionary<T>(use: () => T): T {
+  addDict(modern, PASSAGE_DICTIONARY);
   try {
     return use();
   } finally {
@@ -77,9 +50,8 @@ function withPassageDictionary<T>(dictionary: ModernDictionary, use: () => T): T
 
 /** The real zh-CN segmenter: pinyin-pro with the pinned `modern` dictionary from `@pinyin-pro/data`.
  *  `nonZh: "consecutive"` keeps Latin words and digit runs whole, so each is one token (unknown / known). */
-export function mandarinSegments(text: string, dictionaryLoader: () => unknown = loadModernDictionary): string[] {
-  return withPassageDictionary(dictionaryLoader() as ModernDictionary, () =>
-    segment(text, { format: OutputFormat.AllArray, nonZh: "consecutive" }))
+export function mandarinSegments(text: string): string[] {
+  return withPassageDictionary(() => segment(text, { format: OutputFormat.AllArray, nonZh: "consecutive" }))
     .map(chars => chars.map(item => item.origin).join(""));
 }
 
@@ -202,11 +174,13 @@ function reSplitSegment(segmentWord: string, lookup: PassageCheckInput["lookup"]
  *  never crossed, so 研究|生命 does not become 研究生|命. */
 function longestSegmentRunWord(segments: string[], start: number, lookup: PassageCheckInput["lookup"]): { token: WordToken; next: number } | undefined {
   const first = segments[start]!;
+  // Only Han text is matched against the list: a Latin word in zh-CN text is an unknown token even when the list or
+  // the bank holds it (café), and a digit run is a number.
+  if (!HAN_SEGMENT.test(first)) return undefined;
   const single = listWordToken(first, lookup);
   let best = single && { token: single, next: start + 1 };
   let surface = first;
-  // The merge only continues while the merged text stays all Han, so a non-Han segment is never merged.
-  for (let end = start + 1; end < segments.length && HAN_SEGMENT.test(surface + segments[end]); end++) {
+  for (let end = start + 1; end < segments.length && HAN_SEGMENT.test(segments[end]!); end++) {
     surface += segments[end];
     if (surface.length > MAX_MERGED_WORD_LENGTH) break;
     const merged = listWordToken(surface, lookup);
@@ -220,7 +194,7 @@ function longestSegmentRunWord(segments: string[], start: number, lookup: Passag
 function tokenizeMandarin(masked: string, input: PassageCheckInput): PassageToken[] | "unavailable" {
   let segments: string[];
   try {
-    segments = input.segmenter ? input.segmenter(masked) : mandarinSegments(masked, input.dictionaryLoader);
+    segments = (input.segmenter ?? mandarinSegments)(masked);
   } catch {
     return "unavailable";
   }
