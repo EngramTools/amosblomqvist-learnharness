@@ -2,9 +2,20 @@ import type { PluginQuestionAnswerState } from "learnharness-plugin-api";
 import { isRecord } from "./json-record.ts";
 import type { CoachLocale } from "./judge-types.ts";
 import type { PassageQuestion, PassageResult } from "./passage-contract.ts";
+import { mountPassageReader } from "./passage-reader-view.ts";
 
-/** The passage card body: a label and the passage text the learner reads before answering. */
-export function mountPassageText(container: HTMLElement, text: string, language: CoachLocale): () => void {
+export type PassageTextOptions = {
+  call: (operation: string, input?: unknown) => Promise<unknown>;
+  language: CoachLocale;
+  text: string;
+  plannedWords: string[];
+  /** Planned words get their highlight class and `data-planned` only once the questions are answered. */
+  highlightPlanned: boolean;
+  signal: AbortSignal;
+};
+
+/** The passage card body: a label and the passage text the learner reads before answering, rendered through the reader. */
+export function mountPassageText(container: HTMLElement, options: PassageTextOptions): () => void {
   const document = container.ownerDocument;
   const root = document.createElement("div");
   root.className = "lh-coach-passage";
@@ -13,11 +24,21 @@ export function mountPassageText(container: HTMLElement, text: string, language:
   label.textContent = "Read this passage";
   const body = document.createElement("p");
   body.className = "lh-coach-passage__text";
-  body.lang = language;
-  body.textContent = text;
+  body.lang = options.language;
   root.append(label, body);
   container.append(root);
-  return () => root.remove();
+  const disposeReader = mountPassageReader(body, {
+    call: options.call,
+    locale: options.language,
+    text: options.text,
+    plannedWords: options.plannedWords,
+    highlightPlanned: options.highlightPlanned,
+    signal: options.signal,
+  });
+  return () => {
+    disposeReader();
+    root.remove();
+  };
 }
 
 /** `choices`: undefined leaves the selection as it is, null clears it, an array selects each question's option. */

@@ -23,6 +23,15 @@ import { PASSAGE_EN_VOCAB, PASSAGE_ZH_GLOSSES, PASSAGE_ZH_VOCAB } from "./fixtur
 const temporary: string[] = [];
 after(() => { for (const directory of temporary) fs.rmSync(directory, { recursive: true, force: true }); });
 
+/** Polls until the condition holds, so a busy host only slows the test down; fails after a bounded wait. */
+async function waitFor(condition: () => boolean, what: string, timeoutMs = 10_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition()) {
+    if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+}
+
 const QUESTIONS: PassageQuestion[] = [
   { question: "Where does the ferry go?", options: ["North", "South", "East", "West"], correctIndex: 0 },
   { question: "What waits in the harbor?", options: ["The boat", "The ferry", "The cargo", "The deck"], correctIndex: 1 },
@@ -302,6 +311,58 @@ test("two passage cards in one document get their own radio groups, so one never
     for (const group of [...firstNames, ...secondNames]) assert.equal(group.size, 1);
     const all = [...firstNames, ...secondNames].map(group => [...group][0]);
     assert.equal(new Set(all).size, 6, `radio group names collide: ${all.join(", ")}`);
+  } finally {
+    controller.abort();
+    f.cleanup();
+  }
+});
+
+test("planned words are highlighted only once the questions are answered, and a tap changes nothing graded", async () => {
+  const f = fixture();
+  const controller = new AbortController();
+  const input = payload();
+  try {
+    await f.call("save-learner-profile", { locale: "en-US", workingLevel: 2 });
+
+    const questionContainer = f.document.createElement("div");
+    f.document.body.append(questionContainer);
+    f.renderer.mountQuestion!(questionContainer, mountContext(controller.signal, input));
+    await waitFor(() => questionContainer.querySelectorAll("button.lh-coach-passage-reader__word").length > 0, "the reader tokens");
+    assert.equal(questionContainer.querySelectorAll("[data-planned]").length, 0, "no highlight while the questions are unanswered");
+
+    const editorContainer = f.document.createElement("div");
+    f.document.body.append(editorContainer);
+    const published: { value?: PluginQuestionAnswerState } = {};
+    f.renderer.mountAnswerEditor!(editorContainer, editorProps(controller.signal, input, value => { published.value = value; }));
+    choose(editorContainer, f.document, 0, 1);
+    choose(editorContainer, f.document, 1, 0);
+    choose(editorContainer, f.document, 2, 2);
+    assert.deepEqual(published.value, { status: "ready", value: { choices: [1, 0, 2] } });
+    assert.ok(published.value && published.value.status === "ready");
+    const answer = published.value.value as PassageAnswer;
+    const validateContext = () => ({ ...mountContext(controller.signal, input), questionId: "question-1", answer });
+    const gradeContext = () => ({ ...validateContext(), signal: controller.signal } as PluginQuestionGradingContext<PassagePayload, PassageAnswer>);
+    assert.equal(f.passage.validateAnswer!(validateContext()), undefined);
+    const graded = f.passage.gradeAnswer!(gradeContext()) as PassageResult;
+
+    // A tap during the questions opens the dictionary card but is interaction only: it never touches the graded answer.
+    const ferryButton = [...questionContainer.querySelectorAll("button.lh-coach-passage-reader__word")]
+      .find(button => button.querySelector(".lh-coach-passage-reader__characters")?.textContent === "ferry");
+    assert.ok(ferryButton, "the planned word is tappable");
+    ferryButton.dispatchEvent(new f.document.defaultView!.Event("click"));
+    await waitFor(() => Boolean(questionContainer.querySelector(".lh-coach-word-card")), "the tapped word card");
+    assert.equal(f.passage.validateAnswer!(validateContext()), undefined, "the tap does not change validation");
+    assert.deepEqual(f.passage.gradeAnswer!(gradeContext()), graded, "the tap does not change the graded result");
+    assert.equal(questionContainer.querySelectorAll("[data-planned]").length, 0, "the question view never gains the highlight");
+
+    const answeredContainer = f.document.createElement("div");
+    f.document.body.append(answeredContainer);
+    f.renderer.mountAnswered!(answeredContainer, {
+      ...mountContext(controller.signal, input),
+      answer,
+      grading: { result: graded as unknown as JsonValue },
+    });
+    await waitFor(() => answeredContainer.querySelectorAll("[data-planned]").length === 6, "the planned words highlighted after the answers");
   } finally {
     controller.abort();
     f.cleanup();

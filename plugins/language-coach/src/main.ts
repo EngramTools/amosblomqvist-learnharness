@@ -58,10 +58,17 @@ export function activate(ctx: PluginFrontendContext, options: LanguageCoachFront
       supportedContractVersions: [1],
       mountQuestion(container, props) {
         const payload = props.input.payload;
-        // A listen-first passage withholds its text until the answers are in.
+        // A listen-first passage withholds its text until the answers are in; the reader never highlights planned words before that.
         const dispose = payload.mode === "listen-first"
           ? mountPassagePlay(container, { call: ctx.call, language: payload.language, text: payload.text, playAudio: options.playAudio })
-          : mountPassageText(container, payload.text, payload.language);
+          : mountPassageText(container, {
+              call: ctx.call,
+              language: payload.language,
+              text: payload.text,
+              plannedWords: payload.plannedWords,
+              highlightPlanned: false,
+              signal: props.signal,
+            });
         props.signal.addEventListener("abort", dispose, { once: true });
         return () => {
           props.signal.removeEventListener("abort", dispose);
@@ -87,8 +94,15 @@ export function activate(ctx: PluginFrontendContext, options: LanguageCoachFront
         const result: PassageResult = "error" in outcome ? { status: "unavailable", reason: outcome.error } : outcome.result as PassageResult;
         const payload = props.input.payload;
         const disposeResult = mountPassageResult(container, result);
-        // After the answers: a listen-first passage reveals its text; a read-first one offers to play.
-        const disposeText = payload.mode === "listen-first" ? mountPassageText(container, payload.text, payload.language) : () => {};
+        // After the answers: the passage text is revealed with its planned words highlighted, in both modes.
+        const disposeText = mountPassageText(container, {
+          call: ctx.call,
+          language: payload.language,
+          text: payload.text,
+          plannedWords: payload.plannedWords,
+          highlightPlanned: true,
+          signal: props.signal,
+        });
         const disposePlay = mountPassagePlay(container, { call: ctx.call, language: payload.language, text: payload.text, playAudio: options.playAudio });
         const dispose = () => { disposePlay(); disposeText(); disposeResult(); };
         const remove = () => {

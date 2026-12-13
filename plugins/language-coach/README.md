@@ -310,6 +310,25 @@ because a word needs about 10 to 12 meaningful encounters before it counts as le
 already `learning` or `known` is not duplicated or downgraded, so grading the same passage
 again adds nothing to the bank.
 
+### Passage reader
+
+The passage text is tappable. Every word is a button that opens its dictionary card
+(headword, level, dictionary pronunciation, up to three glosses and a reference-audio
+Play button), and a token with no dictionary entry shows "no dictionary entry".
+Tapping a word-list word also banks its headword as `learning`, exactly like a planned
+word, so words the learner looked up come back in later passages and in review; a failed
+bank write never blocks the card. Taps are interaction only: they never change the
+graded answer.
+
+zh-CN passages show a pinyin row above the characters with a **Show pinyin** switch.
+The choice is stored in `learner.json` under a top-level `preferences` object
+(`showPinyin`, true by default) and survives restarts. Planned words carry
+`data-planned` and a highlight only after the three questions are answered. The
+backend segments the text with the same tokeniser as the coverage check — pinyin-pro
+with the pinned `modern` dictionary and the greedy re-split for zh-CN, the word regex
+for en-US — so list words keep their HSK dictionary pinyin and pinyin-pro supplies the
+reading of everything else.
+
 ### Listen-first mode and passage audio
 
 The plugin schedules each passage's mode. The **teacher agent** — the agent the host runs

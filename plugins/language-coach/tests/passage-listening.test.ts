@@ -340,7 +340,7 @@ test("a read-first passage shows its text at once and Play only after the answer
     f.document.body.append(question);
     f.renderer.mountQuestion!(question, mountContext(controller.signal, input));
     assert.equal(question.textContent?.includes("ferry"), true);
-    assert.equal(question.querySelector("button"), null);
+    assert.equal(question.querySelector(".lh-coach-passage-play"), null, "Play waits for the answers");
 
     const answered = f.document.createElement("div");
     f.document.body.append(answered);
@@ -349,7 +349,7 @@ test("a read-first passage shows its text at once and Play only after the answer
       answer: { choices: [0, 1, 2] },
       grading: { result: { status: "ok", version: 1, score: 1, correct: [true, true, true], plannedWords: ["ferry"] } as unknown as JsonValue },
     });
-    const play = answered.querySelector("button");
+    const play = answered.querySelector(".lh-coach-passage-play button");
     assert.ok(play);
     play.dispatchEvent(new f.document.defaultView!.Event("click"));
     await new Promise(resolve => setTimeout(resolve, 50));

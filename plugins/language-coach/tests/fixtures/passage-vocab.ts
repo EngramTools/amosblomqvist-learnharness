@@ -21,7 +21,10 @@ export const PASSAGE_EN_VOCAB = {
     ["sail", 4, "", []],
   ] as Array<[string, number, string, string[]]>,
   aliases: [] as Array<[string, { headword: string; band: number }]>,
-  inflections: [["ferries", { headword: "ferry", band: 3 }]] as Array<[string, { headword: string; band: number }]>,
+  inflections: [
+    ["ferries", { headword: "ferry", band: 3 }],
+    ["went", { headword: "go", band: 1 }],
+  ] as Array<[string, { headword: string; band: number }]>,
 };
 
 export const PASSAGE_ZH_VOCAB = [
