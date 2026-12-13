@@ -64,20 +64,22 @@ export function dueWordReviewTool(directory: string, language: () => CoachLocale
       const available = new Set<WordReviewDirection>(["read-meaning"]);
       if (hearMeaningAvailable(settings)) available.add("hear-meaning");
       if (sayWordAvailable(settings, locale)) available.add("say-word");
-      const items = LearnerStore.load(directory)
-        .dueLearning(locale, now())
-        .flatMap(entry => {
-          const reviewable = new Set([...available].filter(direction =>
-            wordReviewable(vocabulary, { language: locale, headword: entry.word, direction })));
-          if (!reviewable.size) return [];
-          return [{
-            word: entry.word,
-            language: locale,
-            direction: directionFor(entry.schedule?.reps ?? 0, reviewable),
-            due: entry.schedule?.due ?? null,
-          }];
-        })
-        .slice(0, DUE_WORD_LIMIT);
+      const items: DueWordReview[] = [];
+      for (const entry of LearnerStore.load(directory).dueLearning(locale, now())) {
+        if (items.length === DUE_WORD_LIMIT) break;
+        // Reviewability depends only on the word, so build the meaning options at most twice per word.
+        const meaningOk = wordReviewable(vocabulary, { language: locale, headword: entry.word, direction: "read-meaning" });
+        const sayOnly = !meaningOk && available.has("say-word")
+          && wordReviewable(vocabulary, { language: locale, headword: entry.word, direction: "say-word" });
+        if (!meaningOk && !sayOnly) continue;
+        const reviewable = sayOnly ? new Set<WordReviewDirection>(["say-word"]) : available;
+        items.push({
+          word: entry.word,
+          language: locale,
+          direction: directionFor(entry.schedule?.reps ?? 0, reviewable),
+          due: entry.schedule?.due ?? null,
+        });
+      }
       return {
         content: [{ type: "text", text: `${DATA_NOTICE}\n${items.length ? JSON.stringify(items, null, 2) : "No word reviews are due."}` }],
         details: { items },
