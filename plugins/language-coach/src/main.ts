@@ -7,7 +7,7 @@ import { mountReadAloudResult } from "./read-aloud-result-view.ts";
 import { QUESTION_TYPE_ID, type ReadAloudAnswer, type ReadAloudPayload } from "./read-aloud-contract.ts";
 import { CONTRACT_VERSION as LESSON_CONTRACT_VERSION, QUESTION_TYPE_ID as LESSON_TYPE_ID, type PronunciationLessonAnswer, type PronunciationLessonPayload } from "./pronunciation-lesson-contract.ts";
 import { QUESTION_TYPE_ID as PASSAGE_TYPE_ID, type PassageAnswer, type PassagePayload, type PassageResult } from "./passage-contract.ts";
-import { mountPassageQuestions, mountPassageResult, mountPassageText, passageChoicesOf } from "./passage-flow-view.ts";
+import { mountPassageQuestions, mountPassageResult, mountPassagePlay, mountPassageText, passageChoicesOf } from "./passage-flow-view.ts";
 import { mountLanguageCoachSettings } from "./settings-view.ts";
 import { spokenReviewRenderer } from "./spoken-review-renderer.ts";
 
@@ -56,7 +56,11 @@ export function activate(ctx: PluginFrontendContext, options: LanguageCoachFront
       id: PASSAGE_TYPE_ID,
       supportedContractVersions: [1],
       mountQuestion(container, props) {
-        const dispose = mountPassageText(container, props.input.payload.text, props.input.payload.language);
+        const payload = props.input.payload;
+        // A listen-first passage withholds its text until the answers are in.
+        const dispose = payload.mode === "listen-first"
+          ? mountPassagePlay(container, { call: ctx.call, language: payload.language, text: payload.text, playAudio: options.playAudio })
+          : mountPassageText(container, payload.text, payload.language);
         props.signal.addEventListener("abort", dispose, { once: true });
         return () => {
           props.signal.removeEventListener("abort", dispose);
@@ -80,7 +84,12 @@ export function activate(ctx: PluginFrontendContext, options: LanguageCoachFront
         const outcome = props.grading;
         if (!outcome) return () => {};
         const result: PassageResult = "error" in outcome ? { status: "unavailable", reason: outcome.error } : outcome.result as PassageResult;
-        const dispose = mountPassageResult(container, result);
+        const payload = props.input.payload;
+        const disposeResult = mountPassageResult(container, result);
+        // After the answers: a listen-first passage reveals its text; a read-first one offers to play.
+        const disposeText = payload.mode === "listen-first" ? mountPassageText(container, payload.text, payload.language) : () => {};
+        const disposePlay = mountPassagePlay(container, { call: ctx.call, language: payload.language, text: payload.text, playAudio: options.playAudio });
+        const dispose = () => { disposePlay(); disposeText(); disposeResult(); };
         const remove = () => {
           dispose();
           container.querySelector(".lh-coach-passage-result")?.remove();

@@ -12,8 +12,8 @@ export const REFERENCE_OUTPUT_FORMAT = "riff-16khz-16bit-mono-pcm";
 export const MAX_REFERENCE_AUDIO_BYTES = 4 * 1024 * 1024;
 
 const AUDIO_CONTENT_TYPE = "audio/wav";
-const MISSING_KEY = "Add an Azure Speech key in Language coach settings.";
-const MISSING_REGION = "Add an Azure Speech region in Language coach settings.";
+export const MISSING_KEY = "Add an Azure Speech key in Language coach settings.";
+export const MISSING_REGION = "Add an Azure Speech region in Language coach settings.";
 
 export type ReferenceTtsRuntime = {
   /** Test-only transport override; the host always activates without it. */
@@ -47,20 +47,25 @@ export type ReferenceAudioUnavailable = { status: "unavailable"; reason: string 
 export type ReferenceAudioResult = ReferenceAudioOk | ReferenceAudioUnavailable;
 
 type AzureAudio = { status: "ok"; audio: Uint8Array };
-type AzureResult = AzureAudio | ReferenceAudioUnavailable;
-type AzureRequest = {
+export type AzureResult = AzureAudio | ReferenceAudioUnavailable;
+export type AzureRequest = {
   endpoint: string;
+  /** Defaults to the reference clip format. */
+  outputFormat?: string;
+  /** What failure messages call the audio; defaults to "reference audio". */
+  audioName?: string;
+  accept?: string;
   subscriptionKey: string;
   ssml: string;
   timeoutMs: number;
   fetch: typeof fetch;
 };
 
-function unavailable(reason: string): ReferenceAudioUnavailable {
+export function unavailable(reason: string): ReferenceAudioUnavailable {
   return { status: "unavailable", reason };
 }
 
-function endpointFor(region: string, base?: string): string {
+export function endpointFor(region: string, base?: string): string {
   return `${(base ?? `https://${region}.tts.speech.microsoft.com`).replace(/\/+$/, "")}/cognitiveservices/v1`;
 }
 
@@ -73,24 +78,25 @@ async function discardBody(response: Response): Promise<void> {
   try { await response.arrayBuffer(); } catch { /* connection cleanup best-effort */ }
 }
 
-async function readAudioResponse(response: Response, timedOut: () => boolean): Promise<AzureResult> {
+async function readAudioResponse(response: Response, timedOut: () => boolean, audioName: string): Promise<AzureResult> {
   if (!response.ok) {
     await discardBody(response);
-    return unavailable(`Azure reference audio failed (${response.status}).`);
+    return unavailable(`Azure ${audioName} failed (${response.status}).`);
   }
   let body: ArrayBuffer;
   try {
     body = await response.arrayBuffer();
   } catch {
-    return unavailable(timedOut() ? "Azure reference audio timed out." : "Azure returned unreadable reference audio.");
+    return unavailable(timedOut() ? `Azure ${audioName} timed out.` : `Azure returned unreadable ${audioName}.`);
   }
   const audio = new Uint8Array(body);
-  if (!audio.length) return unavailable("Azure returned empty reference audio.");
-  if (audio.length > MAX_REFERENCE_AUDIO_BYTES) return unavailable("Azure returned too much reference audio.");
+  if (!audio.length) return unavailable(`Azure returned empty ${audioName}.`);
+  if (audio.length > MAX_REFERENCE_AUDIO_BYTES) return unavailable(`Azure returned too much ${audioName}.`);
   return { status: "ok", audio };
 }
 
-async function requestAzureAudio(request: AzureRequest): Promise<AzureResult> {
+export async function requestAzureAudio(request: AzureRequest): Promise<AzureResult> {
+  const audioName = request.audioName ?? "reference audio";
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -103,17 +109,17 @@ async function requestAzureAudio(request: AzureRequest): Promise<AzureResult> {
       headers: {
         "Ocp-Apim-Subscription-Key": request.subscriptionKey,
         "Content-Type": "application/ssml+xml",
-        "X-Microsoft-OutputFormat": REFERENCE_OUTPUT_FORMAT,
+        "X-Microsoft-OutputFormat": request.outputFormat ?? REFERENCE_OUTPUT_FORMAT,
         "User-Agent": "learnharness-language-coach",
-        Accept: AUDIO_CONTENT_TYPE,
+        Accept: request.accept ?? AUDIO_CONTENT_TYPE,
       },
       body: request.ssml,
       signal: controller.signal,
       // A redirect is never followed, so the subscription key cannot reach another origin.
       redirect: "manual",
     }).catch(() => null);
-    if (!response) return unavailable(timedOut ? "Azure reference audio timed out." : "Azure reference audio could not be reached.");
-    return await readAudioResponse(response, () => timedOut);
+    if (!response) return unavailable(timedOut ? `Azure ${audioName} timed out.` : `Azure ${audioName} could not be reached.`);
+    return await readAudioResponse(response, () => timedOut, audioName);
   } finally {
     clearTimeout(timer);
   }
