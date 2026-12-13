@@ -7,7 +7,7 @@ import { mountReadAloudResult } from "./read-aloud-result-view.ts";
 import { QUESTION_TYPE_ID, type ReadAloudAnswer, type ReadAloudPayload } from "./read-aloud-contract.ts";
 import { CONTRACT_VERSION as LESSON_CONTRACT_VERSION, QUESTION_TYPE_ID as LESSON_TYPE_ID, type PronunciationLessonAnswer, type PronunciationLessonPayload } from "./pronunciation-lesson-contract.ts";
 import { QUESTION_TYPE_ID as PASSAGE_TYPE_ID, type PassageAnswer, type PassagePayload, type PassageResult } from "./passage-contract.ts";
-import { mountPassageQuestions, mountPassageResult, mountPassageText } from "./passage-flow-view.ts";
+import { mountPassageQuestions, mountPassageResult, mountPassageText, passageChoicesOf } from "./passage-flow-view.ts";
 import { mountLanguageCoachSettings } from "./settings-view.ts";
 import { spokenReviewRenderer } from "./spoken-review-renderer.ts";
 
@@ -64,13 +64,15 @@ export function activate(ctx: PluginFrontendContext, options: LanguageCoachFront
         };
       },
       mountAnswerEditor(container, props) {
-        const dispose = mountPassageQuestions(container, props.input.payload.questions, choices => {
+        const questions = mountPassageQuestions(container, props.input.payload.questions, choices => {
           props.onChange({ status: "ready", value: { choices } });
-        });
+        }, { choices: passageChoicesOf(props.answer), active: props.active });
         return {
-          update() {},
+          update(next) {
+            questions.update({ choices: next.answer.status === "empty" ? null : passageChoicesOf(next.answer), active: next.active });
+          },
           focus() {},
-          dispose,
+          dispose: questions.dispose,
         };
       },
       mountAnswered(container, props) {

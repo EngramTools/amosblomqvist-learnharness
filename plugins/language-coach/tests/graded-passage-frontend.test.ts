@@ -212,3 +212,40 @@ test("the passage card renders the text and questions, fires onChange only when 
     f.cleanup();
   }
 });
+
+/** The checked option of each question, -1 where none is checked. */
+function checkedOptions(container: HTMLElement): number[] {
+  return [0, 1, 2].map(questionIndex =>
+    [...container.querySelectorAll<HTMLInputElement>(`input[name="lh-coach-passage-question-${questionIndex}"]`)].findIndex(radio => radio.checked));
+}
+
+test("the answer editor restores a saved answer, follows update(), and publishes fresh copies", async () => {
+  const f = fixture();
+  const controller = new AbortController();
+  const input = payload();
+  try {
+    const container = f.document.createElement("div");
+    f.document.body.append(container);
+    const published: PluginQuestionAnswerState[] = [];
+    const saved: PluginQuestionAnswerState = { status: "ready", value: { choices: [1, 2, 3] } };
+    const editor = await f.renderer.mountAnswerEditor(container, { ...editorProps(controller.signal, input, value => { published.push(value); }), answer: saved });
+    // A remount with the saved draft shows it, so the learner never submits choices they cannot see.
+    assert.deepEqual(checkedOptions(container), [1, 2, 3]);
+
+    choose(container, f.document, 0, 3);
+    assert.deepEqual(published, [{ status: "ready", value: { choices: [3, 2, 3] } }]);
+    choose(container, f.document, 1, 0);
+    assert.deepEqual(published[1], { status: "ready", value: { choices: [3, 0, 3] } });
+    assert.deepEqual(published[0], { status: "ready", value: { choices: [3, 2, 3] } }, "a later change never rewrites an earlier publication");
+
+    editor.update({ answer: { status: "ready", value: { choices: [0, 0, 0] } }, active: false });
+    assert.deepEqual(checkedOptions(container), [0, 0, 0]);
+    assert.ok([...container.querySelectorAll<HTMLInputElement>('input[type="radio"]')].every(radio => radio.disabled), "an inactive editor is disabled");
+    editor.update({ answer: { status: "empty" }, active: true });
+    assert.deepEqual(checkedOptions(container), [-1, -1, -1]);
+    assert.ok([...container.querySelectorAll<HTMLInputElement>('input[type="radio"]')].every(radio => !radio.disabled));
+  } finally {
+    controller.abort();
+    f.cleanup();
+  }
+});

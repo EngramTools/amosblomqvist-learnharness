@@ -1,4 +1,4 @@
-import { addDict, segment, OutputFormat } from "pinyin-pro";
+import { addDict, removeDict, segment, OutputFormat } from "pinyin-pro";
 import modern from "@pinyin-pro/data/modern";
 import type { CoachLocale } from "./judge-types.ts";
 import type { WordLookup } from "./vocab-lookup.ts";
@@ -30,21 +30,29 @@ const ZH_HAN_COUNT = { min: 100, max: 200 } as const;
 const PLANNED_COUNT = { min: 3, max: 5 } as const;
 const EN_TOKEN = /[A-Za-z]+(?:[-'’][A-Za-z]+)*|\d+/g;
 const HAN_GLOBAL = /[\p{Script=Han}]/gu;
+const HAN_SEGMENT = /^\p{Script=Han}+$/u;
 
-let modernLoaded = false;
+const PASSAGE_DICTIONARY = "lh-passage";
+/** The HSK list's longest headword is 4 characters (不好意思); merging stops well past it so a long run stays cheap. */
+const MAX_MERGED_WORD_LENGTH = 8;
 
-/** pinyin-pro needs the dictionary before `segment` can merge words; registering it is lazy, so en-US passages never pay for it. */
-function ensureModernDictionary(): void {
-  if (modernLoaded) return;
-  addDict(modern);
-  modernLoaded = true;
+/** Runs `use` with the pinned `modern` dictionary installed under its own name, and removes it in `finally`:
+ *  pinyin-pro's dictionaries are process-wide, and `modern` left installed would change every later `pinyin()`
+ *  reading (read-aloud grading, drill hints, reference audio). Installing it costs about 35-40 ms per call. */
+function withPassageDictionary<T>(use: () => T): T {
+  addDict(modern, PASSAGE_DICTIONARY);
+  try {
+    return use();
+  } finally {
+    removeDict(PASSAGE_DICTIONARY);
+  }
 }
 
 /** The real zh-CN segmenter: pinyin-pro with the pinned `modern` dictionary from `@pinyin-pro/data`.
  *  `nonZh: "consecutive"` keeps Latin words and digit runs whole, so each is one token (unknown / known). */
 export function mandarinSegments(text: string): string[] {
-  ensureModernDictionary();
-  return segment(text, { format: OutputFormat.AllArray, nonZh: "consecutive" }).map(chars => chars.map(item => item.origin).join(""));
+  return withPassageDictionary(() => segment(text, { format: OutputFormat.AllArray, nonZh: "consecutive" }))
+    .map(chars => chars.map(item => item.origin).join(""));
 }
 
 type WordToken = { kind: "word"; surface: string; entry: WordLookup };
@@ -90,7 +98,8 @@ function matchDeclaredNames(locale: CoachLocale, text: string, names: string[]):
   const matches: NameMatch[] = [];
   let masked = text;
   for (const name of [...names].sort((a, b) => b.length - a.length)) {
-    const spans = locale === "en-US" ? matchEnglishName(masked, name) : matchChineseName(masked, name);
+    // A blank name would match zero-width everywhere (and never advance in zh-CN), so it matches nothing.
+    const spans = !name.trim() ? [] : locale === "en-US" ? matchEnglishName(masked, name) : matchChineseName(masked, name);
     matches.push({ name, occurrences: spans.length });
     masked = maskSpans(masked, spans);
   }
@@ -111,12 +120,17 @@ const isHanCharacter = (character: string) => /\p{Script=Han}/u.test(character);
 const isLatinCharacter = (character: string) => /\p{Script=Latin}/u.test(character);
 const isDigitCharacter = (character: string) => /[0-9]/.test(character);
 
+/** The list word token for `surface`, when the word list holds it. */
+function listWordToken(surface: string, lookup: PassageCheckInput["lookup"]): WordToken | undefined {
+  const entry = lookup(surface);
+  return entry.status === "found" ? { kind: "word", surface, entry } : undefined;
+}
+
 /** Greedy longest match: the longest prefix of the run that is a list word; a char with no list word becomes one unknown token. */
 function longestListWord(run: string, start: number, lookup: PassageCheckInput["lookup"]): WordToken | undefined {
   for (let end = run.length; end > start; end--) {
-    const surface = run.slice(start, end);
-    const entry = lookup(surface);
-    if (entry.status === "found") return { kind: "word", surface, entry };
+    const word = listWordToken(run.slice(start, end), lookup);
+    if (word) return word;
   }
   return undefined;
 }
@@ -154,7 +168,26 @@ function reSplitSegment(segmentWord: string, lookup: PassageCheckInput["lookup"]
   return tokens;
 }
 
-/** zh-CN tokens: each segment is one list word, or is re-split; a failed segmenter is the single Mandarin-unavailable problem. */
+/** Greedy longest match across a run of adjacent Han segments: the longest list word made of whole segments from
+ *  `start`, so a known word the segmenter split (分|钟, 不|客气) counts as that word. Boundaries inside a segment are
+ *  never crossed, so 研究|生命 does not become 研究生|命. */
+function longestSegmentRunWord(segments: string[], start: number, lookup: PassageCheckInput["lookup"]): { token: WordToken; next: number } | undefined {
+  const first = segments[start]!;
+  const single = listWordToken(first, lookup);
+  let best = single && { token: single, next: start + 1 };
+  let surface = first;
+  // The merge only continues while the merged text stays all Han, so a non-Han segment is never merged.
+  for (let end = start + 1; end < segments.length && HAN_SEGMENT.test(surface + segments[end]); end++) {
+    surface += segments[end];
+    if (surface.length > MAX_MERGED_WORD_LENGTH) break;
+    const merged = listWordToken(surface, lookup);
+    if (merged) best = { token: merged, next: end + 1 };
+  }
+  return best;
+}
+
+/** zh-CN tokens: the longest list word over adjacent segments, else the segment re-split; a failed segmenter is the
+ *  single Mandarin-unavailable problem. */
 function tokenizeMandarin(masked: string, input: PassageCheckInput): PassageToken[] | "unavailable" {
   let segments: string[];
   try {
@@ -163,12 +196,14 @@ function tokenizeMandarin(masked: string, input: PassageCheckInput): PassageToke
     return "unavailable";
   }
   const tokens: PassageToken[] = [];
-  for (const segmentWord of segments) {
-    const entry = input.lookup(segmentWord);
-    if (entry.status === "found") {
-      tokens.push({ kind: "word", surface: segmentWord, entry });
+  for (let index = 0; index < segments.length;) {
+    const word = longestSegmentRunWord(segments, index, input.lookup);
+    if (word) {
+      tokens.push(word.token);
+      index = word.next;
     } else {
-      tokens.push(...reSplitSegment(segmentWord, input.lookup));
+      tokens.push(...reSplitSegment(segments[index]!, input.lookup));
+      index += 1;
     }
   }
   return tokens;
@@ -222,11 +257,14 @@ function plannedWordProblems(
   });
   const perWord: PlannedProblem[] = [];
   const seenHeadwords = new Set<string>();
+  const duplicatedHeadwords = new Set<string>();
   for (const entry of entries) {
     const key = entry.headword.toLowerCase();
-    if (seenHeadwords.has(key)) perWord.push({ surface: entry.surface, problem: `Planned word "${entry.surface}" is duplicated.` });
+    if (seenHeadwords.has(key)) duplicatedHeadwords.add(key);
     seenHeadwords.add(key);
   }
+  // The canonical headword is named, so the message does not depend on which surface the model listed first.
+  for (const headword of duplicatedHeadwords) perWord.push({ surface: headword, problem: `Planned word "${headword}" is duplicated.` });
   const plannedHeadwords = new Set(entries.filter(entry => entry.band !== undefined).map(entry => entry.headword));
   for (const entry of entries) {
     if (entry.band === undefined) {

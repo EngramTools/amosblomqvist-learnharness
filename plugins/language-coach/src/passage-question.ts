@@ -24,6 +24,36 @@ export type PassageQuestionOptions = { segmenter?: PassageSegmenter; now?: () =>
 const PASSAGE_NO_LEVEL = "The learner has no working level yet. Pose placement_check first.";
 const WORD_DATA_UNAVAILABLE = "The word data is unavailable.";
 
+/** The declared names: a list of 0 to 4 non-blank strings (a blank name would match everywhere in the text). */
+function declaredNamesProblems(names: unknown): string[] {
+  if (!Array.isArray(names) || !names.every((name): name is string => typeof name === "string")) return ["Names must be a list of up to 4 names."];
+  if (names.length > 4) return [`Plan 0 to 4 names, got ${names.length}.`];
+  if (names.some(name => !name.trim())) return ["Declared names must not be blank."];
+  return [];
+}
+
+/** 4 options, each text. */
+function optionsProblems(options: unknown): string[] {
+  if (!Array.isArray(options) || options.length !== 4) return [`Each question needs 4 options, got ${Array.isArray(options) ? options.length : 0}.`];
+  return options.every(option => typeof option === "string") ? [] : ["Each option must be text."];
+}
+
+const isAnswerIndex = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 3;
+
+/** One comprehension question: text, 4 text options and a correctIndex from 0 to 3. */
+function questionProblems(question: unknown): string[] {
+  if (!isRecord(question) || typeof question.question !== "string" || !question.question.trim()) return ["Each question must have text."];
+  const index = isAnswerIndex(question.correctIndex) ? [] : ["Each correctIndex must be a whole number from 0 to 3."];
+  return [...optionsProblems(question.options), ...index];
+}
+
+/** Exactly three questions, each checked on its own. */
+function questionsProblems(questions: unknown): string[] {
+  if (!Array.isArray(questions)) return ["Three questions are required."];
+  const count = questions.length !== 3 ? [`Three questions are required, got ${questions.length}.`] : [];
+  return [...count, ...questions.flatMap(questionProblems)];
+}
+
 /** Structural payload checks that a malformed passage names before the checker looks at the text. */
 function passagePayloadProblems(payload: unknown): string[] {
   if (!isRecord(payload)) return ["The passage payload must be an object."];
@@ -32,31 +62,8 @@ function passagePayloadProblems(payload: unknown): string[] {
   if (typeof payload.text !== "string" || !payload.text.trim()) problems.push("The passage text must not be empty.");
   const planned = payload.plannedWords;
   if (!Array.isArray(planned) || !planned.every(word => typeof word === "string")) problems.push("Planned words must be a list of words.");
-  const names = payload.names;
-  if (!Array.isArray(names) || !names.every(name => typeof name === "string")) problems.push("Names must be a list of up to 4 names.");
-  else if (names.length > 4) problems.push(`Plan 0 to 4 names, got ${names.length}.`);
-  const questions = payload.questions;
-  if (!Array.isArray(questions)) {
-    problems.push("Three questions are required.");
-  } else {
-    if (questions.length !== 3) problems.push(`Three questions are required, got ${questions.length}.`);
-    for (const question of questions) {
-      if (!isRecord(question) || typeof question.question !== "string" || !question.question.trim()) {
-        problems.push("Each question must have text.");
-        continue;
-      }
-      const options = question.options;
-      if (!Array.isArray(options) || options.length !== 4) {
-        problems.push(`Each question needs 4 options, got ${Array.isArray(options) ? options.length : 0}.`);
-      } else if (!options.every(option => typeof option === "string")) {
-        problems.push("Each option must be text.");
-      }
-      const correctIndex = question.correctIndex;
-      if (typeof correctIndex !== "number" || !Number.isInteger(correctIndex) || correctIndex < 0 || correctIndex > 3) {
-        problems.push("Each correctIndex must be a whole number from 0 to 3.");
-      }
-    }
-  }
+  problems.push(...declaredNamesProblems(payload.names));
+  problems.push(...questionsProblems(payload.questions));
   if (payload.mode !== "read-first") problems.push("The passage mode must be read-first.");
   return problems;
 }
@@ -111,9 +118,7 @@ function validatePassageAnswer(answer: unknown): string[] | undefined {
   if (!isRecord(answer) || !Array.isArray(answer.choices)) return ["3 choices from 0 to 3 are required."];
   const choices = answer.choices;
   if (choices.length !== 3) return [`3 choices are required, got ${choices.length}.`];
-  if (!choices.every(choice => typeof choice === "number" && Number.isInteger(choice) && choice >= 0 && choice <= 3)) {
-    return ["Each choice must be a whole number from 0 to 3."];
-  }
+  if (!choices.every(isAnswerIndex)) return ["Each choice must be a whole number from 0 to 3."];
   return undefined;
 }
 

@@ -14,6 +14,7 @@ import type {
 import { activate } from "../src/backend.ts";
 import { checkPassage, mandarinSegments, type PassageSegmenter } from "../src/passage-coverage.ts";
 import { PASSAGE_RECORD_UNAVAILABLE, type PassageAnswer, type PassagePayload, type PassageQuestion, type PassageResult } from "../src/passage-contract.ts";
+import { expectedPronunciation, pronunciationFor } from "../src/pronunciation.ts";
 import { loadVocabulary, lookupWord } from "../src/vocab-lookup.ts";
 import { PASSAGE_EN_VOCAB, PASSAGE_ZH_GLOSSES, PASSAGE_ZH_VOCAB } from "./fixtures/passage-vocab.ts";
 
@@ -29,6 +30,11 @@ const QUESTIONS: PassageQuestion[] = [
 /** Three planned words each used twice, at or above the A2 working band used by the en-US tests. */
 const PLANNED_3 = ["ferry", "ferry", "harbor", "harbor", "cargo", "cargo"];
 const ZH_PLANNED_3 = ["周末", "周末", "经济", "经济", "环境", "环境"];
+
+const PINYIN_SENTENCE = "我的朋友喜欢吃饺子，谢谢。";
+const zhReadings = () => ({ word: expectedPronunciation("朋友", "zh-CN"), sentence: pronunciationFor(PINYIN_SENTENCE, "zh-CN") });
+/** Taken at import, before any test segments: pinyin-pro's dictionaries are process-wide, so a leak shows as a difference. */
+const READINGS_BEFORE_SEGMENTATION = zhReadings();
 
 function tempFolder(prefix: string): string {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -277,9 +283,12 @@ test("duplicate planned words after mapping reject: case and inflected forms", a
     const caseText = enText(114, ["Ferry", "Ferry", "ferry", "ferry", "harbor", "harbor"]);
     const caseProblems = await validated(backend, payload({ text: caseText, plannedWords: ["Ferry", "ferry", "harbor"] }));
     assert.ok(caseProblems.includes('Planned word "ferry" is duplicated.'));
+    // The canonical headword is named, so listing the surfaces the other way round gives the same problems.
+    assert.deepEqual(await validated(backend, payload({ text: caseText, plannedWords: ["ferry", "Ferry", "harbor"] })), caseProblems);
     const formText = enText(114, ["ferry", "ferry", "ferries", "ferries", "harbor", "harbor"]);
     const formProblems = await validated(backend, payload({ text: formText, plannedWords: ["ferry", "ferries", "harbor"] }));
-    assert.ok(formProblems.includes('Planned word "ferries" is duplicated.'));
+    assert.ok(formProblems.includes('Planned word "ferry" is duplicated.'));
+    assert.deepEqual(await validated(backend, payload({ text: formText, plannedWords: ["ferries", "ferry", "harbor"] })), formProblems);
   } finally {
     backend.cleanup();
   }
@@ -306,6 +315,10 @@ test("a planned word the bank holds as known rejects, while one it holds as lear
     assert.ok(knownProblems.includes('Planned word "ferry" is already known.'));
     writeLearner(backend.dataDirectory, { "en-US": { interests: [], workingLevel: 2, words: [{ word: "ferry", status: "learning" }], passages: [] } });
     assert.equal(backend.passage.validateQuestion!(validateContext(payload({ text, plannedWords: ["ferry", "harbor", "cargo"] }))), undefined);
+    // A learning word leaves the known set even below the band: a learning "water" makes every filler token unknown.
+    writeLearner(backend.dataDirectory, { "en-US": { interests: [], workingLevel: 2, words: [{ word: "water", status: "learning" }], passages: [] } });
+    const learningFiller = await validated(backend, payload({ text, plannedWords: ["ferry", "harbor", "cargo"] }));
+    assert.ok(learningFiller.includes('Coverage is 0%, needs 95%. Unknown tokens: "water".'));
   } finally {
     backend.cleanup();
   }
@@ -351,8 +364,11 @@ test("en-US names: \"Ana's\" is one known token for the declared name Ana, while
   const backend = passageBackend();
   try {
     await setEnLevel(backend, 2);
-    const withName = payload({ text: enText(114, PLANNED_3, ["Ana's"]), plannedWords: ["ferry", "harbor", "cargo"], names: ["Ana"] });
-    assert.equal(backend.passage.validateQuestion!(validateContext(withName)), undefined);
+    // On the boundary: 113 fillers + the name = 114 known of 120 remaining (95%); a stray "s" token would make it 114 of 121 (94%).
+    for (const possessive of ["Ana's", "Ana’s"]) {
+      const withName = payload({ text: enText(113, PLANNED_3, [...Array(6).fill("the"), possessive]), plannedWords: ["ferry", "harbor", "cargo"], names: ["Ana"] });
+      assert.equal(backend.passage.validateQuestion!(validateContext(withName)), undefined, possessive);
+    }
     const lower = payload({ text: enText(114, PLANNED_3, ["ana"]), plannedWords: ["ferry", "harbor", "cargo"], names: ["Ana"] });
     assert.deepEqual(backend.passage.validateQuestion!(validateContext(lower)), ['Declared name "Ana" does not appear in the text.']);
   } finally {
@@ -378,6 +394,9 @@ test("a name that is a list word at or above the working band rejects", async ()
     const input = payload({ text: enText(114, PLANNED_3, ["harbor"]), plannedWords: ["ferry", "harbor", "cargo"], names: ["harbor"] });
     const problems = await validated(backend, input);
     assert.ok(problems.includes('Declared name "harbor" is a list word at or above the learner\'s level.'));
+    // Exactly at the working band ("boat" is band 2 at level 2) also rejects.
+    const atBand = payload({ text: enText(114, PLANNED_3, ["boat"]), plannedWords: ["ferry", "harbor", "cargo"], names: ["boat"] });
+    assert.ok((await validated(backend, atBand)).includes('Declared name "boat" is a list word at or above the learner\'s level.'));
   } finally {
     backend.cleanup();
   }
@@ -398,6 +417,35 @@ test("a zh-CN name that segments into characters counts as one known token per o
   } finally {
     backend.cleanup();
   }
+});
+
+test("a blank or whitespace-only declared name is rejected by name, in zh-CN without hanging", async () => {
+  const backend = passageBackend();
+  try {
+    await setZhLevel(backend, 3);
+    await setEnLevel(backend, 2);
+    const zhText = Array(94).fill("水").join("") + ZH_PLANNED_3.join("");
+    for (const blank of ["", " "]) {
+      const zh = payload({ language: "zh-CN", text: zhText, plannedWords: ["周末", "经济", "环境"], names: [blank] });
+      assert.deepEqual(backend.passage.validateQuestion!(validateContext(zh)), ["Declared names must not be blank."]);
+      const en = payload({ text: enText(114, PLANNED_3), plannedWords: ["ferry", "harbor", "cargo"], names: ["Ana", blank] });
+      assert.deepEqual(backend.passage.validateQuestion!(validateContext(en)), ["Declared names must not be blank."]);
+    }
+  } finally {
+    backend.cleanup();
+  }
+});
+
+test("checkPassage never matches a blank name: the en-US 113 of 120 passage still rejects at 94% and zh-CN returns", () => {
+  const { directory } = passageFixture();
+  const vocabulary = loadVocabulary(directory);
+  const known = new Set(["water"]);
+  // ". " between words gives a blank pattern a zero-width match at every word gap.
+  const text = Array(113).fill("water").concat(PLANNED_3, Array(7).fill("the")).join(". ");
+  const en = checkPassage({ locale: "en-US", text, plannedWords: ["ferry", "harbor", "cargo"], names: [""], known, lookup: surface => lookupWord(vocabulary, "en-US", surface), workingLevel: 2 });
+  assert.ok(!en.accepted && en.problems.includes('Coverage is 94%, needs 95%. Unknown tokens: "the".'), JSON.stringify(en));
+  const zh = checkPassage({ locale: "zh-CN", text: "水水周末", plannedWords: [], names: ["", " "], known: new Set(["水"]), lookup: surface => lookupWord(vocabulary, "zh-CN", surface), workingLevel: 3, segmenter: value => [value] });
+  assert.ok(!zh.accepted && zh.problems.includes('Declared name "" does not appear in the text.'), JSON.stringify(zh));
 });
 
 test("zh-CN re-splits a segment that is two list words together into the two words", () => {
@@ -433,6 +481,33 @@ test("a Latin word in zh-CN text is an unknown token", async () => {
 
 test("the real segmenter with the modern dictionary splits the golden sentence", () => {
   assert.deepEqual(mandarinSegments("我周末喜欢和朋友一起去公园踢足球。"), ["我", "周末", "喜欢", "和", "朋友", "一起", "去", "公园", "踢", "足球", "。"]);
+});
+
+test("zh-CN merges adjacent segments into the longest list word, so a split known word (分|钟) is that word", () => {
+  const { directory } = passageFixture();
+  const vocabulary = loadVocabulary(directory);
+  const zh = vocabulary["zh-CN"];
+  assert.ok(zh.status === "ready");
+  // Working level 3: every fixture word of band 1 or 2 is known; 钟 (band 3) alone would be an unknown list word.
+  const known = new Set([...zh.words].filter(([, data]) => data.band < 3).map(([headword]) => headword));
+  const text = "我们分钟鸡蛋牛奶";
+  // The real segmenter splits all three words, so the merge (not the dictionary) is what keeps them whole.
+  assert.deepEqual(mandarinSegments(text), ["我们", "分", "钟", "鸡", "蛋", "牛", "奶"]);
+  const result = checkPassage({ locale: "zh-CN", text, plannedWords: [], names: [], known, lookup: surface => lookupWord(vocabulary, "zh-CN", surface), workingLevel: 3 });
+  assert.deepEqual(result, { accepted: false, problems: ["Text has 8 characters, needs 100 to 200.", "Plan 3 to 5 new words, got 0."] });
+});
+
+test("a zh-CN passage check leaves pinyin-pro's readings for read-aloud and pronunciation unchanged", async () => {
+  const backend = passageBackend();
+  try {
+    await setZhLevel(backend, 3);
+    const text = Array(94).fill("水").join("") + ZH_PLANNED_3.join("") + PINYIN_SENTENCE;
+    backend.passage.validateQuestion!(validateContext(payload({ language: "zh-CN", text, plannedWords: ["周末", "经济", "环境"] })));
+    assert.deepEqual(zhReadings(), READINGS_BEFORE_SEGMENTATION);
+    assert.deepEqual(READINGS_BEFORE_SEGMENTATION.word, { kind: "syllables", pinyin: ["péng", "yǒu"] });
+  } finally {
+    backend.cleanup();
+  }
 });
 
 test("a segmenter that throws rejects with the single Mandarin unavailable problem", async () => {
