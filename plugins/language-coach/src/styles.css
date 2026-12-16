@@ -131,6 +131,141 @@
   color: var(--destructive, #e57373);
 }
 
+.lh-coach-passage,
+.lh-coach-passage-questions,
+.lh-coach-passage-result {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.lh-coach-passage__text {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  background: var(--muted, rgba(127, 127, 127, 0.12));
+  font-size: 1.05rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.lh-coach-passage-reader {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.lh-coach-passage-reader__toggle {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+  color: var(--muted-foreground, #8d8d8d);
+  cursor: pointer;
+}
+
+/* Each word is an inline block: it wraps like a word in the paragraph, the pinyin sits on its own line above the
+   characters, and the block's baseline is the characters' line, so punctuation between words lines up with them. */
+.lh-coach-passage-reader__word {
+  appearance: none;
+  display: inline-block;
+  vertical-align: baseline;
+  margin: 0;
+  padding: 0 0.05em;
+  border: none;
+  border-radius: 0.25rem;
+  background: none;
+  font: inherit;
+  line-height: inherit;
+  color: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+
+.lh-coach-passage-reader__pinyin,
+.lh-coach-passage-reader__characters {
+  display: block;
+}
+
+.lh-coach-passage-reader__pinyin {
+  padding: 0 0.15em;
+  font-size: 0.7em;
+  line-height: 1.3;
+  color: var(--muted-foreground, #8d8d8d);
+  white-space: nowrap;
+}
+
+/* The display rule above must not undo the hidden attribute the pinyin switch sets. */
+.lh-coach-passage-reader__pinyin[hidden] {
+  display: none;
+}
+
+.lh-coach-passage-reader__word:hover .lh-coach-passage-reader__characters {
+  text-decoration: underline dotted;
+  text-underline-offset: 0.2em;
+}
+
+.lh-coach-passage-reader__word:focus-visible {
+  outline: 2px solid var(--ring, #8d8d8d);
+  outline-offset: 1px;
+}
+
+.lh-coach-passage-reader__word[aria-expanded="true"] {
+  background: var(--accent, rgba(127, 127, 127, 0.2));
+}
+
+.lh-coach-passage-reader__word--planned .lh-coach-passage-reader__characters {
+  border-radius: 0.2rem;
+  background: rgba(245, 158, 11, 0.22);
+  box-shadow: inset 0 -2px 0 var(--lh-warning, #f59e0b);
+}
+
+/* The card opens on its own line under the tapped word's line, then the passage continues. */
+.lh-coach-passage-reader__word-card {
+  display: block;
+  max-width: 28rem;
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+
+.lh-coach-passage-questions__item {
+  margin: 0;
+  padding: 0.25rem 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.lh-coach-passage-questions__prompt {
+  padding: 0;
+  font-weight: 600;
+}
+
+.lh-coach-passage-questions__option {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  cursor: pointer;
+}
+
+.lh-coach-passage-result__score {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.lh-coach-passage-result__words,
+.lh-coach-passage-result__notice {
+  margin: 0;
+}
+
+.lh-coach-passage-result__notice {
+  font-size: 0.9rem;
+  opacity: 0.85;
+}
+
 .lh-coach-lesson,
 .lh-coach-lesson-editor,
 .lh-coach-lesson-drill {
@@ -247,4 +382,72 @@
 .lh-coach-pitch__note {
   margin: 0;
   color: var(--lh-muted, #666);
+}
+
+.lh-coach-read-aloud__word-button {
+  appearance: none;
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.lh-coach-read-aloud__word-button:hover {
+  text-decoration: underline;
+}
+
+.lh-coach-read-aloud__word-card {
+  flex-basis: 100%;
+}
+
+.lh-coach-word-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0.25rem 0;
+  padding: 0.75rem;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.3));
+  border-radius: 0.5rem;
+  background: var(--card, var(--background, #fff));
+  font-size: 0.9rem;
+}
+
+.lh-coach-word-card__headword {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.lh-coach-word-card__level,
+.lh-coach-word-card__pronunciation,
+.lh-coach-word-card__glosses,
+.lh-coach-word-card__status {
+  margin: 0;
+}
+
+.lh-coach-word-card__level {
+  color: var(--lh-muted, #666);
+}
+
+.lh-coach-word-card__play {
+  align-self: flex-start;
+}
+
+.lh-coach-word-card__status {
+  min-height: 1em;
+  font-size: 0.85rem;
+  color: var(--lh-muted, #666);
+}
+
+.lh-coach-passage-play {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
 }

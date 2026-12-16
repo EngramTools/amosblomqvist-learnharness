@@ -1,0 +1,417 @@
+{
+ "RecognitionStatus": "Success",
+ "Offset": 400000,
+ "Duration": 25400000,
+ "DisplayText": "Last weekend I went to the park with my friends.",
+ "SNR": 24.641857,
+ "NBest": [
+  {
+   "Confidence": 0.9688534,
+   "Lexical": "last weekend i went to the park with my friends",
+   "ITN": "last weekend i went to the park with my friends",
+   "MaskedITN": "last weekend i went to the park with my friends",
+   "Display": "Last weekend I went to the park with my friends.",
+   "AccuracyScore": 98.0,
+   "FluencyScore": 100.0,
+   "CompletenessScore": 100.0,
+   "PronScore": 98.8,
+   "Words": [
+    {
+     "Word": "last",
+     "Offset": 400000,
+     "Duration": 3200000,
+     "Confidence": 0.0,
+     "AccuracyScore": 94.0,
+     "ErrorType": "None",
+     "Syllables": [
+      {
+       "Syllable": "læst",
+       "Grapheme": "last",
+       "Offset": 400000,
+       "Duration": 3200000,
+       "AccuracyScore": 94.0
+      }
+     ],
+     "Phonemes": [
+      {
+       "Phoneme": "l",
+       "Offset": 400000,
+       "Duration": 1000000,
+       "AccuracyScore": 94.0
+      },
+      {
+       "Phoneme": "æ",
+       "Offset": 1500000,
+       "Duration": 600000,
+       "AccuracyScore": 94.0
+      },
+      {
+       "Phoneme": "s",
+       "Offset": 2200000,
+       "Duration": 700000,
+       "AccuracyScore": 94.0
+      },
+      {
+       "Phoneme": "t",
+       "Offset": 3000000,
+       "Duration": 600000,
+       "AccuracyScore": 94.0
+      }
+     ]
+    },
+    {
+     "Word": "weekend",
+     "Offset": 3700000,
+     "Duration": 4600000,
+     "Confidence": 0.0,
+     "AccuracyScore": 97.0,
+     "ErrorType": "None",
+     "Syllables": [
+      {
+       "Syllable": "wi",
+       "Grapheme": "wee",
+       "Offset": 3700000,
+       "Duration": 1600000,
+       "AccuracyScore": 97.0
+      },
+      {
+       "Syllable": "kɛnd",
+       "Grapheme": "kend",
+       "Offset": 5400000,
+       "Duration": 2900000,
+       "AccuracyScore": 97.0
+      }
+     ],
+     "Phonemes": [
+      {
+       "Phoneme": "w",
+       "Offset": 3700000,
+       "Duration": 600000,
+       "AccuracyScore": 97.0
+      },
+      {
+       "Phoneme": "i",
+       "Offset": 4400000,
+       "Duration": 900000,
+       "AccuracyScore": 97.0
+      },
+      {
+       "Phoneme": "k",
+       "Offset": 5400000,
+       "Duration": 700000,
+       "AccuracyScore": 97.0
+      },
+      {
+       "Phoneme": "ɛ",
+       "Offset": 6200000,
+       "Duration": 700000,
+       "AccuracyScore": 97.0
+      },
+      {
+       "Phoneme": "n",
+       "Offset": 7000000,
+       "Duration": 300000,
+       "AccuracyScore": 97.0
+      },
+      {
+       "Phoneme": "d",
+       "Offset": 7400000,
+       "Duration": 900000,
+       "AccuracyScore": 97.0
+      }
+     ]
+    },
+    {
+     "Word": "i",
+     "Offset": 8400000,
+     "Duration": 900000,
+     "Confidence": 0.0,
+     "AccuracyScore": 100.0,
+     "ErrorType": "None",
+     "Syllables": [
+      {
+       "Syllable": "aɪ",
+       "Grapheme": "i",
+       "Offset": 8400000,
+       "Duration": 900000,
+       "AccuracyScore": 100.0
+      }
+     ],
+     "Phonemes": [
+      {
+       "Phoneme": "aɪ",
+       "Offset": 8400000,
+       "Duration": 900000,
+       "AccuracyScore": 100.0
+      }
+     ]
+    },
+    {
+     "Word": "went",
+     "Offset": 9400000,
+     "Duration": 2300000,
+     "Confidence": 0.0,
+     "AccuracyScore": 100.0,
+     "ErrorType": "None",
+     "Syllables": [
+      {
+       "Syllable": "wɛnt",
+       "Grapheme": "went",
+       "Offset": 9400000,
+       "Duration": 2300000,
+       "AccuracyScore": 100.0
+      }
+     ],
+     "Phonemes": [
+      {
+       "Phoneme": "w",
+       "Offset": 9400000,
+       "Duration": 700000,
+       "AccuracyScore": 100.0
+      },
+      {
+       "Phoneme": "ɛ",
+       "Offset": 10200000,
+       "Duration": 500000,
+       "AccuracyScore": 100.0
+      },
+      {
+       "Phoneme": "n",
+       "Offset": 10800000,
+       "Duration": 300000,
+       "AccuracyScore": 100.0
+      },
+      {
+       "Phoneme": "t",
+       "Offset": 11200000,
+       "Duration": 500000,
+       "AccuracyScore": 100.0
+      }
+     ]
+    },
+    {
+     "Word": "to",
+     "Offset": 11800000,
+     "Duration": 1100000,
+     "Confidence": 0.0,
+     "AccuracyScore": 100.0,
+     "ErrorType": "None",
+     "Syllables": [
+      {
+       "Syllable": "tə",
+       "Grapheme": "to",
+       "Offset": 11800000,
+       "Duration": 1100000,
+       "AccuracyScore": 100.0
+      }
+     ],
+     "Phonemes": [
+      {
+       "Phoneme": "t",
+       "Offset": 11800000,
+       "Duration": 500000,
+       "AccuracyScore": 100.0
+      },
+      {
+       "Phoneme": "ə",
+       "Offset": 12400000,
+       "Duration": 500000,
+       "AccuracyScore": 100.0
+      }
+     ]
+    },
+    {
+     "Word": "the",
+     "Offset": 13000000,
+     "Duration": 1100000,
+     "Confidence": 0.0,
+     "AccuracyScore": 94.0,
+     "ErrorType": "None",
+     "Syllables": [
+      {
+       "Syllable": "ðʌ",
+       "Grapheme": "the",
+       "Offset": 13000000,
+       "Duration": 1100000,
+       "AccuracyScore": 93.0
+      }
+     ],
+     "Phonemes": [
+      {
+       "Phoneme": "ð",
+       "Offset": 13000000,
+       "Duration": 300000,
+       "AccuracyScore": 78.0
+      },
+      {
+       "Phoneme": "ʌ",
+       "Offset": 13400000,
+       "Duration": 700000,
+       "AccuracyScore": 100.0
+      }
+     ]
+    },
+    {
+     "Word": "park",
+     "Offset": 14200000,
+     "Duration": 2900000,
+     "Confidence": 0.0,
+     "AccuracyScore": 97.0,
+     "ErrorType": "None",
+     "Syllables": [
+      {
+       "Syllable": "pɑɹk",
+       "Grapheme": "park",
+       "Offset": 14200000,
+       "Duration": 2900000,
+       "AccuracyScore": 95.0
+      }
+     ],
+     "Phonemes": [
+      {
+       "Phoneme": "p",
+       "Offset": 14200000,
+       "Duration": 700000,
+       "AccuracyScore": 81.0
+      },
+      {
+       "Phoneme": "ɑɹ",
+       "Offset": 15000000,
+       "Duration": 1500000,
+       "AccuracyScore": 100.0
+      },
+      {
+       "Phoneme": "k",
+       "Offset": 16600000,
+       "Duration": 500000,
+       "AccuracyScore": 100.0
+      }
+     ]
+    },
+    {
+     "Word": "with",
+     "Offset": 17200000,
+     "Duration": 1700000,
+     "Confidence": 0.0,
+     "AccuracyScore": 100.0,
+     "ErrorType": "None",
+     "Syllables": [
+      {
+       "Syllable": "wɪð",
+       "Grapheme": "with",
+       "Offset": 17200000,
+       "Duration": 1700000,
+       "AccuracyScore": 100.0
+      }
+     ],
+     "Phonemes": [
+      {
+       "Phoneme": "w",
+       "Offset": 17200000,
+       "Duration": 500000,
+       "AccuracyScore": 100.0
+      },
+      {
+       "Phoneme": "ɪ",
+       "Offset": 17800000,
+       "Duration": 500000,
+       "AccuracyScore": 100.0
+      },
+      {
+       "Phoneme": "ð",
+       "Offset": 18400000,
+       "Duration": 500000,
+       "AccuracyScore": 100.0
+      }
+     ]
+    },
+    {
+     "Word": "my",
+     "Offset": 19000000,
+     "Duration": 1900000,
+     "Confidence": 0.0,
+     "AccuracyScore": 100.0,
+     "ErrorType": "None",
+     "Syllables": [
+      {
+       "Syllable": "maɪ",
+       "Grapheme": "my",
+       "Offset": 19000000,
+       "Duration": 1900000,
+       "AccuracyScore": 100.0
+      }
+     ],
+     "Phonemes": [
+      {
+       "Phoneme": "m",
+       "Offset": 19000000,
+       "Duration": 900000,
+       "AccuracyScore": 100.0
+      },
+      {
+       "Phoneme": "aɪ",
+       "Offset": 20000000,
+       "Duration": 900000,
+       "AccuracyScore": 100.0
+      }
+     ]
+    },
+    {
+     "Word": "friends",
+     "Offset": 21000000,
+     "Duration": 4800000,
+     "Confidence": 0.0,
+     "AccuracyScore": 94.0,
+     "ErrorType": "None",
+     "Syllables": [
+      {
+       "Syllable": "fɹɛndz",
+       "Grapheme": "friends",
+       "Offset": 21000000,
+       "Duration": 4800000,
+       "AccuracyScore": 94.0
+      }
+     ],
+     "Phonemes": [
+      {
+       "Phoneme": "f",
+       "Offset": 21000000,
+       "Duration": 700000,
+       "AccuracyScore": 94.0
+      },
+      {
+       "Phoneme": "ɹ",
+       "Offset": 21800000,
+       "Duration": 700000,
+       "AccuracyScore": 94.0
+      },
+      {
+       "Phoneme": "ɛ",
+       "Offset": 22600000,
+       "Duration": 1100000,
+       "AccuracyScore": 94.0
+      },
+      {
+       "Phoneme": "n",
+       "Offset": 23800000,
+       "Duration": 700000,
+       "AccuracyScore": 94.0
+      },
+      {
+       "Phoneme": "d",
+       "Offset": 24600000,
+       "Duration": 700000,
+       "AccuracyScore": 94.0
+      },
+      {
+       "Phoneme": "z",
+       "Offset": 25400000,
+       "Duration": 400000,
+       "AccuracyScore": 94.0
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

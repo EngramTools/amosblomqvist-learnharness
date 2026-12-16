@@ -6,10 +6,17 @@ import { mountPronunciationLessonEditor } from "./pronunciation-lesson-editor.ts
 import { mountReadAloudResult } from "./read-aloud-result-view.ts";
 import { QUESTION_TYPE_ID, type ReadAloudAnswer, type ReadAloudPayload } from "./read-aloud-contract.ts";
 import { CONTRACT_VERSION as LESSON_CONTRACT_VERSION, QUESTION_TYPE_ID as LESSON_TYPE_ID, type PronunciationLessonAnswer, type PronunciationLessonPayload } from "./pronunciation-lesson-contract.ts";
+import { QUESTION_TYPE_ID as PASSAGE_TYPE_ID, type PassageAnswer, type PassagePayload, type PassageResult } from "./passage-contract.ts";
+import { mountPassageQuestions, mountPassageResult, mountPassagePlay, mountPassageText, passageChoicesOf } from "./passage-flow-view.ts";
+import { mountPassageSpeakingOffer } from "./passage-speaking-view.ts";
 import { mountLanguageCoachSettings } from "./settings-view.ts";
+import { mountReadOrListenView } from "./read-or-listen-view.ts";
 import { spokenReviewRenderer } from "./spoken-review-renderer.ts";
+import { wordReviewRenderer } from "./word-review-renderer.ts";
 
-export function activate(ctx: PluginFrontendContext): () => void {
+export type LanguageCoachFrontendOptions = { /** Test seam for the word card Play button. */ playAudio?: (source: string) => Promise<void> };
+
+export function activate(ctx: PluginFrontendContext, options: LanguageCoachFrontendOptions = {}): () => void {
   const cleanups = [
     ctx.registerQuestionRenderer({
       id: QUESTION_TYPE_ID,
@@ -23,8 +30,11 @@ export function activate(ctx: PluginFrontendContext): () => void {
       mountAnswered(container, props) {
         const outcome = props.grading;
         if (!outcome) return () => {};
-        mountReadAloudResult(container, outcome);
-        const remove = () => { container.querySelector(".lh-coach-read-aloud")?.remove(); };
+        const closeCard = mountReadAloudResult(container, outcome, { call: ctx.call, locale: props.input.payload.language, playAudio: options.playAudio });
+        const remove = () => {
+          closeCard();
+          container.querySelector(".lh-coach-read-aloud")?.remove();
+        };
         props.signal.addEventListener("abort", remove, { once: true });
         return () => {
           props.signal.removeEventListener("abort", remove);
@@ -45,10 +55,86 @@ export function activate(ctx: PluginFrontendContext): () => void {
         return mountPronunciationLessonQuestion(container, { ...props, call: ctx.call, ui: ctx.ui }, { prompt: false });
       },
     } satisfies PluginQuestionRenderer<PronunciationLessonPayload, PronunciationLessonAnswer>),
+    ctx.registerQuestionRenderer({
+      id: PASSAGE_TYPE_ID,
+      supportedContractVersions: [1],
+      mountQuestion(container, props) {
+        const payload = props.input.payload;
+        // A listen-first passage withholds its text until the answers are in; the reader never highlights planned words before that.
+        const dispose = payload.mode === "listen-first"
+          ? mountPassagePlay(container, { call: ctx.call, language: payload.language, text: payload.text, playAudio: options.playAudio })
+          : mountPassageText(container, {
+              call: ctx.call,
+              language: payload.language,
+              text: payload.text,
+              plannedWords: payload.plannedWords,
+              highlightPlanned: false,
+              signal: props.signal,
+            });
+        props.signal.addEventListener("abort", dispose, { once: true });
+        return () => {
+          props.signal.removeEventListener("abort", dispose);
+          dispose();
+        };
+      },
+      mountAnswerEditor(container, props) {
+        // A partial selection is published as unready, so the draft the host hands back to update() keeps it.
+        const questions = mountPassageQuestions(container, props.input.payload.questions, choices => {
+          props.onChange({ status: choices.includes(null) ? "unready" : "ready", value: { choices } });
+        }, { choices: passageChoicesOf(props.answer), active: props.active });
+        return {
+          update(next) {
+            questions.update({ choices: next.answer.status === "empty" ? null : passageChoicesOf(next.answer), active: next.active });
+          },
+          focus() {},
+          dispose: questions.dispose,
+        };
+      },
+      mountAnswered(container, props) {
+        const outcome = props.grading;
+        if (!outcome) return () => {};
+        const result: PassageResult = "error" in outcome ? { status: "unavailable", reason: outcome.error } : outcome.result as PassageResult;
+        const payload = props.input.payload;
+        const disposeResult = mountPassageResult(container, result);
+        // After the answers: the passage text is revealed with its planned words highlighted, in both modes.
+        const disposeText = mountPassageText(container, {
+          call: ctx.call,
+          language: payload.language,
+          text: payload.text,
+          plannedWords: payload.plannedWords,
+          highlightPlanned: true,
+          signal: props.signal,
+        });
+        const disposePlay = mountPassagePlay(container, { call: ctx.call, language: payload.language, text: payload.text, playAudio: options.playAudio });
+        const disposeSpeaking = result.status === "ok"
+          ? mountPassageSpeakingOffer(container, { call: ctx.call, locale: payload.language, plannedWords: result.plannedWords, signal: props.signal })
+          : () => {};
+        const dispose = () => { disposeSpeaking(); disposePlay(); disposeText(); disposeResult(); };
+        const remove = () => {
+          dispose();
+          container.querySelector(".lh-coach-passage-result")?.remove();
+        };
+        props.signal.addEventListener("abort", remove, { once: true });
+        return () => {
+          props.signal.removeEventListener("abort", remove);
+          remove();
+        };
+      },
+    } satisfies PluginQuestionRenderer<PassagePayload, PassageAnswer>),
     ctx.registerSettings((container, signal) => {
       return mountLanguageCoachSettings(container, ctx, signal);
     }),
+    ctx.registerAction({ id: "read-or-listen", name: "Read or listen", run: () => ctx.app.openView("read-or-listen") }),
+    ctx.placeAction({ id: "read-or-listen-top-bar", actionId: "read-or-listen", location: "top-bar", sessions: ["practice"] }),
+    ctx.registerView({
+      id: "read-or-listen",
+      name: "Read or listen",
+      mount(container, signal) {
+        return mountReadOrListenView(container, ctx, signal, options);
+      },
+    }),
     ctx.registerProblemRenderer(spokenReviewRenderer),
+    ctx.registerProblemRenderer(wordReviewRenderer(ctx.call, options.playAudio)),
   ];
   return () => {
     for (const cleanup of cleanups.splice(0).reverse()) cleanup();

@@ -614,6 +614,127 @@ test("a level-only save keeps a comma-containing interest intact", async () => {
   }
 });
 
+test("an interests edit made while a save is in flight survives the reply", async () => {
+  const backend = backendFixture();
+  try {
+    await backend.call("save-settings", { targetLanguage: "en-US" });
+    const reply = Promise.withResolvers<void>();
+    const arrived = Promise.withResolvers<void>();
+    let held = false;
+    const call = async (operation: string, input?: unknown) => {
+      if (operation === "save-learner-profile" && !held) {
+        held = true;
+        arrived.resolve();
+        await reply.promise;
+      }
+      return backend.call(operation, input);
+    };
+    const mounted = await mountView(call);
+    interestsInput(mounted.container).value = "tea";
+    await submitLearnerForm(mounted);
+    await arrived.promise;
+
+    interestsInput(mounted.container).value = "tea, jazz";
+    reply.resolve();
+    await settle();
+
+    assert.equal(interestsInput(mounted.container).value, "tea, jazz");
+    await submitLearnerForm(mounted);
+    assert.deepEqual(
+      profile(await backend.call("get-learner-profile", { locale: "en-US" })).interests,
+      ["tea", "jazz"],
+    );
+  } finally {
+    backend.cleanup();
+  }
+});
+
+test("full-width and enumeration commas split interests from the settings field", async () => {
+  const backend = backendFixture();
+  try {
+    await backend.call("save-settings", { targetLanguage: "zh-CN" });
+    const mounted = await mountView(backend.call);
+    interestsInput(mounted.container).value = "咖啡，旅行、音乐, tea";
+    await submitLearnerForm(mounted);
+
+    assert.deepEqual(
+      profile(await backend.call("get-learner-profile", { locale: "zh-CN" })).interests,
+      ["咖啡", "旅行", "音乐", "tea"],
+    );
+  } finally {
+    backend.cleanup();
+  }
+});
+
+test("a comma-containing interest saved by the tool stays whole when another is added", async () => {
+  const backend = backendFixture();
+  try {
+    await backend.call("save-settings", { targetLanguage: "en-US" });
+    const seed = await backend.tool("teacher", "save_interests").execute("seed-1", {
+      interests: ["Cooking, at home"],
+    });
+    assert.equal(seed.isError, undefined);
+
+    const mounted = await mountView(backend.call);
+    assert.equal(interestsInput(mounted.container).value, "Cooking, at home");
+    interestsInput(mounted.container).value = "Cooking, at home, tea";
+    await submitLearnerForm(mounted);
+
+    assert.equal(mounted.container.querySelector(LEARNER_STATUS)?.textContent, "Profile saved.");
+    assert.deepEqual(
+      profile(await backend.call("get-learner-profile", { locale: "en-US" })).interests,
+      ["Cooking, at home", "tea"],
+    );
+  } finally {
+    backend.cleanup();
+  }
+});
+
+test("whitespace before a comma keeps a saved comma-containing interest whole", async () => {
+  const backend = backendFixture();
+  try {
+    await backend.call("save-settings", { targetLanguage: "en-US" });
+    const seed = await backend.tool("teacher", "save_interests").execute("seed-3", {
+      interests: ["Cooking, at home"],
+    });
+    assert.equal(seed.isError, undefined);
+
+    const mounted = await mountView(backend.call);
+    interestsInput(mounted.container).value = "Cooking, at home , tea";
+    await submitLearnerForm(mounted);
+
+    assert.equal(mounted.container.querySelector(LEARNER_STATUS)?.textContent, "Profile saved.");
+    assert.deepEqual(
+      profile(await backend.call("get-learner-profile", { locale: "en-US" })).interests,
+      ["Cooking, at home", "tea"],
+    );
+  } finally {
+    backend.cleanup();
+  }
+});
+
+test("nine comma-containing interests plus one added in settings store ten", async () => {
+  const backend = backendFixture();
+  try {
+    await backend.call("save-settings", { targetLanguage: "en-US" });
+    const nine = Array.from({ length: 9 }, (_, index) => `Cooking, at home ${index + 1}`);
+    const seed = await backend.tool("practice", "save_interests").execute("seed-2", { interests: nine });
+    assert.equal(seed.isError, undefined);
+
+    const mounted = await mountView(backend.call);
+    interestsInput(mounted.container).value = `${nine.join(", ")}, tea`;
+    await submitLearnerForm(mounted);
+
+    assert.equal(mounted.container.querySelector(LEARNER_STATUS)?.textContent, "Profile saved.");
+    assert.deepEqual(
+      profile(await backend.call("get-learner-profile", { locale: "en-US" })).interests,
+      [...nine, "tea"],
+    );
+  } finally {
+    backend.cleanup();
+  }
+});
+
 test("saving settings keeps unsaved learner profile edits for the same locale", async () => {
   const backend = backendFixture();
   try {
@@ -675,6 +796,13 @@ test("the README matches the learner store, settings routes, and agent ordering"
     const start = readme.indexOf("## Learning profile");
     assert.ok(start >= 0, "the README documents the learning profile");
     const section = readme.slice(start, readme.indexOf("## Development", start));
+    const reference = readme.slice(readme.indexOf("## Settings reference"), start);
+    assert.match(reference, /\[Learning profile\]\(#learning-profile\)/, "the settings reference points at the Learning profile rows");
+    assert.match(section, /Hanyu Shuiping Kaoshi/);
+    assert.match(section, /CEFR-J/);
+    assert.match(section, /working level is a \*\*band\*\*: one step/i);
+    assert.match(section, /first `save_interests` call .*replaces/i);
+    assert.match(section, /empty list/i);
     assert.match(section, /\*\*Working level\*\*/);
     assert.match(section, /\*\*Save\*\*/);
     assert.ok(section.includes(`\`${created[0]}\``), "the README names the stored file");

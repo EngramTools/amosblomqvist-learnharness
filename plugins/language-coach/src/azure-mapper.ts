@@ -1,5 +1,6 @@
 import type {
   AssessmentOk,
+  AssessmentUnavailable,
   AssessmentResult,
   AssessmentScores,
   CoachLocale,
@@ -151,6 +152,38 @@ function mapBody(body: unknown, locale: CoachLocale): AssessmentResult {
 export function mapAzurePronunciationResponse(body: unknown, locale: CoachLocale): AssessmentResult {
   try {
     return mapBody(body, locale);
+  } catch (error) {
+    if (error instanceof PayloadError) return { status: "unavailable", reason: UNEXPECTED_PAYLOAD };
+    throw error;
+  }
+}
+
+
+/** What an unscripted clip yields: the recognised text and the Azure scores, with no completeness (there is no reference). */
+export type UnscriptedAssessment = {
+  status: "ok";
+  recognised: string;
+  scores: AssessmentScores;
+  words: WordAssessment[];
+};
+
+function mapUnscripted(body: unknown, locale: CoachLocale): UnscriptedAssessment | AssessmentUnavailable {
+  if (!record(body)) throw new PayloadError();
+  const reason = statusReason(body);
+  if (reason) return { status: "unavailable", reason };
+  const best = bestEntry(body);
+  const source = scoreSource(best);
+  const scores: AssessmentScores = { accuracy: required(readNumber(source.AccuracyScore)), fluency: required(readNumber(source.FluencyScore)) };
+  const prosody = readNumber(source.ProsodyScore);
+  if (prosody !== undefined) scores.prosody = prosody;
+  const recognised = text(body.DisplayText, text(best.Display));
+  return { status: "ok", recognised, scores, words: mapWords(best.Words, locale) };
+}
+
+/** Maps an unscripted short-audio response; a payload without scores is unavailable, never a zero. */
+export function mapAzureUnscriptedResponse(body: unknown, locale: CoachLocale): UnscriptedAssessment | AssessmentUnavailable {
+  try {
+    return mapUnscripted(body, locale);
   } catch (error) {
     if (error instanceof PayloadError) return { status: "unavailable", reason: UNEXPECTED_PAYLOAD };
     throw error;

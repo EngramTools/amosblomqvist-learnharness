@@ -13,22 +13,33 @@ import { isPronunciationContrast } from "./pronunciation-contrasts.ts";
 import { generateLessonPairs } from "./pronunciation-pairs.ts";
 import { gradeReadAloud, splitWords } from "./read-aloud-grade.ts";
 import { readAloudInstructions } from "./read-aloud-contract.ts";
+import { definition as passageDefinition, passageInstructions } from "./passage-contract.ts";
+import type { PassageSegmenter } from "./passage-coverage.ts";
+import { tokenizePassageText } from "./passage-tokens.ts";
+import { synthesizePassage, PASSAGE_TTS_TIMEOUT_MS, type PassageAudioResult } from "./passage-tts.ts";
+import { passageQuestionType } from "./passage-question.ts";
+import { gradePassageAnswerHandler, passageAgentHandlers } from "./passage-agent.ts";
 import {
   synthesizeReference,
   type ReferenceAudioResult,
   type ReferenceTtsRuntime,
 } from "./reference-tts.ts";
+import { passageSpeakingHandlers } from "./passage-speaking-handlers.ts";
 import { LearnerStore } from "./learner-store.ts";
 import { LEARNER_PROFILE_INSTRUCTIONS, learnerProfileTools } from "./learner-profile-tools.ts";
 import { ReviewStore } from "./review-store.ts";
 import { createSpokenReviewProblem } from "./spoken-review-problem.ts";
 import { spokenReviewInstructions } from "./spoken-review-contract.ts";
 import { dueSpokenReviewTool } from "./spoken-review-tool.ts";
+import { createWordReviewProblem, wordReviewOptions } from "./word-review-problem.ts";
+import { wordReviewInstructions } from "./word-review-contract.ts";
+import { dueWordReviewTool } from "./word-review-tool.ts";
 import { attachReferenceTimings, referenceJudgeFor, resolveReferenceTimings } from "./reference-timings.ts";
 import { acceptTimings, alignedSyllableTimings, computePitchOverlay } from "./read-aloud-pitch.ts";
 import type { PitchOverlay } from "./read-aloud-contract.ts";
 import { pronunciationFor } from "./pronunciation.ts";
 import { normalizeVoice } from "./voice-config.ts";
+import { loadVocabulary, lookupWord, type Vocabulary } from "./vocab-lookup.ts";
 import { weakObservations } from "./weak-sounds.ts";
 import {
   loadSettings,
@@ -52,10 +63,15 @@ export type LanguageCoachBackendOptions = {
   referenceTts?: ReferenceTtsRuntime;
   /** Injectable clock for tests; production uses Date.now. */
   now?: () => number;
+  /** Overrides the zh-CN passage segmenter (tests only); production uses pinyin-pro with the modern dictionary. */
+  segmenter?: PassageSegmenter;
 };
 
 /** Azure assesses at most 30 s of speech, so a longer reference text can never be read in one clip. */
 const REFERENCE_TEXT_MAX_LENGTH = 500;
+
+/** The teacher gets this line with the passage instructions; the practice agent poses questions too, so it needs the line as well. */
+const PRACTICE_PASSAGE_MODE_INSTRUCTION = "Use the mode that learner_profile reports as nextPassageMode and ask for nothing else: the plugin schedules it and rejects any other mode.";
 
 function readText(input: unknown, field: "referenceText" | "text"): string {
   if (!isRecord(input) || typeof input[field] !== "string") throw new Error("Expected reference text.");
@@ -329,6 +345,21 @@ function assessmentHandlers(deps: AssessmentHandlerDeps): (() => void)[] {
         judgeClient: judgeFor(settings, locale, options),
       });
     }),
+    ctx.handle("get-passage-audio", async (input): Promise<PassageAudioResult> => {
+      assertActive();
+      const record = isRecord(input) ? input : {};
+      const language = normalizeTargetLanguage(record.language);
+      return synthesizePassage({
+        subscriptionKey: settings.azureSpeechKey ?? "",
+        region: settings.azureRegion ?? "",
+        voice: voiceFor(settings, language),
+        text: typeof record.text === "string" ? record.text : "",
+        locale: language,
+        cacheDirectory: path.join(ctx.dataDirectory, "passage-audio"),
+        ...options.referenceTts,
+        timeoutMs: options.referenceTts?.timeoutMs ?? PASSAGE_TTS_TIMEOUT_MS,
+      });
+    }),
     ctx.handle(LESSON_PAIRS_OPERATION, input => {
       assertActive();
       const language = normalizeTargetLanguage(isRecord(input) ? input.language : undefined);
@@ -337,6 +368,75 @@ function assessmentHandlers(deps: AssessmentHandlerDeps): (() => void)[] {
         throw new Error("Expected a pronunciation contrast that matches the language.");
       }
       return generateLessonPairs(language, contrast);
+    }),
+  ];
+}
+
+function vocabularyHandlers(ctx: PluginBackendContext, vocabulary: Vocabulary, assertActive: () => void): (() => void)[] {
+  return [
+    ctx.handle("lookup-word", input => {
+      assertActive();
+      const word = isRecord(input) ? input.word : undefined;
+      if (typeof word !== "string" || !word.trim()) throw new Error("Expected a word.");
+      return lookupWord(vocabulary, normalizeTargetLanguage(isRecord(input) ? input.locale : undefined), word);
+    }),
+  ];
+}
+
+/** The failure the reader ignores: a tapped list word could not be saved to the bank. */
+const RECORD_TAPPED_WORD_UNAVAILABLE = "The learner record could not be saved.";
+
+/** The passage reader's handlers: segmentation for the tappable text, tapped-word banking, and the pinyin preference. */
+function passageReaderHandlers(
+  ctx: PluginBackendContext,
+  vocabulary: Vocabulary,
+  options: LanguageCoachBackendOptions,
+  assertActive: () => void,
+): (() => void)[] {
+  return [
+    ctx.handle("tokenize-passage", input => {
+      assertActive();
+      const record = isRecord(input) ? input : {};
+      const language = normalizeTargetLanguage(record.language);
+      if (typeof record.text !== "string") throw new Error("Expected a passage text.");
+      const plannedWords = record.plannedWords;
+      if (!Array.isArray(plannedWords) || plannedWords.some(word => typeof word !== "string")) {
+        throw new Error("Expected planned words.");
+      }
+      const tokens = tokenizePassageText({
+        locale: language,
+        text: record.text,
+        lookup: surface => lookupWord(vocabulary, language, surface),
+        plannedWords,
+        segmenter: options.segmenter,
+      });
+      return { tokens };
+    }),
+    ctx.handle("record-tapped-word", input => {
+      assertActive();
+      const record = isRecord(input) ? input : {};
+      const language = normalizeTargetLanguage(record.language);
+      const word = record.word;
+      if (typeof word !== "string" || !word.trim()) throw new Error("Expected a word.");
+      const entry = lookupWord(vocabulary, language, word);
+      if (entry.status !== "found") return { status: "no-entry" };
+      try {
+        LearnerStore.load(ctx.dataDirectory).addLearning(language, entry.headword);
+        return { status: "saved" };
+      } catch {
+        // The card still opens; the reader ignores this result.
+        return { status: "unavailable", reason: RECORD_TAPPED_WORD_UNAVAILABLE };
+      }
+    }),
+    ctx.handle("get-reader-preferences", () => {
+      assertActive();
+      return LearnerStore.load(ctx.dataDirectory).readerPreferences();
+    }),
+    ctx.handle("set-reader-preferences", input => {
+      assertActive();
+      const showPinyin = isRecord(input) ? input.showPinyin : undefined;
+      if (typeof showPinyin !== "boolean") throw new Error("Expected showPinyin to be true or false.");
+      return LearnerStore.load(ctx.dataDirectory).saveReaderPreferences({ showPinyin });
     }),
   ];
 }
@@ -371,6 +471,37 @@ function registerSpokenReview(
   }));
 }
 
+/** Register the word-bank practice problem, its options bridge, and the due-word queue tool. */
+function registerWordReview(
+  ctx: PluginBackendContext,
+  disposers: (() => void)[],
+  vocabulary: Vocabulary,
+  settings: StoredSettings,
+  options: LanguageCoachBackendOptions,
+  now: () => number,
+  assertActive: () => void,
+): void {
+  const dataDirectory = ctx.dataDirectory;
+  disposers.push(ctx.registerProblemType(createWordReviewProblem({
+    dataDirectory,
+    vocabulary,
+    judge: locale => judgeFor(settings, locale, options),
+    now,
+  })));
+  disposers.push(ctx.handle("word-review-options", input => {
+    assertActive();
+    const language = normalizeTargetLanguage(isRecord(input) ? input.language : undefined);
+    const headword = isRecord(input) ? input.headword : undefined;
+    if (typeof headword !== "string" || !headword.trim()) throw new Error("Expected a word.");
+    return wordReviewOptions(vocabulary, language, headword);
+  }));
+  disposers.push(ctx.registerInstructions({ agents: ["practice"], text: wordReviewInstructions }));
+  disposers.push(ctx.registerTools({
+    agents: ["practice"],
+    create: () => [dueWordReviewTool(dataDirectory, () => coachProfile(settings).targetLanguage, now, settings, vocabulary)],
+  }));
+}
+
 export function activate(ctx: PluginBackendContext, options: LanguageCoachBackendOptions = {}): () => void {
   const settings = loadSettings(ctx.dataDirectory);
   const reviews = loadReviews(ctx.dataDirectory);
@@ -380,25 +511,44 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
     if (disposed || ctx.signal.aborted) throw new Error("Language coach is disabled.");
   };
 
+  const canListen = () => Boolean(settings.azureSpeechKey?.trim() && settings.azureRegion?.trim());
+  // One parse of the word lists per activation, shared by lookups, passages and word review.
+  const vocabulary = loadVocabulary(ctx.directory);
+
   const disposers = [
     ...settingsHandlers(ctx, settings, assertActive),
     ...learnerHandlers(ctx, settings, assertActive),
+    ...vocabularyHandlers(ctx, vocabulary, assertActive),
+    ...passageReaderHandlers(ctx, vocabulary, options, assertActive),
+    ...passageAgentHandlers(ctx, { settings, options, dataDirectory: ctx.dataDirectory, vocabulary, canListen, assertActive }),
+    ...gradePassageAnswerHandler(ctx, { settings, options, dataDirectory: ctx.dataDirectory, vocabulary, canListen, assertActive }),
     ...assessmentHandlers({ ctx, settings, options, assertActive, reviews, now }),
+    ...passageSpeakingHandlers({
+      ctx,
+      assertActive,
+      judgeFor: locale => judgeFor(settings, locale, options),
+      azure: () => ({ subscriptionKey: settings.azureSpeechKey ?? "", region: settings.azureRegion ?? "", ...options.judge }),
+      vocabulary,
+      segmenter: options.segmenter,
+    }),
   ];
   const disposeAll = () => {
     for (const dispose of disposers.splice(0).reverse()) dispose();
   };
 
   try {
-    disposers.push(ctx.registerInstructions({ agents: ["teacher"], text: `${readAloudInstructions} ${pronunciationLessonInstructions}` }));
+    disposers.push(ctx.registerInstructions({ agents: ["teacher"], text: `${readAloudInstructions} ${pronunciationLessonInstructions} ${passageInstructions}` }));
     disposers.push(ctx.registerQuestionType(readAloudQuestionType(options, () => settings, ctx.dataDirectory, reviews)));
     disposers.push(ctx.registerQuestionType(pronunciationLessonDefinition));
+    disposers.push(ctx.registerQuestionType(passageQuestionType(options, ctx.dataDirectory, vocabulary, canListen)));
     disposers.push(ctx.registerInstructions({ agents: ["teacher", "practice"], text: LEARNER_PROFILE_INSTRUCTIONS }));
+    disposers.push(ctx.registerInstructions({ agents: ["practice"], text: PRACTICE_PASSAGE_MODE_INSTRUCTION }));
     disposers.push(ctx.registerTools({
       agents: ["teacher", "practice"],
-      create: () => learnerProfileTools(ctx.dataDirectory, () => coachProfile(settings).targetLanguage),
+      create: () => learnerProfileTools(ctx.dataDirectory, () => coachProfile(settings).targetLanguage, canListen),
     }));
     if (reviews) registerSpokenReview(ctx, disposers, reviews, settings, options, now);
+    registerWordReview(ctx, disposers, vocabulary, settings, options, now, assertActive);
   } catch (error) {
     disposeAll();
     throw error;

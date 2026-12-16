@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { PluginBackendContext, PluginQuestionGradingContext, PluginQuestionTypeDefinition } from "learnharness-plugin-api";
+import type { PluginBackendContext, PluginInstructions, PluginQuestionGradingContext, PluginQuestionTypeDefinition } from "learnharness-plugin-api";
 import { activate, type LanguageCoachBackendOptions } from "../src/backend.ts";
 import { acquireIndexLock } from "../src/reference-audio-cache.ts";
 import type { AssessmentOk, AssessmentResult, CoachLocale } from "../src/judge-types.ts";
@@ -51,11 +51,13 @@ type Backend = {
   call: (name: string, input?: unknown) => Promise<unknown>;
   /** The question type activation registered, so tests can grade through the real backend wiring. */
   readAloud: PluginQuestionTypeDefinition;
+  instructionsFor: (agent: "teacher" | "practice") => string;
   cleanup: () => void;
 };
 
 function backendFixture(dataDirectory: string, hosts: BackendHosts = {}) {
   const handlers = new Map<string, (input: unknown) => unknown | Promise<unknown>>();
+  const instructions: PluginInstructions[] = [];
   let readAloud: PluginQuestionTypeDefinition | undefined;
   const ctx = {
     dataDirectory,
@@ -72,8 +74,9 @@ function backendFixture(dataDirectory: string, hosts: BackendHosts = {}) {
     registerProblemType() {
       return () => {};
     },
-    registerInstructions() {
-      return () => {};
+    registerInstructions(value: PluginInstructions) {
+      instructions.push(value);
+      return () => { instructions.splice(instructions.indexOf(value), 1); };
     },
     registerTools() {
       return () => {};
@@ -96,6 +99,12 @@ function backendFixture(dataDirectory: string, hosts: BackendHosts = {}) {
     get readAloud() {
       if (!readAloud) throw new Error("The read-aloud question type is not registered.");
       return readAloud;
+    },
+    instructionsFor(agent: "teacher" | "practice") {
+      return instructions
+        .filter(contribution => contribution.agents.includes(agent))
+        .map(contribution => contribution.text)
+        .join("\n");
     },
     cleanup,
   };
@@ -178,6 +187,18 @@ type ReferenceReply = {
   voice?: string;
   reason?: string;
 };
+
+test("the teacher and practice agents are told to use the scheduled passage mode", () => {
+  const backend = backendFixture(tempDirectory());
+  try {
+    for (const agent of ["teacher", "practice"] as const) {
+      assert.match(backend.instructionsFor(agent), /nextPassageMode/);
+      assert.match(backend.instructionsFor(agent), /ask for nothing else/);
+    }
+  } finally {
+    backend.cleanup();
+  }
+});
 
 test("settings storage never returns the Azure key to callers", async () => {
   const directory = tempDirectory();

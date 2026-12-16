@@ -58,7 +58,10 @@ plugins**).
 - **Azure Speech region** — the Azure region hosting that resource (for example `westus` or
   `eastus`). Recorded clips are sent to Azure for assessment when the target is `en-US`, or
   when the target is `zh-CN` and no TonePerfect key is saved. Reference audio is always sent
-  to Azure, so it needs the region in either target language.
+  to Azure, so it needs the region in either target language. The free-sentence clip in the
+  passage speaking step is sent to Azure regardless of a saved TonePerfect key, because
+  TonePerfect cannot assess unscripted speech; the single words in that step follow the usual
+  routing.
 - **TonePerfect key** — optional; stored like the Azure key. When it is set and the target
   language is `zh-CN`, Mandarin assessment uses TonePerfect instead of Azure. TonePerfect
   covers the assessment only: `zh-CN` reference audio is still synthesized by Azure, so the
@@ -91,6 +94,40 @@ code.
 
 ### Third-party notices
 
+- **HSK 2025 word list** — CC BY 4.0, [itsyujay/hsk3-vocabulary](https://github.com/itsyujay/hsk3-vocabulary)
+  v2026.11.7. That is the dataset's release tag; the word list it carries is the 2025 HSK syllabus. The build
+  downloads the pinned file (checksum-checked) and generates `dist/vocab/zh-CN.json` from it; neither is committed.
+
+- **CC-CEDICT** — CC BY-SA 4.0. The build generates the glosses subset `dist/vocab/zh-CN-glosses.json` from the
+  pinned CC-CEDICT download; that subset is licensed CC BY-SA 4.0, see `dist/vocab/zh-CN-glosses.NOTICE.txt`. The
+  rest of the plugin stays AGPL-3.0-only.
+
+- **CEFR-J Wordlist Version 1.6** — The CEFR-J Wordlist Version 1.6. Compiled by Yukio Tono, Tokyo University of
+  Foreign Studies. Retrieved from <https://www.cefr-j.org/download.html> on 2026-12-10. The build downloads the
+  pinned workbook (checksum-checked), which supplies the headwords, alias variants and CEFR-J levels
+  in `dist/vocab/en-US.json`; neither the downloaded workbook nor `en-US.json` is committed. Used with a proper
+  acknowledgement of the source, as the CEFR-J terms of use at <https://www.cefr-j.org/download.html> require.
+
+- **ECDICT** — MIT License, Copyright (c) 2025 Linwei. The build generates the pronunciation, Chinese-gloss and inflected-form
+  columns of `dist/vocab/en-US.json` from the pinned ECDICT download; neither the downloaded `ecdict.csv` nor
+  `en-US.json` is committed. The rest of the plugin stays AGPL-3.0-only.
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy of this
+  software and associated documentation files (the "Software"), to deal in the Software
+  without restriction, including without limitation the rights to use, copy, modify, merge,
+  publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+  to whom the Software is furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all copies or
+  substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+  INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+  PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+  HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+  OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+  SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 - **ts-fsrs** — MIT License, Copyright (c) 2025 Open Spaced Repetition. The plugin uses
   `ts-fsrs@5.2.3` for FSRS-6 review scheduling. The build copies the full MIT text to
   `language-coach/dist/FSRS-LICENSE.txt`; the source repository keeps it at
@@ -113,6 +150,29 @@ code.
   FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
   DEALINGS IN THE SOFTWARE.
+
+- **@pinyin-pro/data** — ISC License, from [chinese-data/pinyin-pro-data](https://github.com/chinese-data/pinyin-pro-data).
+  The published package declares `"license": "ISC"` in its `package.json` and ships neither a `LICENSE` file
+  nor a copyright line of its own. The ISC notice below applies to the pinned published package;
+  the upstream repository separately supplies an MIT `LICENSE` naming
+  `Copyright (c) 2024 Chinese-Data`. That copyright line is reproduced below with the ISC permission notice,
+  so the notice the licence requires travels with every copy of the bundled dictionary: the build copies this
+  README into `language-coach/dist/README.md` and the release zip packages the whole `dist/` tree. Only the
+  `modern` segmentation dictionary (about 2 MB of the 55 MB unpacked package) is bundled, into the backend
+  bundle, for the graded-passage coverage check.
+
+  Copyright (c) 2024 Chinese-Data
+
+  Permission to use, copy, modify, and/or distribute this software for any purpose with or
+  without fee is hereby granted, provided that the above copyright notice and this
+  permission notice appear in all copies.
+
+  THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO
+  THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT
+  SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR
+  ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
+  OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE
+  USE OR PERFORMANCE OF THIS SOFTWARE.
 
 - **cmu-pronouncing-dictionary** — ISC License, Copyright (c) 2015 Zeke Sikelianos.
 
@@ -167,28 +227,155 @@ the conversation and is sent to the configured model provider like any other mes
 
 ## Settings reference
 
-Every settings row is described under
-[Azure and TonePerfect credentials](#azure-and-toneperfect-credentials).
+The credential rows are described under
+[Azure and TonePerfect credentials](#azure-and-toneperfect-credentials); the **Learning
+profile** rows are described under [Learning profile](#learning-profile).
 
 ## Learning profile
 
 The **Learning profile** section of the settings view stores, per target language, the
-learner's interests (up to 10, comma-separated) and working level. Choose a band with the
-**Working level** select — `HSK 1` to `HSK 6` for `zh-CN`, `A1` to `B2` for `en-US` — and
-select **Save**; the chosen level is stored for that target language and selected again
-when the settings view reloads. **Not set** clears the stored level.
+learner's interests (up to 10) and working level. The working level is a **band**: one step
+on that target language's proficiency scale. For `zh-CN` the bands are `HSK 1` to `HSK 6` on
+the HSK (Hanyu Shuiping Kaoshi) scale, the Mandarin proficiency test whose syllabus this
+plugin's word list follows (the bundled HSK word-list dataset, see
+[Data and licence attributions](#data-and-licence-attributions)). For `en-US` they are `A1` to `B2` on the CEFR-J scale, the
+Common European Framework of Reference for Languages as adapted for English learners in
+Japan. Choose a band with the **Working level** select and select **Save**; the chosen level
+is stored for that target language and selected again when the settings view reloads.
+**Not set** clears the stored level.
+
+Interests typed in the text field are separated by ASCII `,`, full-width `，` or enumeration
+`、` commas, so text typed with a Chinese input method splits the same way. A saved interest
+that itself contains a comma is kept whole when the learner adds another interest to the
+field and saves.
 
 Before choosing a passage topic, the teacher and practice agents call the `learner_profile`
 tool to read the profile; they also use it before asking what the learner likes to read and
 listen about. When `learner_profile` reports `needsInterests: true`, the teacher or practice
 agent asks once what the learner likes to read and listen about, then stores the answer with
-`save_interests`. After a list is saved they stop asking; later changes can be saved with
-`save_interests`, which replaces the saved list, so the agent reads the profile first and
-sends the complete updated list. The learner can also edit the interests in the
-**Learning profile** section and select **Save**.
+`save_interests`. The first `save_interests` call replaces the saved list, and every later
+call replaces it too: there is no append, so the agent reads the profile first and sends the
+complete updated list. After a list is saved they stop asking. `save_interests` rejects an
+empty array (at least one interest is required); that rule applies to the tool only. Once a
+list is saved, clearing the interests field and selecting **Save** stores an empty list.
+That empty list counts as an answer, so
+the agents stop asking the one-time interests question; on a profile whose interests were
+never saved, saving a blank field leaves the question open.
 
 The profile lives in `learner.json` in this plugin's data directory
-(`<plugins-directory>/language-coach/data/`), beside the other plugin data.
+(`<plugins-directory>/language-coach/data/`), beside the other plugin data. The same file
+holds the learner's **word bank** — each banked word as `learning` or `known` — and the
+graded-passage history.
+
+## Graded passage
+
+The teacher agent can pose a **graded passage** with the `graded_passage` tool: a short
+reading text pitched at the learner's working band and written from their interests, plus
+exactly three comprehension questions with four options each. The passage introduces 3 to 5
+planned words that the word list places at or above that band, and each planned word appears
+at least twice in the text.
+
+Two terms carry the whole section. The **word list** is the vocabulary bundled for the target
+language — the HSK list for `zh-CN` and the CEFR-J list for `en-US` (see
+[Data and licence attributions](#data-and-licence-attributions)) — and the **working band**
+is the learner's working level from the [Learning profile](#learning-profile), one step on
+that language's proficiency scale. They denote the same stored numeric value: below means strictly less than
+that value, and at or above means greater than or equal to it. Before posing it, the plugin checks the passage against
+the word list:
+
+- **Length**: 120 to 200 words for `en-US` (digit runs do not count, and each declared name
+  counts as one word), or 100 to 200 Han characters for `zh-CN` (punctuation, digits and
+  Latin letters do not count).
+- **Coverage**: at least 95% of the passage's tokens must be known to the learner. Every
+  word list word below the working band and every banked `known` headword enter the known
+  set; then every banked `learning` headword is removed, including words below the working
+  band. For example, at working level 2, band-1 `water` normally counts as known, but a
+  `learning` entry for `water` makes its occurrences unknown for coverage. Declared proper
+  names and numbers count as known; planned-word occurrences are
+  exempt from the count. Declared names are matched before segmentation: up to 4 names, exact
+  in `en-US` (case-sensitive, `Ana's` matches `Ana`), plain substrings in `zh-CN`.
+- **Planned words**: 3 to 5, mapped to their headwords (so `ferries` is `ferry`), no
+  duplicates after mapping, each at or above the working band, none already `known`.
+
+When a passage fails the check, `graded_passage` rejects with one problem per line naming
+exactly what to fix (for example `Coverage is 92%, needs 95%.` with the unknown tokens);
+the teacher agent corrects the listed offenders and calls the tool again. `zh-CN` passages
+are segmented with pinyin-pro and the pinned `modern` dictionary from `@pinyin-pro/data`;
+segments the word list does not hold are re-split by greedy longest match against the word
+list.
+
+When the learner answers, the plugin scores the three questions (`score` is correct answers
+divided by 3) and records the passage in the history as `{ mode, score, at }`.
+`read-first` means the learner reads the whole passage before
+answering the questions. `at` is the time the passage was graded, in milliseconds since the
+epoch. The plugin then banks each planned **headword** as `learning` — never as `known`,
+because a word needs about 10 to 12 meaningful encounters before it counts as learned. A word
+already `learning` or `known` is not duplicated or downgraded, so grading the same passage
+again adds nothing to the bank.
+
+### Passage reader
+
+The passage text is tappable. Every word is a button that opens its dictionary card
+(headword, level, dictionary pronunciation, up to three glosses and a reference-audio
+Play button), and a token with no dictionary entry shows "no dictionary entry".
+Tapping a word-list word also banks its headword as `learning`, exactly like a planned
+word, so words the learner looked up come back in later passages and in review; a failed
+bank write never blocks the card. Taps are interaction only: they never change the
+graded answer.
+
+zh-CN passages show a pinyin row above the characters with a **Show pinyin** switch.
+The choice is stored in `learner.json` under a top-level `preferences` object
+(`showPinyin`, true by default) and survives restarts. Planned words carry
+`data-planned` and a highlight only after the three questions are answered. The
+backend segments the text with the same tokeniser as the coverage check — pinyin-pro
+with the pinned `modern` dictionary and the greedy re-split for zh-CN, the word regex
+for en-US — so list words keep their HSK dictionary pinyin and pinyin-pro supplies the
+reading of everything else.
+
+### Listen-first mode and passage audio
+
+The plugin schedules each passage's mode. The **teacher agent** — the agent the host runs
+under the `teacher` role, with this plugin's teacher instructions — must use the
+`nextPassageMode` that `learner_profile` reports, and the **practice agent** receives the same
+instruction. `graded_passage` rejects any other mode (the general form is `The next passage
+must be <mode> (scheduled by the plugin).`, for example `The next passage must be listen-first
+(scheduled by the plugin).`). With fewer than 6 passages in the history the modes
+alternate, starting with `listen-first`. From 6 on, each mode's mean score over its last 6
+passages is compared and the weaker mode is chosen (a tie picks the opposite of the previous
+passage's mode; a mode with no scores yet goes first). Without a saved Azure Speech key and
+region the mode is always `read-first`, because `listen-first` cannot play.
+
+A `listen-first` passage shows only a Play button; its text appears after the questions are
+answered. A `read-first` passage shows the text and offers Play after the answers. Audio is
+requested (`get-passage-audio`) only when Play is pressed, through Azure neural text-to-speech
+with the voice chosen in settings, a 30-second timeout and a 2,000-character limit. Audio is cached in
+`passage-audio` in the plugin data directory (the same bounded cache as the reference audio), so a
+repeat play of the same text and voice costs nothing; failures are never cached.
+
+**Cost.** Azure neural text-to-speech is billed at $15 per 1M characters, each Chinese character
+counts as 2, and the free tier is 0.5M characters per month. A 150-word English passage is
+about 900 characters, about $0.014 per first play; a 150-character Chinese passage bills as 300
+characters, about $0.005.
+
+### Read or listen
+
+Practice sessions have a **Read or listen** top-bar action. It opens a plugin view that
+asks a plugin-owned **passage agent** to write a graded passage at the learner's working
+level about their interests, in the scheduled mode (the same one `learner_profile`
+reports). The agent runs on the **cheap** model slot — the coverage checker, not the
+model's judgement, guards the level — and its `submit_passage` tool runs the same
+`graded_passage` check: the 95% known-token floor, 3 to 5 planned words each used at
+least twice, and the scheduled mode. A passage that fails the check is never shown: the
+tool returns the offenders to the agent to rewrite, and only an accepted passage ends the
+run.
+
+The view shows "Writing a passage…" until the passage is ready, then runs the same flow
+as a teaching passage — read or listen, three questions, tapping and speaking. If the
+agent stops without an accepted passage, the view shows the error with a Retry button.
+Grading banks the planned headwords as `learning` and records the history entry exactly
+like a teaching-session passage, through the plugin's own `grade-passage-answer` handler.
+It grades the passage the agent's `submit_passage` accepted, never a copy sent by the
+view, and only once per passage: a repeat returns the first result.
 
 ## Development
 
@@ -215,9 +402,9 @@ node ../../scripts/package-language-coach.mjs --output /tmp
 app, so typecheck and the tests run against the current `learnharness-plugin-api`
 contract. It only needs re-running when that contract changes. The committed
 `plugins/language-coach/package-lock.json` pins the dependency versions that `npm ci`
-installs — `cmu-pronouncing-dictionary` 3.0.0 and `pinyin-pro` 3.29.5 — so regenerate it
-with `npm install --package-lock-only` in `plugins/language-coach` whenever the
-dependencies change.
+installs — `cmu-pronouncing-dictionary` 3.0.0, `pinyin-pro` 3.29.5 and `@pinyin-pro/data`
+1.3.1 — so regenerate it with `npm install --package-lock-only` in `plugins/language-coach`
+whenever the dependencies change.
 
 ## Assessment
 
@@ -248,6 +435,15 @@ from bundled dictionary data:
   followed by its tone as a separate token, in Azure's zh-CN phone set (for example
   `ph="ni 3 hao 3"` for 你好). The neutral tone is written `5` and ü is written `v`
   (`nv 3` for 女, `lue 4` for 略).
+
+**Azure SAPI separator.** The reference audio sends space-separated SAPI tokens (for
+example `ph="ni 3 hao 3"`). On 2026-11-29 a live Azure check with voice
+`zh-CN-XiaoxiaoNeural` applied one run of tokens separated only by spaces (`ma 1` four times
+over 组织关系, 8 tokens), and invalid phones were rejected with HTTP 400. The positive
+result covers only that run and that voice. The voice is user-configurable, so another
+voice is not covered. The evidence is at
+<https://github.com/EngramTools/amosblomqvist-learnharness/issues/43>. If Azure behaviour
+changes, re-run the check documented in issue 43 and update this note.
 
 A reference word the en-US dictionary does not know, a missing Azure key or region, and a
 TTS failure all produce an `unavailable` result that names the cause in plain words. The
@@ -312,3 +508,18 @@ pronunciation judge as a read-aloud drill. The lowest score reported for that ta
 in the result — across words, if it occurs more than once — maps to an FSRS rating: below
 60 is Again, 60–84 is Good, and 85 or more is Easy. Only those three ratings apply; a
 spoken review never sends Hard. The resulting next due date is saved on the item.
+
+## Word review
+
+Graded passages bank planned headwords as `learning`, and Practice mode brings them back.
+The plugin registers a `word-review` problem type (tool `word_review`) and a
+`word_review_queue` tool for the practice agent. Due `learning` words are served in three
+directions chosen by the word's review count: `read-meaning` (read the word and choose its
+meaning), `hear-meaning` (hear the word and choose its meaning; needs an Azure key and
+region) and `say-word` (see the meaning and say the word, judged like a read-aloud drill;
+needs an Azure key and region, or a TonePerfect key for Mandarin).
+A correct meaning is FSRS Good and a wrong one Again; saying maps the lowest unit score to
+Again (below 60), Good (60–84) or Easy (85 or more). Each rating moves the word's own FSRS
+schedule, and a review whose next interval reaches 21 days moves the word from `learning`
+to `known`, so it then counts as known in the coverage check and is no longer served. A
+`known` word never moves back.

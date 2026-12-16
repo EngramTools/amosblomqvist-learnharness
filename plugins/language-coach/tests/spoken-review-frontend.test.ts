@@ -23,10 +23,20 @@ function fixture() {
       return () => {};
     },
     registerProblemRenderer(value: Renderer) {
+      if (value.id !== "spoken-review") return () => {};
       renderer = value;
       return () => { renderer = undefined; };
     },
     registerSettings() {
+      return () => {};
+    },
+    registerAction() {
+      return () => {};
+    },
+    placeAction() {
+      return () => {};
+    },
+    registerView() {
       return () => {};
     },
   } as unknown as PluginFrontendContext);

@@ -145,12 +145,21 @@ export function backendFixture(options: FixtureOptions): Backend {
       // The lesson question type registers too; only read-aloud fills the graded slot.
       return value.id === "read-aloud" ? slot(value) : () => {};
     },
-    registerProblemType: slotRegistration<PluginProblemTypeDefinition>(value => { problem = value; }),
+    registerProblemType(value: PluginProblemTypeDefinition) {
+      if (value.id !== "spoken-review") return () => {};
+      problem = value;
+      return () => { problem = undefined; };
+    },
     registerInstructions(value: { agents: string[]; text: string }) {
       instructions.push(value);
       return () => { instructions.splice(instructions.indexOf(value), 1); };
     },
-    registerTools: slotRegistration<PluginTools>(value => { tools = value; }),
+    registerTools(value: PluginTools) {
+      const names = value.create({ chatId: "fixture", agent: "practice" }).map(tool => tool.name);
+      if (!names.includes("spoken_review_queue")) return () => {};
+      tools = value;
+      return () => { tools = undefined; };
+    },
   } as unknown as PluginBackendContext;
   const cleanup = activate(ctx, runtime);
   const call = async (name: string, input?: unknown) => {
