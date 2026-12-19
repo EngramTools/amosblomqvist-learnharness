@@ -12,7 +12,10 @@ if (!realHeadless.available()) {
 }
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const styles = fs.readFileSync(path.join(root, "src/styles.css"), "utf8");
+const styles =
+  process.env.LH_VIEW_STYLES_TEST_NO_CSS === "1"
+    ? ""
+    : fs.readFileSync(path.join(root, "src/styles.css"), "utf8");
 const evidence = process.env.LH_VIEW_STYLES_EVIDENCE ?? path.join(root, "tests/evidence/issue-103");
 fs.mkdirSync(evidence, { recursive: true });
 
@@ -71,8 +74,9 @@ try {
     console.log(JSON.stringify({ evidence, scenes: scenes.map(([name]) => name) }));
   });
 } catch (error) {
-  console.log(JSON.stringify({ skipped: error instanceof Error ? error.message : String(error) }));
-  process.exit(0);
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(message);
+  process.exit(1);
 } finally {
   server.close();
 }

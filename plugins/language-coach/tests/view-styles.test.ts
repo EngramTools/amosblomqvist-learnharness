@@ -40,6 +40,21 @@ test("speaking offer and step lay out controls with visible focus", () => {
   assert.match(rule(".lh-coach-speaking [hidden]"), /display:\s*none/);
 });
 
+test("browser script exits nonzero when layout assertions fail", { skip: browserTestSkipReason() }, () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const script = path.join(here, "view-styles.browser.mjs");
+  const run = spawnSync(process.execPath, ["--import", "tsx", script], {
+    encoding: "utf8",
+    env: { ...process.env, LH_VIEW_STYLES_TEST_NO_CSS: "1" },
+  });
+  assert.notEqual(run.status, 0, "layout failure must not pass silently");
+  const line = run.stdout.trim().split("\n").find(row => row.startsWith("{")) ?? "";
+  if (line) {
+    const payload = JSON.parse(line) as { skipped?: string };
+    assert.equal(payload.skipped, undefined, "real failures must not report skipped");
+  }
+});
+
 test("browser screenshots show laid-out speaking and read-or-listen states", { skip: browserTestSkipReason() }, () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const script = path.join(here, "view-styles.browser.mjs");
