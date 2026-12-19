@@ -77,15 +77,15 @@ export function placementCandidates(words: LanguageVocabulary, language: CoachLo
 /** The glosses the band offers as distractors: every sense of every other word of the band, minus this word's own senses. */
 function distractorPool(candidate: Candidate, peers: readonly Candidate[]): string[] {
   const senses = new Set(candidate.glosses);
-  const pool: string[] = [];
+  const pool = new Set<string>();
   for (const peer of peers) {
     if (peer.headword === candidate.headword) continue;
     for (const gloss of peer.glosses) {
-      if (senses.has(gloss) || pool.includes(gloss)) continue;
-      pool.push(gloss);
+      if (senses.has(gloss)) continue;
+      pool.add(gloss);
     }
   }
-  return pool;
+  return [...pool];
 }
 
 /**
@@ -106,7 +106,15 @@ function itemFor(candidate: Candidate, peers: readonly Candidate[], rotation: nu
 /** How many of the band's words can each serve as an item: a word needs three eligible distractors of its own. */
 export function placementServableCount(words: LanguageVocabulary, language: CoachLocale, band: number): number {
   const candidates = placementCandidates(words, language, band);
-  return candidates.filter(candidate => distractorPool(candidate, candidates).length >= PLACEMENT_DISTRACTOR_COUNT).length;
+  const pool = new Set(candidates.flatMap(candidate => candidate.glosses));
+  return candidates.filter(candidate => {
+    const senses = new Set(candidate.glosses);
+    let eligible = 0;
+    for (const gloss of pool) {
+      if (!senses.has(gloss) && ++eligible === PLACEMENT_DISTRACTOR_COUNT) return true;
+    }
+    return false;
+  }).length;
 }
 
 /**

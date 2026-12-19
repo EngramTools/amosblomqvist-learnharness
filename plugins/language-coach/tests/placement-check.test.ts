@@ -733,3 +733,77 @@ test("a completed band is frozen: a late change cannot alter the published answe
     f.cleanup();
   }
 });
+
+
+test("direct grading rejects forged runs without changing the learner file", () => {
+  const backend = placementBackend();
+  try {
+    const file = path.join(backend.dataDirectory, "learner.json");
+    const before = JSON.stringify({ version: 1, locales: {} });
+    fs.writeFileSync(file, before);
+    const passing = runAnswer(backend, "en-US", SEED, [8]);
+    for (const answer of [passing, { ...passing, bands: [{ ...passing.bands[0]!, band: 5 }] },
+      { ...passing, bands: [passing.bands[0]!, { ...passing.bands[0]!, band: 3 }] }]) {
+      const result = backend.placement.gradeAnswer!(gradingContext({ language: "en-US" }, answer)) as PlacementResult;
+      assert.equal(result.status, "unavailable");
+      assert.equal(fs.readFileSync(file, "utf8"), before);
+    }
+  } finally { backend.cleanup(); }
+});
+
+test("mountAnswered degrades malformed stored placement results", () => {
+  const f = frontendFixture();
+  try {
+    const malformed: JsonValue[] = [null, {}, { status: "ok" }, { status: "ok", bands: [null] }, { status: "unavailable", reason: 3 }];
+    for (const result of malformed) {
+      const container = f.document.createElement("div");
+      assert.doesNotThrow(() => f.renderer.mountAnswered!(container, {
+        ...mountContext(new AbortController().signal, { language: "en-US" }),
+        answer: { seed: SEED, bands: [] }, grading: { result },
+      }));
+      assert.match(container.textContent ?? "", /unavailable/i);
+    }
+  } finally { f.cleanup(); }
+});
+
+test("large-band capacity validation avoids rebuilding every distractor pool", () => {
+  const entries: EnVocabEntry[] = Array.from({ length: 1800 }, (_, i) => [`word${i}`, 1, "", [`gloss${i}`]]);
+  const backend = placementBackend({ enEntries: [...entries, ...PLACEMENT_EN_VOCAB.entries.filter(([, band]) => band !== 1)] });
+  try {
+    const start = performance.now();
+    assert.equal(backend.placement.validateQuestion!(validateContext({ language: "en-US" })), undefined);
+    assert.ok(performance.now() - start < 500, "capacity validation completes within 500ms");
+  } finally { backend.cleanup(); }
+});
+
+test("remount resumes partial and ready drafts and controlled updates", async () => {
+  const f = frontendFixture();
+  const signal = new AbortController().signal;
+  const input = { language: "en-US" } as PlacementPayload;
+  try {
+    const first = itemsOf(await f.call("placement-band", { language: "en-US", band: 1, seed: SEED }));
+    const second = itemsOf(await f.call("placement-band", { language: "en-US", band: 2, seed: SEED }));
+    const partial = { seed: SEED, bands: [{ band: 1, chosen: bandChoices(first, 8) },
+      { band: 2, chosen: [second[0]!.correct, ...Array(7).fill(null)] }] };
+    const container = f.document.createElement("div");
+    const published: { value: PluginQuestionAnswerState } = { value: { status: "empty" } };
+    const props = editorProps(signal, input, value => { published.value = value; });
+    const editor = await f.renderer.mountAnswerEditor!(container, { ...props, answer: { status: "unready", value: partial } });
+    await waitFor(() => container.querySelectorAll("fieldset").length === 8, "restored band");
+    assert.equal(f.bandCalls[0]!.seed, SEED);
+    assert.equal(f.bandCalls[0]!.band, 2);
+    assert.equal(itemRadios(container, 0)[second[0]!.correct]!.checked, true);
+    for (let i = 1; i < 8; i++) choose(container, f.document, i, (second[i]!.correct + 1) % 4);
+    assert.equal(published.value.status, "ready");
+    const ready = published.value;
+    published.value = { status: "empty" };
+    editor.dispose();
+    const remounted = await f.renderer.mountAnswerEditor!(container, { ...props, answer: ready });
+    await waitFor(() => (container.textContent ?? "").includes("finished"), "restored ready draft");
+    assert.equal(published.value.status, "ready");
+    remounted.update({ ...props, answer: { status: "unready", value: partial } });
+    await waitFor(() => container.querySelectorAll("fieldset").length === 8, "updated partial draft");
+    assert.equal(itemRadios(container, 0)[second[0]!.correct]!.checked, true);
+    remounted.dispose();
+  } finally { f.cleanup(); }
+});

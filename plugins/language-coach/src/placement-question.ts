@@ -157,6 +157,8 @@ function gradePlacementAnswer(
   vocabulary: Vocabulary,
   dataDirectory: string,
 ): PlacementResult {
+  const problems = validatePlacementAnswer(answer, payload, vocabulary);
+  if (problems) return { status: "unavailable", reason: problems.join(" ") };
   const language = payload.language;
   const bands = answer.bands.map(answered => gradedBand(answered, language, answer.seed, vocabulary));
   const working = bands.find(band => !passedBand(band.correct)) ?? bands[bands.length - 1]!;

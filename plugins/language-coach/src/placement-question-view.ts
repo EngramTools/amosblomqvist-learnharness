@@ -1,4 +1,4 @@
-import type { PluginCleanup, PluginQuestionEditorHandle, PluginQuestionEditorProps } from "learnharness-plugin-api";
+import type { PluginCleanup, PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginQuestionEditorProps } from "learnharness-plugin-api";
 import { isRecord } from "./json-record.ts";
 import type { PlacementItem } from "./placement-items.ts";
 import {
@@ -12,8 +12,8 @@ import {
 
 type Call = (operation: string, input?: unknown) => Promise<unknown>;
 
-/** One run's seed: drawn when the view mounts, sent with every `placement-band` call and in the answer.
- *  A retake mounts a new view, so it gets a new seed. */
+/** One run's seed: drawn for an empty run, sent with every `placement-band` call and in the answer.
+ *  A retake starts with an empty answer, so it gets a new seed. */
 function newSeed(): number {
   const drawn = new Uint32Array(1);
   crypto.getRandomValues(drawn);
@@ -47,13 +47,14 @@ function showMessage(root: HTMLElement, text: string): void {
 /** One radio row: choosing it records that option for the item. */
 function appendOption(
   fieldset: HTMLElement,
-  args: { name: string; option: string; optionIndex: number; active: boolean; onChoose: (optionIndex: number) => void },
+  args: { name: string; option: string; optionIndex: number; checked: boolean; active: boolean; onChoose: (optionIndex: number) => void },
 ): void {
   const row = fieldset.ownerDocument.createElement("label");
   row.className = "lh-coach-placement__option";
   const radio = fieldset.ownerDocument.createElement("input");
   radio.type = "radio";
   radio.name = args.name;
+  radio.checked = args.checked;
   radio.disabled = !args.active;
   radio.addEventListener("change", () => args.onChoose(args.optionIndex));
   const text = fieldset.ownerDocument.createElement("span");
@@ -71,6 +72,7 @@ function appendItem(
     seed: number;
     band: number;
     active: boolean;
+    choice: number | null;
     onChoose: (itemIndex: number, optionIndex: number) => void;
   },
 ): void {
@@ -92,6 +94,7 @@ function appendItem(
       option,
       optionIndex,
       active: args.active,
+      checked: args.choice === optionIndex,
       onChoose: chosen => args.onChoose(args.itemIndex, chosen),
     });
   });
@@ -151,11 +154,15 @@ type PlacementRun = {
   current: BandState | undefined;
   active: boolean;
   finished: boolean;
+  revision: number;
+  answerKey: string;
 };
 
 function publishRun(run: PlacementRun): void {
   const bands = run.current ? [...run.answered, { band: run.current.band, chosen: [...run.current.choices] }] : run.answered;
-  run.onChange({ status: run.finished ? "ready" : "unready", value: { seed: run.seed, bands } });
+  const answer = { status: run.finished ? "ready" as const : "unready" as const, value: { seed: run.seed, bands } };
+  run.answerKey = JSON.stringify(answer);
+  run.onChange(answer);
 }
 
 function renderBand(run: PlacementRun): void {
@@ -171,7 +178,9 @@ function renderBand(run: PlacementRun): void {
       seed: run.seed,
       band: band.band,
       active: run.active,
+      choice: band.choices[itemIndex]!,
       onChoose: (index, optionIndex) => {
+        if (run.current !== band || !run.active) return;
         band.choices[index] = optionIndex;
         if (band.choices.every(choice => choice !== null)) void completeBand(run);
         else publishRun(run);
@@ -209,21 +218,56 @@ async function completeBand(run: PlacementRun): Promise<void> {
   await loadBand(run, band.band + 1);
 }
 
-async function loadBand(run: PlacementRun, band: number): Promise<void> {
+async function loadBand(run: PlacementRun, band: number, choices?: Array<number | null>): Promise<void> {
+  const revision = run.revision;
   if (run.signal.aborted) return;
   try {
     const reply = await run.call("placement-band", { language: run.language, band, seed: run.seed });
-    if (run.signal.aborted) return;
+    if (run.signal.aborted || revision !== run.revision) return;
     const items = itemsOf(reply);
     if (!items || items.length !== PLACEMENT_ITEM_COUNT) {
       showMessage(run.root, "The placement items could not be read.");
       return;
     }
-    run.current = { band, items, choices: items.map(() => null) };
+    run.current = { band, items, choices: choices ? [...choices] : items.map(() => null) };
     renderBand(run);
+    if (run.current.choices.every(isChoiceIndex)) await completeBand(run);
   } catch {
+    if (run.signal.aborted || revision !== run.revision) return;
     showMessage(run.root, "The placement items could not be read.");
   }
+}
+
+/** Restore controlled drafts without mutating the host's retained answer. */
+function restoreRun(run: PlacementRun, answer: PluginQuestionAnswerState): void {
+  const key = JSON.stringify(answer);
+  if (key === run.answerKey) return;
+  run.answerKey = key;
+  run.revision++;
+  run.current = undefined;
+  run.answered = [];
+  run.finished = false;
+  run.root.replaceChildren();
+  if (answer.status === "empty") {
+    run.seed = newSeed();
+    void loadBand(run, 1);
+    return;
+  }
+  const value = answer.value;
+  if (!isRecord(value) || typeof value.seed !== "number" || !Number.isInteger(value.seed)
+    || value.seed < 0 || value.seed > 4294967295 || !Array.isArray(value.bands)
+    || value.bands.length > PLACEMENT_BANDS[run.language]
+    || !value.bands.every((band, index, bands) => isRecord(band) && band.band === index + 1
+      && Array.isArray(band.chosen) && band.chosen.length === PLACEMENT_ITEM_COUNT
+      && band.chosen.every(choice => isChoiceIndex(choice) || (index === bands.length - 1 && choice === null)))) {
+    showMessage(run.root, "The placement draft could not be read.");
+    return;
+  }
+  run.seed = value.seed;
+  const bands = value.bands as Array<{ band: number; chosen: Array<number | null> }>;
+  const last = bands.at(-1);
+  run.answered = bands.slice(0, -1).map(band => ({ band: band.band, chosen: [...band.chosen] as number[] }));
+  void loadBand(run, last?.band ?? 1, last?.chosen);
 }
 
 /** The answer editor: one band at a time, fetched through `placement-band` under the run's single seed.
@@ -239,7 +283,7 @@ export function mountPlacementEditor(
   const run: PlacementRun = {
     root,
     language: props.input.payload.language,
-    seed: newSeed(),
+    seed: 0,
     call: props.call,
     signal: props.signal,
     onChange: props.onChange,
@@ -247,11 +291,14 @@ export function mountPlacementEditor(
     current: undefined,
     active: props.active,
     finished: false,
+    revision: 0,
+    answerKey: "",
   };
-  void loadBand(run, 1);
+  restoreRun(run, props.answer);
   return {
     update(next) {
       run.active = next.active;
+      restoreRun(run, next.answer);
       for (const radio of root.querySelectorAll<HTMLInputElement>('input[type="radio"]')) {
         radio.disabled = !run.active || radio.getAttribute("data-completed") === "true";
       }
@@ -259,6 +306,6 @@ export function mountPlacementEditor(
     focus() {
       root.querySelector<HTMLInputElement>('input[type="radio"]:not(:checked)')?.focus();
     },
-    dispose: () => root.remove(),
+    dispose: () => { run.revision++; root.remove(); },
   };
 }

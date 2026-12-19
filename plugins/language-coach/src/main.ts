@@ -1,3 +1,4 @@
+import { isRecord } from "./json-record.ts";
 import type { PluginFrontendContext, PluginQuestionEditorHandle, PluginQuestionRenderer } from "learnharness-plugin-api";
 import { mountReadAloudEditor } from "./read-aloud-editor.ts";
 import { mountReadAloudQuestion } from "./read-aloud-question-view.ts";
@@ -15,6 +16,15 @@ import { spokenReviewRenderer } from "./spoken-review-renderer.ts";
 import { mountPlacementEditor, mountPlacementQuestion, mountPlacementResult } from "./placement-question-view.ts";
 import { QUESTION_TYPE_ID as PLACEMENT_TYPE_ID, type PlacementAnswer, type PlacementPayload, type PlacementResult } from "./placement-contract.ts";
 import { wordReviewRenderer } from "./word-review-renderer.ts";
+
+function isPlacementResult(value: unknown): value is PlacementResult {
+  if (!isRecord(value)) return false;
+  if (value.status === "unavailable") return typeof value.reason === "string";
+  return value.status === "ok" && value.version === 1 && Number.isInteger(value.workingLevel)
+    && Number.isInteger(value.knownAdded) && Array.isArray(value.bands)
+    && value.bands.every(band => isRecord(band) && Number.isInteger(band.band)
+      && Number.isInteger(band.correct) && Number.isInteger(band.total));
+}
 
 export type LanguageCoachFrontendOptions = { /** Test seam for the word card Play button. */ playAudio?: (source: string) => Promise<void> };
 
@@ -135,7 +145,7 @@ export function activate(ctx: PluginFrontendContext, options: LanguageCoachFront
       mountAnswered(container, props) {
         const outcome = props.grading;
         if (!outcome) return () => {};
-        const result: PlacementResult = "error" in outcome ? { status: "unavailable", reason: outcome.error } : outcome.result as PlacementResult;
+        const result: PlacementResult = "error" in outcome ? { status: "unavailable", reason: outcome.error } : isPlacementResult(outcome.result) ? outcome.result : { status: "unavailable", reason: "The placement result is unavailable." };
         return mountPlacementResult(container, result);
       },
     } satisfies PluginQuestionRenderer<PlacementPayload, PlacementAnswer>),
