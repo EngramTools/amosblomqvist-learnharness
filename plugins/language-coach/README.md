@@ -8,7 +8,9 @@ Azure assesses both target languages; when a TonePerfect key is saved it assesse
 ## Install from a release zip (no Node toolchain)
 
 Download `language-coach-<version>.zip` from this repository's GitHub Releases (fork
-releases use tags like `language-coach-v<version>`). The archive contains a ready-made
+releases use tags like `language-coach-v<version>`) or from
+[EngramTools/learnharness-language-coach](https://github.com/EngramTools/learnharness-language-coach)
+releases tagged `v<version>` for the community catalog. The archive contains a ready-made
 `language-coach/dist/` tree — you do not build from source on the machine running
 LearnHarness.
 
