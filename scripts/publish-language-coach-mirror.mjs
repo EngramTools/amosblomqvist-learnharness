@@ -119,7 +119,7 @@ function pushPluginSnapshot(version, builtSha) {
 			parents: [parent],
 		}),
 	).sha;
-	mirrorGh(["api", `repos/${MIRROR_REPO}/git/ref/heads/main`, "-X", "PATCH", "-f", `sha=${commitSha}`]);
+	mirrorGh(["api", `repos/${MIRROR_REPO}/git/refs/heads/main`, "-X", "PATCH", "-f", `sha=${commitSha}`]);
 	return commitSha;
 }
 
@@ -139,16 +139,9 @@ function assetDigest(repo, releaseTag, assetName, token) {
 	);
 }
 
-function tryAssetDigest(repo, releaseTag, assetName, token) {
-	return tryGh(
-		[
-			"api",
-			`repos/${repo}/releases/tags/${releaseTag}`,
-			"--jq",
-			`.assets[] | select(.name == "${assetName}") | .digest`,
-		],
-		token,
-	);
+function tryRelease(repo, releaseTag, token) {
+	const release = tryGh(["api", `repos/${repo}/releases/tags/${releaseTag}`], token);
+	return release === null ? null : JSON.parse(release);
 }
 
 function main() {
@@ -170,8 +163,9 @@ function main() {
 		createTag(tag, mirrorCommit);
 	}
 
-	let mirrorDigest = tryAssetDigest(MIRROR_REPO, tag, assetName, token);
-	if (!mirrorDigest) {
+	const release = tryRelease(MIRROR_REPO, tag, token);
+	let mirrorDigest = release?.assets.find(asset => asset.name === assetName)?.digest;
+	if (!release) {
 		const target = mirrorCommit ?? fail("Release tag missing without a mirror commit");
 		mirrorGh([
 			"release",
@@ -186,12 +180,16 @@ function main() {
 			"--notes",
 			`Prebuilt language-coach plugin for the LearnHarness community catalog (tag ${tag}). See README.md for installation.`,
 		]);
+	}
+	if (!release?.assets.some(asset => asset.name === assetName)) {
 		mirrorGh(["release", "upload", tag, archive, "--repo", MIRROR_REPO, "--clobber"]);
 		mirrorDigest = assetDigest(MIRROR_REPO, tag, assetName, token);
 	}
 
 	const forkDigest = assetDigest(process.env.GH_REPO ?? "", forkTag, assetName, forkToken());
-	if (mirrorDigest !== forkDigest) {
+	if (!/^sha256:[a-fA-F0-9]{64}$/.test(mirrorDigest ?? "")
+		|| !/^sha256:[a-fA-F0-9]{64}$/.test(forkDigest)
+		|| mirrorDigest !== forkDigest) {
 		fail(`Mirror asset digest ${mirrorDigest} does not match fork digest ${forkDigest}`);
 	}
 }

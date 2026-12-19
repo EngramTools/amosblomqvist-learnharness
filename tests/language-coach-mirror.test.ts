@@ -20,9 +20,9 @@ const FORK_TAG = `language-coach-v${VERSION}`;
 const ARCHIVE = `dist/language-coach-${VERSION}.zip`;
 const BUILT = "a".repeat(40);
 const MAIN_HEAD = "f".repeat(40);
-const FORK_DIGEST = "d1".repeat(32);
+const FORK_DIGEST = "sha256:" + "d1".repeat(32);
 const MATCH_DIGEST = FORK_DIGEST;
-const MIRROR_DIGEST_MISMATCH = "e2".repeat(32);
+const MIRROR_DIGEST_MISMATCH = "sha256:" + "e2".repeat(32);
 
 /** The `gh` boundary: answers from a JSON world file and logs args plus GH_TOKEN. */
 const GH_STUB = String.raw`
@@ -53,6 +53,7 @@ if (group === "release") {
     process.exit(names?.[name] ? 0 : 1);
   }
   if (action === "create") {
+    if (world.mirrorReleases?.[name]) refuse(1);
     world.writes = world.writes ?? [];
     world.writes.push(args.slice());
     world.mirrorReleaseNames = world.mirrorReleaseNames ?? {};
@@ -68,6 +69,12 @@ if (group === "release") {
   if (action === "upload") {
     world.writes = world.writes ?? [];
     world.writes.push(args.slice());
+    if (!world.mirrorReleases?.[name]) refuse(1);
+    world.mirrorReleases[name].assets = [{
+      name: "language-coach-" + world.manifestVersion + ".zip",
+      digest: world.assetDigest,
+    }];
+    fs.writeFileSync(process.env.GH_STUB_WORLD, JSON.stringify(world));
     process.exit(0);
   }
 }
@@ -97,14 +104,14 @@ if (group === "api") {
 
   if (/^repos\/[^/]+\/[^/]+\/git\/ref\/heads\/main$/.test(pathArg)) {
     const method = args.includes("-X") ? args[args.indexOf("-X") + 1] : "GET";
-    if (method === "PATCH") {
-      const shaIdx = args.indexOf("-f");
-      const shaField = shaIdx >= 0 && args[shaIdx + 1] === "sha" ? args[shaIdx + 2] : null;
-      world.mirrorMainHead = shaField ?? world.mirrorMainHead;
-      process.stdout.write(JSON.stringify({ ref: "refs/heads/main", object: { sha: world.mirrorMainHead } }));
-      process.exit(0);
-    }
+    if (method !== "GET") refuse(1);
     process.stdout.write(JSON.stringify({ object: { sha: world.mirrorMainHead ?? MAIN_HEAD } }));
+    process.exit(0);
+  }
+
+  if (/^repos\/[^/]+\/[^/]+\/git\/refs\/heads\/main$/.test(pathArg)) {
+    if (!args.includes("PATCH")) refuse(1);
+    process.stdout.write(JSON.stringify({ ref: "refs/heads/main" }));
     process.exit(0);
   }
 
@@ -166,8 +173,8 @@ type MirrorWorld = {
 	mirrorTags?: Record<string, { type: string; sha: string }>;
 	forkTags?: Record<string, { type: string; sha: string }>;
 	mirrorMainHead?: string;
-	mirrorReleases?: Record<string, { assets: { name: string; digest: string }[] }>;
-	forkReleases?: Record<string, { assets: { name: string; digest: string }[] }>;
+	mirrorReleases?: Record<string, { assets: { name: string; digest?: string | null }[] }>;
+	forkReleases?: Record<string, { assets: { name: string; digest?: string | null }[] }>;
 	mirrorReleaseNames?: Record<string, boolean>;
 	releases?: Record<string, boolean>;
 	writes?: string[][];
@@ -254,7 +261,7 @@ test("publish to the mirror creates main update, tag, release and upload with mi
 	for (const call of mirrorCalls) assert.equal(call.token, MIRROR_TOKEN);
 
 	const mainUpdate = mirrorCalls.find(
-		c => c.args[0] === "api" && apiPath(c).endsWith("/git/ref/heads/main") && c.args.includes("PATCH"),
+		c => c.args[0] === "api" && apiPath(c).endsWith("/git/refs/heads/main") && c.args.includes("PATCH"),
 	);
 	const tagCreate = mirrorCalls.find(
 		c =>
@@ -358,4 +365,32 @@ test("language-coach README release section names the catalog mirror and v-tag f
 	const release = readme.slice(readme.indexOf("## Install from a release zip"));
 	assert.match(release, /EngramTools\/learnharness-language-coach/);
 	assert.match(release, /v<version>/);
+});
+
+test("existing tag and release without the zip resumes with clobber upload", () => {
+	const run = runMirror({
+		mirrorTags: { [TAG]: { type: "commit", sha: BUILT } },
+		mirrorReleaseNames: { [TAG]: true },
+		mirrorReleases: { [TAG]: { assets: [] } },
+	});
+	assert.equal(run.status, 0, run.stderr);
+	assert.equal(run.log.some(c => c.args[0] === "release" && c.args[1] === "create"), false);
+	const upload = run.log.find(c => c.args[0] === "release" && c.args[1] === "upload");
+	assert.ok(upload);
+	assert.equal(upload.args[2], TAG);
+	assert.equal(upload.args[3], ARCHIVE);
+	assert.ok(upload.args.includes("--clobber"));
+});
+
+test("missing or invalid asset digests cannot establish integrity", () => {
+	for (const digest of [undefined, null, "", "null", "sha256:abc", "sha256:" + "g".repeat(64)]) {
+		const assets = [{ name: `language-coach-${VERSION}.zip`, digest }];
+		const run = runMirror({
+			mirrorTags: { [TAG]: { type: "commit", sha: BUILT } },
+			mirrorReleases: { [TAG]: { assets } },
+			forkReleases: { [FORK_TAG]: { assets } },
+		});
+		assert.equal(run.status, 1, `digest ${String(digest)}: ${run.stderr}`);
+		assert.match(run.stderr, /digest/i);
+	}
 });
