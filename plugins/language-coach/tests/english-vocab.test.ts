@@ -401,3 +401,20 @@ test("the ECDICT row spelled exactly as the variant wins, then file order; punct
 test("the headword is the first variant that survives the space filter", () => {
   assert.deepEqual(buildEnglishTable([["modal verb/modal", "B1"]], []).json, [["modal", 3, "", []]]);
 });
+
+test("ECDICT glosses split literal CRLF sense separators", () => {
+  const [row] = parseEcdict("word,translation\na,x\\r\\ny\n");
+  assert.ok(row);
+  assert.deepEqual(row.glosses, ["x", "y"]);
+});
+
+test("later headword rows retain variant aliases at the lowest band", () => {
+  const table = buildEnglishTable([["email", "A2"], ["email/e-mail", "A1"]], []);
+  assert.deepEqual(table.json, [["email", 1, "", []]]);
+  assert.deepEqual(table.aliases.get("e-mail"), { headword: "email", band: 1 });
+});
+
+test("punctuated ECDICT rows cannot win a case-insensitive match", () => {
+  const rows = parseEcdict("word,translation\ndog.,punctuated\ndog,animal\n");
+  assert.deepEqual(buildEnglishTable([["Dog", "A1"]], rows).json, [["Dog", 1, "", ["animal"]]]);
+});
