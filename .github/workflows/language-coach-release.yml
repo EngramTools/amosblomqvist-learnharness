@@ -104,3 +104,25 @@ jobs:
             gh release create "$TAG" --target "$BUILT" --title "Language coach ${VERSION}" --notes "Prebuilt language-coach plugin for stock LearnHarness installs (no Node toolchain required). See plugins/language-coach/README.md for installation."
           fi
           gh release upload "$TAG" "$ARCHIVE" --clobber
+
+  mirror:
+    name: Publish catalog mirror release
+    needs: publish
+    if: github.repository != 'amosblomqvist/learnharness'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: language-coach-package
+      - run: node scripts/publish-language-coach-mirror.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+          LANGUAGE_COACH_MIRROR_TOKEN: ${{ secrets.LANGUAGE_COACH_MIRROR_TOKEN }}
