@@ -15,6 +15,8 @@ import { gradeReadAloud, splitWords } from "./read-aloud-grade.ts";
 import { readAloudInstructions } from "./read-aloud-contract.ts";
 import { definition as passageDefinition, passageInstructions } from "./passage-contract.ts";
 import type { PassageSegmenter } from "./passage-coverage.ts";
+import { placementHandlers, placementQuestionType } from "./placement-question.ts";
+import { placementInstructions } from "./placement-contract.ts";
 import { tokenizePassageText } from "./passage-tokens.ts";
 import { synthesizePassage, PASSAGE_TTS_TIMEOUT_MS, type PassageAudioResult } from "./passage-tts.ts";
 import { passageQuestionType } from "./passage-question.ts";
@@ -519,6 +521,7 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
     ...settingsHandlers(ctx, settings, assertActive),
     ...learnerHandlers(ctx, settings, assertActive),
     ...vocabularyHandlers(ctx, vocabulary, assertActive),
+    ...placementHandlers(ctx, vocabulary, assertActive),
     ...passageReaderHandlers(ctx, vocabulary, options, assertActive),
     ...passageAgentHandlers(ctx, { settings, options, dataDirectory: ctx.dataDirectory, vocabulary, canListen, assertActive }),
     ...gradePassageAnswerHandler(ctx, { settings, options, dataDirectory: ctx.dataDirectory, vocabulary, canListen, assertActive }),
@@ -537,8 +540,9 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
   };
 
   try {
-    disposers.push(ctx.registerInstructions({ agents: ["teacher"], text: `${readAloudInstructions} ${pronunciationLessonInstructions} ${passageInstructions}` }));
+    disposers.push(ctx.registerInstructions({ agents: ["teacher"], text: `${readAloudInstructions} ${pronunciationLessonInstructions} ${passageInstructions} ${placementInstructions}` }));
     disposers.push(ctx.registerQuestionType(readAloudQuestionType(options, () => settings, ctx.dataDirectory, reviews)));
+    disposers.push(ctx.registerQuestionType(placementQuestionType(vocabulary, ctx.dataDirectory)));
     disposers.push(ctx.registerQuestionType(pronunciationLessonDefinition));
     disposers.push(ctx.registerQuestionType(passageQuestionType(options, ctx.dataDirectory, vocabulary, canListen)));
     disposers.push(ctx.registerInstructions({ agents: ["teacher", "practice"], text: LEARNER_PROFILE_INSTRUCTIONS }));

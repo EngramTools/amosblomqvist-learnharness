@@ -250,6 +250,47 @@
   cursor: pointer;
 }
 
+.lh-coach-placement {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.lh-coach-placement__band,
+.lh-coach-placement__message {
+  margin: 0;
+}
+
+.lh-coach-placement__band {
+  font-size: 1rem;
+}
+
+.lh-coach-placement__item {
+  margin: 0;
+  padding: 0.25rem 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.lh-coach-placement__item legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+.lh-coach-placement__hint {
+  font-weight: 400;
+  color: var(--muted-foreground, #8d8d8d);
+}
+
+.lh-coach-placement__option {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  cursor: pointer;
+}
+
 .lh-coach-passage-result__score {
   margin: 0;
   font-weight: 600;

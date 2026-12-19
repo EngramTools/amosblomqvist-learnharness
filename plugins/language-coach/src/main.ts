@@ -12,6 +12,8 @@ import { mountPassageSpeakingOffer } from "./passage-speaking-view.ts";
 import { mountLanguageCoachSettings } from "./settings-view.ts";
 import { mountReadOrListenView } from "./read-or-listen-view.ts";
 import { spokenReviewRenderer } from "./spoken-review-renderer.ts";
+import { mountPlacementEditor, mountPlacementQuestion, mountPlacementResult } from "./placement-question-view.ts";
+import { QUESTION_TYPE_ID as PLACEMENT_TYPE_ID, type PlacementAnswer, type PlacementPayload, type PlacementResult } from "./placement-contract.ts";
 import { wordReviewRenderer } from "./word-review-renderer.ts";
 
 export type LanguageCoachFrontendOptions = { /** Test seam for the word card Play button. */ playAudio?: (source: string) => Promise<void> };
@@ -121,6 +123,22 @@ export function activate(ctx: PluginFrontendContext, options: LanguageCoachFront
         };
       },
     } satisfies PluginQuestionRenderer<PassagePayload, PassageAnswer>),
+    ctx.registerQuestionRenderer({
+      id: PLACEMENT_TYPE_ID,
+      supportedContractVersions: [1],
+      mountQuestion(container, props) {
+        return mountPlacementQuestion(container, props);
+      },
+      mountAnswerEditor(container, props) {
+        return mountPlacementEditor(container, { ...props, call: ctx.call });
+      },
+      mountAnswered(container, props) {
+        const outcome = props.grading;
+        if (!outcome) return () => {};
+        const result: PlacementResult = "error" in outcome ? { status: "unavailable", reason: outcome.error } : outcome.result as PlacementResult;
+        return mountPlacementResult(container, result);
+      },
+    } satisfies PluginQuestionRenderer<PlacementPayload, PlacementAnswer>),
     ctx.registerSettings((container, signal) => {
       return mountLanguageCoachSettings(container, ctx, signal);
     }),

@@ -1,0 +1,252 @@
+import type { PluginCleanup, PluginQuestionEditorHandle, PluginQuestionEditorProps, PluginQuestionMountContext } from "learnharness-plugin-api";
+import { isRecord } from "./json-record.ts";
+import type { PlacementItem } from "./placement-items.ts";
+import {
+  PLACEMENT_BANDS,
+  PLACEMENT_ITEM_COUNT,
+  PLACEMENT_PASSING_CORRECT,
+  type PlacementAnswer,
+  type PlacementPayload,
+  type PlacementResult,
+} from "./placement-contract.ts";
+
+type Call = (operation: string, input?: unknown) => Promise<unknown>;
+
+/** One run's seed: drawn when the view mounts, sent with every `placement-band` call and in the answer.
+ *  A retake mounts a new view, so it gets a new seed. */
+function newSeed(): number {
+  const drawn = new Uint32Array(1);
+  crypto.getRandomValues(drawn);
+  return drawn[0]!;
+}
+
+const isChoiceIndex = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 3;
+
+/** One handler item, narrowed once at this trust boundary. */
+function isPlacementItem(value: unknown): value is PlacementItem {
+  if (!isRecord(value) || typeof value.headword !== "string" || typeof value.hint !== "string") return false;
+  if (!Array.isArray(value.options) || value.options.length !== 4) return false;
+  if (!value.options.every(option => typeof option === "string")) return false;
+  return isChoiceIndex(value.correct);
+}
+
+function itemsOf(reply: unknown): PlacementItem[] | undefined {
+  if (!isRecord(reply) || !Array.isArray(reply.items)) return undefined;
+  const items = reply.items.filter(isPlacementItem);
+  return items.length === reply.items.length ? items : undefined;
+}
+
+function showMessage(root: HTMLElement, text: string): void {
+  const paragraph = root.ownerDocument.createElement("p");
+  paragraph.className = "lh-coach-placement__message";
+  paragraph.textContent = text;
+  root.replaceChildren(paragraph);
+}
+
+/** One radio row: choosing it records that option for the item. */
+function appendOption(
+  fieldset: HTMLElement,
+  args: { name: string; option: string; optionIndex: number; active: boolean; onChoose: (optionIndex: number) => void },
+): void {
+  const row = fieldset.ownerDocument.createElement("label");
+  row.className = "lh-coach-placement__option";
+  const radio = fieldset.ownerDocument.createElement("input");
+  radio.type = "radio";
+  radio.name = args.name;
+  radio.disabled = !args.active;
+  radio.addEventListener("change", () => args.onChoose(args.optionIndex));
+  const text = fieldset.ownerDocument.createElement("span");
+  text.textContent = args.option;
+  row.append(radio, text);
+  fieldset.append(row);
+}
+
+/** One meaning item: the headword, optional pinyin, and the four glosses. */
+function appendItem(
+  root: HTMLElement,
+  args: {
+    item: PlacementItem;
+    itemIndex: number;
+    seed: number;
+    band: number;
+    active: boolean;
+    onChoose: (itemIndex: number, optionIndex: number) => void;
+  },
+): void {
+  const fieldset = root.ownerDocument.createElement("fieldset");
+  fieldset.className = "lh-coach-placement__item";
+  const legend = root.ownerDocument.createElement("legend");
+  legend.textContent = args.item.headword;
+  if (args.item.hint) {
+    const hint = root.ownerDocument.createElement("span");
+    hint.className = "lh-coach-placement__hint";
+    hint.textContent = args.item.hint;
+    legend.append(" ", hint);
+  }
+  fieldset.append(legend);
+  const name = `lh-coach-placement-${args.seed}-band-${args.band}-item-${args.itemIndex}`;
+  args.item.options.forEach((option, optionIndex) => {
+    appendOption(fieldset, {
+      name,
+      option,
+      optionIndex,
+      active: args.active,
+      onChoose: chosen => args.onChoose(args.itemIndex, chosen),
+    });
+  });
+  root.append(fieldset);
+}
+
+/** The static prompt above the answer editor. */
+export function mountPlacementQuestion(container: HTMLElement, context: PluginQuestionMountContext<PlacementPayload>): PluginCleanup {
+  const document = container.ownerDocument;
+  const root = document.createElement("div");
+  root.className = "lh-coach-placement lh-coach-placement--prompt";
+  const heading = document.createElement("h3");
+  heading.textContent = "Placement check";
+  const intro = document.createElement("p");
+  intro.textContent = "Choose the meaning that matches each word. The bands get harder; the check ends when a band is missed.";
+  root.append(heading, intro);
+  container.append(root);
+  return () => root.remove();
+}
+
+/** The answered card: the recorded level and each band's score, or the reason nothing was recorded. */
+export function mountPlacementResult(container: HTMLElement, result: PlacementResult): PluginCleanup {
+  const document = container.ownerDocument;
+  const root = document.createElement("div");
+  root.className = "lh-coach-placement lh-coach-placement--result";
+  if (result.status === "unavailable") {
+    const reason = document.createElement("p");
+    reason.textContent = result.reason;
+    root.append(reason);
+  } else {
+    const heading = document.createElement("p");
+    heading.textContent = `Working level: ${result.workingLevel}`;
+    root.append(heading);
+    for (const band of result.bands) {
+      const line = document.createElement("p");
+      line.textContent = `Band ${band.band}: ${band.correct} of ${band.total}`;
+      root.append(line);
+    }
+    const added = document.createElement("p");
+    added.textContent = `Newly known words: ${result.knownAdded}`;
+    root.append(added);
+  }
+  container.append(root);
+  return () => root.remove();
+}
+
+type BandState = { band: number; items: PlacementItem[]; choices: Array<number | null> };
+
+type PlacementRun = {
+  root: HTMLElement;
+  language: PlacementPayload["language"];
+  seed: number;
+  call: Call;
+  signal: AbortSignal;
+  onChange: PluginQuestionEditorProps<PlacementPayload>["onChange"];
+  answered: PlacementAnswer["bands"];
+  current: BandState | undefined;
+  active: boolean;
+  finished: boolean;
+};
+
+function publishRun(run: PlacementRun): void {
+  const bands = run.current ? [...run.answered, { band: run.current.band, chosen: [...run.current.choices] }] : run.answered;
+  run.onChange({ status: run.finished ? "ready" : "unready", value: { seed: run.seed, bands } });
+}
+
+function renderBand(run: PlacementRun): void {
+  const band = run.current!;
+  const heading = run.root.ownerDocument.createElement("h3");
+  heading.className = "lh-coach-placement__band";
+  heading.textContent = `Band ${band.band} of ${PLACEMENT_BANDS[run.language]}`;
+  run.root.replaceChildren(heading);
+  band.items.forEach((item, itemIndex) => {
+    appendItem(run.root, {
+      item,
+      itemIndex,
+      seed: run.seed,
+      band: band.band,
+      active: run.active,
+      onChoose: (index, optionIndex) => {
+        band.choices[index] = optionIndex;
+        if (band.choices.every(choice => choice !== null)) void completeBand(run);
+        else publishRun(run);
+      },
+    });
+  });
+}
+
+/** Record this band and either stop or fetch the next; the tally is client-only. */
+async function completeBand(run: PlacementRun): Promise<void> {
+  const band = run.current;
+  if (!band || run.finished) return;
+  run.current = undefined;
+  const tally = band.items.reduce((sum, item, index) => sum + (band.choices[index] === item.correct ? 1 : 0), 0);
+  run.root.dataset.tally = String(tally);
+  run.answered.push({ band: band.band, chosen: band.choices as number[] });
+  const runOn = tally >= PLACEMENT_PASSING_CORRECT && band.band < PLACEMENT_BANDS[run.language];
+  if (!runOn) {
+    run.finished = true;
+    showMessage(run.root, "The placement check is finished.");
+    publishRun(run);
+    return;
+  }
+  publishRun(run);
+  await loadBand(run, band.band + 1);
+}
+
+async function loadBand(run: PlacementRun, band: number): Promise<void> {
+  if (run.signal.aborted) return;
+  try {
+    const reply = await run.call("placement-band", { language: run.language, band, seed: run.seed });
+    if (run.signal.aborted) return;
+    const items = itemsOf(reply);
+    if (!items || items.length !== PLACEMENT_ITEM_COUNT) {
+      showMessage(run.root, "The placement items could not be read.");
+      return;
+    }
+    run.current = { band, items, choices: items.map(() => null) };
+    renderBand(run);
+  } catch {
+    showMessage(run.root, "The placement items could not be read.");
+  }
+}
+
+/** The answer editor: one band at a time, fetched through `placement-band` under the run's single seed.
+ *  The client tally only decides whether to fetch the next band; the graded result comes from the
+ *  choices and the seed alone, so tampering with the tally changes nothing. */
+export function mountPlacementEditor(
+  container: HTMLElement,
+  props: PluginQuestionEditorProps<PlacementPayload> & { call: Call },
+): PluginQuestionEditorHandle {
+  const root = container.ownerDocument.createElement("div");
+  root.className = "lh-coach-placement";
+  container.append(root);
+  const run: PlacementRun = {
+    root,
+    language: props.input.payload.language,
+    seed: newSeed(),
+    call: props.call,
+    signal: props.signal,
+    onChange: props.onChange,
+    answered: [],
+    current: undefined,
+    active: props.active,
+    finished: false,
+  };
+  void loadBand(run, 1);
+  return {
+    update(next) {
+      run.active = next.active;
+      for (const radio of root.querySelectorAll<HTMLInputElement>('input[type="radio"]')) radio.disabled = !run.active;
+    },
+    focus() {
+      root.querySelector<HTMLInputElement>('input[type="radio"]:not(:checked)')?.focus();
+    },
+    dispose: () => root.remove(),
+  };
+}

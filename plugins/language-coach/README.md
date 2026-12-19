@@ -267,6 +267,19 @@ The profile lives in `learner.json` in this plugin's data directory
 holds the learner's **word bank** — each banked word as `learning` or `known` — and the
 graded-passage history.
 
+### Placement check
+
+The plugin registers a `placement-check` question type (tool `placement_check`). The teacher
+poses it once when `learner_profile` shows no working level, and again only when the learner
+asks to retake it; the payload is only `{ language }`. The plugin builds every item from its
+word data: 8 meaning items per band (pinyin hint for `zh-CN`; CC-CEDICT English glosses for
+`zh-CN`, ECDICT Chinese glosses for `en-US`), each with the headword's first gloss among three
+same-band distractors. Bands run from band 1 upward; a band passes at 6 of 8, and the first
+band under 6 ends the run and becomes the working level (the top band when every band passes).
+Grading regenerates the items from the run's seed and, in one write of `learner.json`, sets the
+working level and banks the correctly answered words of the working band as `known`. Words
+already in the bank are left unchanged, so a word banked as `learning` stays `learning`.
+
 ## Graded passage
 
 The teacher agent can pose a **graded passage** with the `graded_passage` tool: a short
