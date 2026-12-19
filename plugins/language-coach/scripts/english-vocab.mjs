@@ -178,7 +178,7 @@ function phoneticOf(raw) {
 }
 
 function glossesOf(translation) {
-  return translation.split("\\n").map(sense => sense.trim()).filter(sense => sense !== "").slice(0, 3);
+  return translation.split(/(?:\\r)?\\n/).map(sense => sense.trim()).filter(sense => sense !== "").slice(0, 3);
 }
 
 /** ECDICT rows reduced to what the build uses; the file itself is read at build time only and never shipped. */
@@ -215,29 +215,39 @@ function claim(map, surface, headword, band) {
   if (band < (map.get(surface)?.band ?? Infinity)) map.set(surface, { headword, band });
 }
 
-/** One entry per CEFR-J headword: lowest band, ECDICT data of the first variant that has a row. */
-export function buildEnglishTable(rows, ecdictRows) {
+/** Merge every CEFR-J row's variants while keeping the first headword and lowest band. */
+function mergeHeadwordRows(rows) {
   const bands = new Map();
-  const entries = [];
+  const byKey = new Map();
   for (const [cell, level] of rows) {
     const variants = variantsOf(cell);
     if (variants.length === 0) continue;
     const { text: headword, key } = variants[0];
     const band = bandOf(level);
-    if (!bands.has(key)) {
-      bands.set(key, band);
-      entries.push({ key, headword, variants });
-    } else if (band < bands.get(key)) bands.set(key, band);
+    bands.set(key, Math.min(band, bands.get(key) ?? Infinity));
+    const existing = byKey.get(key);
+    if (existing) existing.variants.push(...variants);
+    else byKey.set(key, { key, headword, variants });
   }
-  const dictionary = rowsByWord(ecdictRows, entries);
-  const formBands = new Map();
+  return { bands, entries: [...byKey.values()] };
+}
+
+/** Every matching headword row contributes forms, even when another row supplies the card. */
+function claimHeadwordForms(dictionary, entries, bands, formBands) {
   const owners = new Map(entries.map(entry => [matchKey(entry.headword), entry]));
-  // Every row matching a headword as written contributes its forms, not only the row the card shows.
   for (const [word, matches] of dictionary) {
     const owner = owners.get(word);
     if (!owner) continue;
     for (const row of matches) for (const form of row.forms) claim(formBands, form, owner.headword, bands.get(owner.key));
   }
+}
+
+/** One entry per CEFR-J headword: lowest band, ECDICT data of the first variant that has a row. */
+export function buildEnglishTable(rows, ecdictRows) {
+  const { bands, entries } = mergeHeadwordRows(rows);
+  const dictionary = rowsByWord(ecdictRows, entries);
+  const formBands = new Map();
+  claimHeadwordForms(dictionary, entries, bands, formBands);
   const aliases = new Map();
   const json = entries.map(({ key, headword, variants }) => {
     const band = bands.get(key);
