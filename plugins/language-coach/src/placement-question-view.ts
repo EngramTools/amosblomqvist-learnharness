@@ -1,4 +1,4 @@
-import type { PluginCleanup, PluginQuestionEditorHandle, PluginQuestionEditorProps, PluginQuestionMountContext } from "learnharness-plugin-api";
+import type { PluginCleanup, PluginQuestionEditorHandle, PluginQuestionEditorProps } from "learnharness-plugin-api";
 import { isRecord } from "./json-record.ts";
 import type { PlacementItem } from "./placement-items.ts";
 import {
@@ -99,7 +99,7 @@ function appendItem(
 }
 
 /** The static prompt above the answer editor. */
-export function mountPlacementQuestion(container: HTMLElement, context: PluginQuestionMountContext<PlacementPayload>): PluginCleanup {
+export function mountPlacementQuestion(container: HTMLElement): PluginCleanup {
   const document = container.ownerDocument;
   const root = document.createElement("div");
   root.className = "lh-coach-placement lh-coach-placement--prompt";

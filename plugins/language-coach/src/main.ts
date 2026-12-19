@@ -126,8 +126,8 @@ export function activate(ctx: PluginFrontendContext, options: LanguageCoachFront
     ctx.registerQuestionRenderer({
       id: PLACEMENT_TYPE_ID,
       supportedContractVersions: [1],
-      mountQuestion(container, props) {
-        return mountPlacementQuestion(container, props);
+      mountQuestion(container) {
+        return mountPlacementQuestion(container);
       },
       mountAnswerEditor(container, props) {
         return mountPlacementEditor(container, { ...props, call: ctx.call });

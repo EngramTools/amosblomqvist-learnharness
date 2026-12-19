@@ -110,7 +110,7 @@ function bandCapacityProblems(words: Extract<LanguageVocabulary, { status: "read
   return problems.length > 0 ? problems : undefined;
 }
 
-export function validatePlacementQuestion(payload: unknown, vocabulary: Vocabulary): string[] | undefined {
+function validatePlacementQuestion(payload: unknown, vocabulary: Vocabulary): string[] | undefined {
   const language = readLanguage(payload);
   if (!language) return ["payload.language must be en-US or zh-CN."];
   const words = vocabulary[language];
@@ -119,7 +119,7 @@ export function validatePlacementQuestion(payload: unknown, vocabulary: Vocabula
 }
 
 /** Pure regeneration of the run: no store access, only the seed, the word data and the run rules. */
-export function validatePlacementAnswer(answer: unknown, payload: unknown, vocabulary: Vocabulary): string[] | undefined {
+function validatePlacementAnswer(answer: unknown, payload: unknown, vocabulary: Vocabulary): string[] | undefined {
   const language = readLanguage(payload);
   if (!language) return ["payload.language must be en-US or zh-CN."];
   const shape = answerProblems(answer);
@@ -138,7 +138,7 @@ function gradedBand(answered: PlacementAnswerBand, language: CoachLocale, seed: 
   return { band: answered.band, correct: correctHeadwords.length, total: items.length, correctHeadwords };
 }
 
-export function gradePlacementAnswer(
+function gradePlacementAnswer(
   payload: PlacementPayload,
   answer: PlacementAnswer,
   vocabulary: Vocabulary,
