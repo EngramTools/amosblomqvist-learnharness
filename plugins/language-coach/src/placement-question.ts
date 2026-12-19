@@ -136,6 +136,8 @@ function validatePlacementAnswer(answer: unknown, payload: unknown, vocabulary: 
   const shape = answerProblems(answer);
   if (shape) return shape;
   const placed = answer as PlacementAnswer;
+  const bandCount = PLACEMENT_BANDS[language];
+  if (placed.bands.length > bandCount) return [`A run has at most ${bandCount} bands for ${language}, got ${placed.bands.length}.`];
   const range = bandRangeProblem(placed.bands, language);
   if (range) return [range];
   const scores = bandScores(placed, language, vocabulary);

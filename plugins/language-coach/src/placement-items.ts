@@ -55,7 +55,9 @@ function compareCodePoints(left: string, right: string): number {
   return left.length - right.length;
 }
 
-/** The band's glossed headwords sorted by code point after NFC, keeping only the first candidate of each first gloss. */
+/** The band's glossed headwords sorted by code point after NFC, keeping only the first candidate of each first gloss.
+ *  Keep-first: of a pair sharing a first gloss, the earlier headword is served and the later one is excluded, so a
+ *  band of 12 words with one duplicate pair still holds 11 candidates. */
 export function placementCandidates(words: LanguageVocabulary, language: CoachLocale, band: number): Candidate[] {
   if (words.status !== "ready" || band < 1 || band > PLACEMENT_BANDS[language]) return [];
   const sorted = [...words.words]

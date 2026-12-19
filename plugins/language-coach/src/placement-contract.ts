@@ -80,6 +80,7 @@ export const definition = {
       bands: {
         type: "array",
         minItems: 1,
+        maxItems: 6,
         description: "The answered bands, band 1 first; the run ends at the first band under 6 of 8.",
         items: {
           type: "object",

@@ -468,6 +468,31 @@ test("validateAnswer names an out-of-range band instead of blaming the word data
   }
 });
 
+test("validateAnswer rejects more bands than the language has, quickly", () => {
+  const backend = placementBackend();
+  try {
+    const input = { language: "en-US" } as PlacementPayload;
+    const chosen = runAnswer(backend, "en-US", SEED, [8]).bands[0]!.chosen;
+    const started = Date.now();
+    const problems = backend.placement.validateAnswer!(answerContext(input, { seed: SEED, bands: Array.from({ length: 10000 }, () => ({ band: 1, chosen })) }));
+    assert.match((problems ?? []).join(" "), /at most 4 bands/);
+    assert.ok(Date.now() - started < 1000, "rejected before any band is regenerated");
+  } finally {
+    backend.cleanup();
+  }
+});
+
+test("keep-first: one member of a duplicate first-gloss pair is a candidate, the other is excluded", () => {
+  const backend = placementBackend();
+  try {
+    const heads = placementCandidates(backend.words("en-US"), "en-US", 1).map(candidate => candidate.headword);
+    assert.ok(heads.includes("happy") && !heads.includes("joyful"), "the earlier headword keeps the gloss");
+    assert.equal(heads.length, 12);
+  } finally {
+    backend.cleanup();
+  }
+});
+
 test("validateQuestion rejects a thin band and a language without word data", () => {
   const thin = placementBackend({
     enEntries: PLACEMENT_EN_VOCAB.entries.filter(([headword]) => !["milk", "cheap"].includes(headword)),
