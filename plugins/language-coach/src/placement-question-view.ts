@@ -180,6 +180,14 @@ function renderBand(run: PlacementRun): void {
   });
 }
 
+/** The completed band's radios are frozen: a late click cannot change the answer the run already published. */
+function freezeBandRadios(root: HTMLElement): void {
+  for (const radio of root.querySelectorAll<HTMLInputElement>('input[type="radio"]')) {
+    radio.setAttribute("data-completed", "true");
+    radio.disabled = true;
+  }
+}
+
 /** Record this band and either stop or fetch the next; the tally is client-only. */
 async function completeBand(run: PlacementRun): Promise<void> {
   const band = run.current;
@@ -187,7 +195,9 @@ async function completeBand(run: PlacementRun): Promise<void> {
   run.current = undefined;
   const tally = band.items.reduce((sum, item, index) => sum + (band.choices[index] === item.correct ? 1 : 0), 0);
   run.root.dataset.tally = String(tally);
-  run.answered.push({ band: band.band, chosen: band.choices as number[] });
+  // The recorded choices are a copy: the band's own array stays free to change, the published answer does not.
+  run.answered.push({ band: band.band, chosen: [...band.choices] as number[] });
+  freezeBandRadios(run.root);
   const runOn = tally >= PLACEMENT_PASSING_CORRECT && band.band < PLACEMENT_BANDS[run.language];
   if (!runOn) {
     run.finished = true;
@@ -242,7 +252,9 @@ export function mountPlacementEditor(
   return {
     update(next) {
       run.active = next.active;
-      for (const radio of root.querySelectorAll<HTMLInputElement>('input[type="radio"]')) radio.disabled = !run.active;
+      for (const radio of root.querySelectorAll<HTMLInputElement>('input[type="radio"]')) {
+        radio.disabled = !run.active || radio.getAttribute("data-completed") === "true";
+      }
     },
     focus() {
       root.querySelector<HTMLInputElement>('input[type="radio"]:not(:checked)')?.focus();

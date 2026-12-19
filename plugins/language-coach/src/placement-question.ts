@@ -20,7 +20,7 @@ import {
   type PlacementPayload,
   type PlacementResult,
 } from "./placement-contract.ts";
-import { PLACEMENT_MIN_CANDIDATES, placementCandidates, placementItems, type PlacementItem } from "./placement-items.ts";
+import { PLACEMENT_MIN_CANDIDATES, placementItems, placementServableCount, type PlacementItem } from "./placement-items.ts";
 import { normalizeTargetLanguage } from "./settings-store.ts";
 import type { LanguageVocabulary, Vocabulary } from "./vocab-lookup.ts";
 
@@ -102,7 +102,7 @@ function runProblems(bands: PlacementAnswerBand[], scores: number[], language: C
 function bandCapacityProblems(words: Extract<LanguageVocabulary, { status: "ready" }>, language: CoachLocale): string[] | undefined {
   const problems: string[] = [];
   for (let band = 1; band <= PLACEMENT_BANDS[language]; band++) {
-    const candidates = placementCandidates(words, language, band).length;
+    const candidates = placementServableCount(words, language, band);
     if (candidates < PLACEMENT_MIN_CANDIDATES) {
       problems.push(`Band ${band} has ${candidates} placeable words; ${PLACEMENT_MIN_CANDIDATES} are needed (8 items plus 3 distractors).`);
     }
@@ -118,6 +118,17 @@ function validatePlacementQuestion(payload: unknown, vocabulary: Vocabulary): st
   return bandCapacityProblems(words, language);
 }
 
+/** An answered band must be one of the language's bands; an out-of-range band is named instead of scored. */
+function bandRangeProblem(bands: PlacementAnswerBand[], language: CoachLocale): string | undefined {
+  const bandCount = PLACEMENT_BANDS[language];
+  for (const band of bands) {
+    if (band.band < 1 || band.band > bandCount) {
+      return `Band ${band.band} is not a band of ${language}; the bands run 1 to ${bandCount}.`;
+    }
+  }
+  return undefined;
+}
+
 /** Pure regeneration of the run: no store access, only the seed, the word data and the run rules. */
 function validatePlacementAnswer(answer: unknown, payload: unknown, vocabulary: Vocabulary): string[] | undefined {
   const language = readLanguage(payload);
@@ -125,6 +136,8 @@ function validatePlacementAnswer(answer: unknown, payload: unknown, vocabulary: 
   const shape = answerProblems(answer);
   if (shape) return shape;
   const placed = answer as PlacementAnswer;
+  const range = bandRangeProblem(placed.bands, language);
+  if (range) return [range];
   const scores = bandScores(placed, language, vocabulary);
   if (!scores) return [WORD_DATA_UNAVAILABLE];
   return runProblems(placed.bands, scores, language);

@@ -20,7 +20,7 @@ import type {
 } from "learnharness-plugin-api";
 import { activate as activateBackend } from "../src/backend.ts";
 import { activate as activateFrontend } from "../src/main.ts";
-import { placementItems, type PlacementItem } from "../src/placement-items.ts";
+import { placementCandidates, placementItems, type PlacementItem } from "../src/placement-items.ts";
 import {
   PLACEMENT_ITEM_COUNT,
   PLACEMENT_RECORD_UNAVAILABLE,
@@ -229,6 +229,8 @@ test("the placement-check definition, teach tool and teacher instructions are re
   try {
     assert.equal(backend.placement.id, "placement-check");
     assert.equal(backend.placement.contractVersion, 1);
+    // The host publishes a question type's teach tool under its own name, so `placement_check` reaches the
+    // teacher through the registered question type; a raw tool factory of the same name would collide with it.
     assert.equal(backend.placement.teach?.toolName, "placement_check");
     assert.match(backend.teacherInstructions, /placement_check/);
     assert.match(backend.teacherInstructions, /learner_profile shows no working level/);
@@ -253,6 +255,59 @@ test("placement-band serves 8 seeded meaning items for every band of both langua
     }
   } finally {
     backend.cleanup();
+  }
+});
+
+test("every item of a band keeps four options and its own three distractors", async () => {
+  const backend = placementBackend();
+  try {
+    for (const language of ["en-US", "zh-CN"] as const) {
+      for (let band = 1; band <= BANDS[language]; band++) {
+        const items = itemsOf(await backend.call("placement-band", { language, band, seed: SEED }));
+        const distractors = items.map(item => item.options.filter((_, index) => index !== item.correct).sort().join("|"));
+        for (const item of items) {
+          assert.equal(item.options.length, 4, `band ${band} offers four options`);
+          assert.equal(new Set(item.options).size, 4, "the four options are distinct");
+          assert.equal(item.options.filter((_, index) => index !== item.correct).length, 3, "every item carries three distractors");
+        }
+        assert.ok(new Set(distractors).size > 1, `band ${band} does not answer every item with the same three distractors`);
+      }
+    }
+  } finally {
+    backend.cleanup();
+  }
+});
+
+/** A band of 11 words whose senses overlap: the first eight also carry "eleven", the last word's first gloss. */
+const OVERLAPPING_BAND: EnVocabEntry[] = [
+  ["alpha", 1, "", ["one", "eleven"]],
+  ["bravo", 1, "", ["two", "eleven"]],
+  ["charlie", 1, "", ["three", "eleven"]],
+  ["delta", 1, "", ["four", "eleven"]],
+  ["echo", 1, "", ["five", "eleven"]],
+  ["foxtrot", 1, "", ["six", "eleven"]],
+  ["golf", 1, "", ["seven", "eleven"]],
+  ["hotel", 1, "", ["eight", "eleven"]],
+  ["india", 1, "", ["nine"]],
+  ["juliet", 1, "", ["ten"]],
+  ["kilo", 1, "", ["eleven"]],
+];
+
+test("an accepted 11-word band with overlapping senses still serves four options per item", async () => {
+  const thin = placementBackend({ enEntries: OVERLAPPING_BAND });
+  try {
+    assert.equal(placementCandidates(thin.words("en-US"), "en-US", 1).length, 11, "the band holds the 11 words a band needs");
+    const items = itemsOf(await thin.call("placement-band", { language: "en-US", band: 1, seed: 0 }));
+    assert.equal(items.length, PLACEMENT_ITEM_COUNT);
+    for (const item of items) {
+      assert.equal(item.options.length, 4, "an item never drops below four options");
+      assert.equal(new Set(item.options).size, 4, "the four options are distinct");
+      assert.equal(item.options.filter((_, index) => index !== item.correct).length, 3, "every item carries three distractors");
+    }
+    const distractors = items.map(item => item.options.filter((_, index) => index !== item.correct).sort().join("|"));
+    assert.ok(new Set(distractors).size > 1, "the band does not answer every item with the same three distractors");
+  } finally {
+    thin.cleanup();
   }
 });
 
@@ -394,6 +449,20 @@ test("validateAnswer rejects broken runs and choices, each naming the problem", 
     rejected({ seed: SEED, bands: enRun([8, 5, 3]) }, /Band 2 scored 5 of 8, so the run must end there/);
     rejected({ seed: SEED, bands: enRun([8, 7]) }, /Band 2 passed with 7 of 8, so band 3 must follow/);
     rejected({ seed: 4294967296, bands: enRun([3]) }, /whole number from 0 to 4294967295/);
+  } finally {
+    backend.cleanup();
+  }
+});
+
+test("validateAnswer names an out-of-range band instead of blaming the word data", () => {
+  const backend = placementBackend();
+  try {
+    const input = { language: "en-US" } as PlacementPayload;
+    const chosen = runAnswer(backend, "en-US", SEED, [8]).bands[0]!.chosen;
+    const problems = backend.placement.validateAnswer!(answerContext(input, { seed: SEED, bands: [{ band: 5, chosen }] }));
+    assert.ok(problems, "a band outside the language's bands is rejected");
+    assert.match(problems.join(" "), /Band 5/, "the problem names the band");
+    assert.doesNotMatch(problems.join(" "), /word data/, "the word data is not blamed for an invalid band");
   } finally {
     backend.cleanup();
   }
@@ -620,6 +689,45 @@ test("the placement view runs band by band under one seed and never trusts its c
       grading: { result: graded as unknown as JsonValue },
     });
     assert.match(answeredContainer.textContent ?? "", /Working level: 3/);
+  } finally {
+    controller.abort();
+    f.cleanup();
+  }
+});
+
+test("a completed band is frozen: a late change cannot alter the published answer", async () => {
+  const f = frontendFixture();
+  const controller = new AbortController();
+  const input = { language: "en-US" } as PlacementPayload;
+  try {
+    const editorContainer = f.document.createElement("div");
+    f.document.body.append(editorContainer);
+    const published: { value?: PluginQuestionAnswerState } = {};
+    f.renderer.mountAnswerEditor!(editorContainer, editorProps(controller.signal, input, value => { published.value = value; }));
+    await waitFor(() => editorContainer.querySelectorAll(".lh-coach-placement__item").length === PLACEMENT_ITEM_COUNT, "band 1 to render");
+
+    // The first choice publishes the run's seed; the band's other items are then answered.
+    choose(editorContainer, f.document, 0, 1);
+    const first = published.value!;
+    assert.equal(first.status, "unready");
+    const seed = (first.value as PlacementAnswer).seed;
+    const band1 = itemsOf(await f.call("placement-band", { language: "en-US", band: 1, seed }));
+    for (let index = 1; index < band1.length; index++) choose(editorContainer, f.document, index, band1[index]!.correct);
+    const expected = [1, ...band1.slice(1).map(item => item.correct)];
+    const completedState = published.value!;
+    assert.equal(completedState.status, "unready");
+    const completed = completedState.value as PlacementAnswer;
+    assert.equal(completed.bands.length, 1, "the completed band is published");
+    assert.deepEqual(completed.bands[0]!.chosen, expected);
+
+    // A late click on the finished band must not reach the published answer.
+    const late = itemRadios(editorContainer, 0)[0]!;
+    assert.equal(late.disabled, true, "the completed band's radios are disabled");
+    late.checked = true;
+    late.dispatchEvent(new f.document.defaultView!.Event("change"));
+    const after = published.value!;
+    assert.equal(after.status, "unready");
+    assert.deepEqual((after.value as PlacementAnswer).bands[0]!.chosen, expected, "the published answer is unchanged");
   } finally {
     controller.abort();
     f.cleanup();

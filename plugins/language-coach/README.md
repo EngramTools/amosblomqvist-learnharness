@@ -271,14 +271,25 @@ graded-passage history.
 
 The plugin registers a `placement-check` question type (tool `placement_check`). The teacher
 poses it once when `learner_profile` shows no working level, and again only when the learner
-asks to retake it; the payload is only `{ language }`. The plugin builds every item from its
-word data: 8 meaning items per band (pinyin hint for `zh-CN`; CC-CEDICT English glosses for
-`zh-CN`, ECDICT Chinese glosses for `en-US`), each with the headword's first gloss among three
-same-band distractors. Bands run from band 1 upward; a band passes at 6 of 8, and the first
-band under 6 ends the run and becomes the working level (the top band when every band passes).
-Grading regenerates the items from the run's seed and, in one write of `learner.json`, sets the
-working level and banks the correctly answered words of the working band as `known`. Words
-already in the bank are left unchanged, so a word banked as `learning` stays `learning`.
+asks to retake it; the payload is only `{ language }`.
+
+A **placement run** is one pass through the bands of one language, from band 1 upward. The
+question view draws the run's **seed** — a whole number from 0 to 4294967295 — once, when the
+view mounts, and sends it with the answer; grading regenerates the items from that seed, so
+the same seed always rebuilds the same items. A retake mounts a new view and therefore draws a
+new seed.
+
+The plugin builds every item from its word data: 8 meaning items per band. A `zh-CN` item
+shows the Chinese headword with its pinyin reading as a hint and offers four English glosses
+(CC-CEDICT) as the options; an `en-US` item shows the English headword with no hint and offers
+four Chinese glosses (ECDICT) as the options. The headword's first gloss is the correct option;
+the other three are meanings of other words of the same band, and they differ from item to
+item, so no option stands out across the band's items. Bands run from band 1 upward; a band
+passes at 6 of 8, and the first band under 6 ends the run and becomes the working level (the
+top band when every band passes). Grading regenerates the items from the run's seed and, in one
+write of `learner.json`, sets the working level and banks the correctly answered words of the
+working band as `known`. Words already in the bank are left unchanged, so a word banked as
+`learning` stays `learning`.
 
 ## Graded passage
 

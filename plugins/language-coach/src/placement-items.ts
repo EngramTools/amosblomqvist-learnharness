@@ -74,24 +74,54 @@ export function placementCandidates(words: LanguageVocabulary, language: CoachLo
   return candidates;
 }
 
-/** One item: the correct gloss plus three distractor glosses that are no sense of this headword, shuffled into place. */
-function itemFor(candidate: Candidate, rest: readonly Candidate[], random: () => number): PlacementItem {
+/** The glosses the band offers as distractors: every sense of every other word of the band, minus this word's own senses. */
+function distractorPool(candidate: Candidate, peers: readonly Candidate[]): string[] {
   const senses = new Set(candidate.glosses);
-  const distractors = rest
-    .map(peer => peer.glosses[0]!)
-    .filter(gloss => !senses.has(gloss))
-    .slice(0, PLACEMENT_DISTRACTOR_COUNT);
+  const pool: string[] = [];
+  for (const peer of peers) {
+    if (peer.headword === candidate.headword) continue;
+    for (const gloss of peer.glosses) {
+      if (senses.has(gloss) || pool.includes(gloss)) continue;
+      pool.push(gloss);
+    }
+  }
+  return pool;
+}
+
+/**
+ * One item: the correct gloss plus three distractor glosses that are no sense of this headword, shuffled into place.
+ * The pool is the whole band's glosses, so three distractors are always there; the rotation moves the start along
+ * the pool, so the items of a band never share one set of distractors and no option stands out across the band.
+ */
+function itemFor(candidate: Candidate, peers: readonly Candidate[], rotation: number, random: () => number): PlacementItem | undefined {
+  const pool = distractorPool(candidate, peers);
+  if (pool.length < PLACEMENT_DISTRACTOR_COUNT) return undefined;
+  const start = rotation % pool.length;
+  const rotated = [...pool.slice(start), ...pool.slice(0, start)];
+  const distractors = rotated.slice(0, PLACEMENT_DISTRACTOR_COUNT);
   const options = shuffled([candidate.glosses[0]!, ...distractors], random);
   return { headword: candidate.headword, hint: candidate.hint, options, correct: options.indexOf(candidate.glosses[0]!) };
 }
 
+/** How many of the band's words can each serve as an item: a word needs three eligible distractors of its own. */
+export function placementServableCount(words: LanguageVocabulary, language: CoachLocale, band: number): number {
+  const candidates = placementCandidates(words, language, band);
+  return candidates.filter(candidate => distractorPool(candidate, candidates).length >= PLACEMENT_DISTRACTOR_COUNT).length;
+}
+
 /**
  * The band's 8 items under one seed: a Fisher-Yates shuffle of the candidates fixes the items, each item's
- * distractors come from the remaining candidates in that shuffled order, and the 4 options are shuffled with
- * the same generator. `gradeAnswer` and `validateAnswer` regenerate the items through exactly this function.
+ * distractors come from the whole band's glosses, and the 4 options are shuffled with the same generator.
+ * `gradeAnswer` and `validateAnswer` regenerate the items through exactly this function.
  */
 export function placementItems(words: LanguageVocabulary, language: CoachLocale, band: number, seed: number): PlacementItem[] {
   const random = mulberry32(seed);
   const candidates = shuffled(placementCandidates(words, language, band), random);
-  return candidates.slice(0, PLACEMENT_ITEM_COUNT).map(candidate => itemFor(candidate, candidates.slice(PLACEMENT_ITEM_COUNT), random));
+  const items: PlacementItem[] = [];
+  for (const candidate of candidates) {
+    if (items.length === PLACEMENT_ITEM_COUNT) break;
+    const item = itemFor(candidate, candidates, items.length * PLACEMENT_DISTRACTOR_COUNT, random);
+    if (item) items.push(item);
+  }
+  return items;
 }
