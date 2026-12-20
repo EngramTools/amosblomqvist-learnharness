@@ -37,11 +37,18 @@ function itemsOf(reply: unknown): PlacementItem[] | undefined {
   return items.length === reply.items.length ? items : undefined;
 }
 
-function showMessage(root: HTMLElement, text: string): void {
+function showMessage(root: HTMLElement, text: string, retry?: () => void): void {
   const paragraph = root.ownerDocument.createElement("p");
   paragraph.className = "lh-coach-placement__message";
   paragraph.textContent = text;
   root.replaceChildren(paragraph);
+  if (!retry) return;
+  const button = root.ownerDocument.createElement("button");
+  button.type = "button";
+  button.className = "lh-coach-placement__retry";
+  button.textContent = "Try again";
+  button.addEventListener("click", retry);
+  root.append(button);
 }
 
 /** One radio row: choosing it records that option for the item. */
@@ -159,7 +166,7 @@ type PlacementRun = {
 };
 
 function publishRun(run: PlacementRun): void {
-  const bands = run.current ? [...run.answered, { band: run.current.band, chosen: [...run.current.choices] }] : run.answered;
+  const bands = run.current ? [...run.answered, { band: run.current.band, chosen: [...run.current.choices] }] : [...run.answered];
   const answer = { status: run.finished ? "ready" as const : "unready" as const, value: { seed: run.seed, bands } };
   run.answerKey = JSON.stringify(answer);
   run.onChange(answer);
@@ -226,7 +233,7 @@ async function loadBand(run: PlacementRun, band: number, choices?: Array<number 
     if (run.signal.aborted || revision !== run.revision) return;
     const items = itemsOf(reply);
     if (!items || items.length !== PLACEMENT_ITEM_COUNT) {
-      showMessage(run.root, "The placement items could not be read.");
+      showMessage(run.root, "The placement items could not be read.", () => void loadBand(run, band, choices));
       return;
     }
     run.current = { band, items, choices: choices ? [...choices] : items.map(() => null) };
@@ -234,7 +241,7 @@ async function loadBand(run: PlacementRun, band: number, choices?: Array<number 
     if (run.current.choices.every(isChoiceIndex)) await completeBand(run);
   } catch {
     if (run.signal.aborted || revision !== run.revision) return;
-    showMessage(run.root, "The placement items could not be read.");
+    showMessage(run.root, "The placement items could not be read.", () => void loadBand(run, band, choices));
   }
 }
 

@@ -105,20 +105,6 @@ function itemFor(candidate: Candidate, peers: readonly Candidate[], rotation: nu
   return { headword: candidate.headword, hint: candidate.hint, options, correct: options.indexOf(candidate.glosses[0]!) };
 }
 
-/** How many of the band's words can each serve as an item: a word needs three eligible distractors of its own. */
-export function placementServableCount(words: LanguageVocabulary, language: CoachLocale, band: number): number {
-  const candidates = placementCandidates(words, language, band);
-  const pool = new Set(candidates.flatMap(candidate => candidate.glosses));
-  return candidates.filter(candidate => {
-    const senses = new Set(candidate.glosses);
-    let eligible = 0;
-    for (const gloss of pool) {
-      if (!senses.has(gloss) && ++eligible === PLACEMENT_DISTRACTOR_COUNT) return true;
-    }
-    return false;
-  }).length;
-}
-
 /**
  * The band's 8 items under one seed: a Fisher-Yates shuffle of the candidates fixes the items, each item's
  * distractors come from the whole band's glosses, and the 4 options are shuffled with the same generator.

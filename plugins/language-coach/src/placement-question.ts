@@ -20,7 +20,7 @@ import {
   type PlacementPayload,
   type PlacementResult,
 } from "./placement-contract.ts";
-import { PLACEMENT_MIN_CANDIDATES, placementItems, placementServableCount, type PlacementItem } from "./placement-items.ts";
+import { PLACEMENT_MIN_CANDIDATES, placementCandidates, placementItems, type PlacementItem } from "./placement-items.ts";
 import { normalizeTargetLanguage } from "./settings-store.ts";
 import type { LanguageVocabulary, Vocabulary } from "./vocab-lookup.ts";
 
@@ -102,7 +102,7 @@ function runProblems(bands: PlacementAnswerBand[], scores: number[], language: C
 function bandCapacityProblems(words: Extract<LanguageVocabulary, { status: "ready" }>, language: CoachLocale): string[] | undefined {
   const problems: string[] = [];
   for (let band = 1; band <= PLACEMENT_BANDS[language]; band++) {
-    const candidates = placementServableCount(words, language, band);
+    const candidates = placementCandidates(words, language, band).length;
     if (candidates < PLACEMENT_MIN_CANDIDATES) {
       problems.push(`Band ${band} has ${candidates} placeable words; ${PLACEMENT_MIN_CANDIDATES} are needed (8 items plus 3 distractors).`);
     }

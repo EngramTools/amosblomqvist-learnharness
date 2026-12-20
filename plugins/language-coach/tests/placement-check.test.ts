@@ -554,6 +554,8 @@ type FrontendFixture = {
   call: (name: string, input?: unknown) => Promise<unknown>;
   /** Every `placement-band` request the frontend made. */
   bandCalls: Array<Record<string, unknown>>;
+  /** Make the next `placement-band` request the frontend sends reject, once. */
+  failNextBandCall: () => void;
   dataDirectory: string;
   cleanup: () => void;
 };
@@ -564,11 +566,16 @@ function frontendFixture(): FrontendFixture {
   const { directory, dataDirectory } = placementFixture();
   const backend = capturedBackend(directory, dataDirectory);
   const bandCalls: Array<Record<string, unknown>> = [];
+  let failBandCall = false;
 
   let renderer: PlacementRenderer | undefined;
   const frontendCleanup = activateFrontend({
     call: async (name: string, input?: unknown) => {
       if (name === "placement-band" && typeof input === "object" && input !== null) bandCalls.push(input as Record<string, unknown>);
+      if (name === "placement-band" && failBandCall) {
+        failBandCall = false;
+        throw new Error("placement-band unavailable");
+      }
       return backend.call(name, input);
     },
     ui: {
@@ -612,6 +619,9 @@ function frontendFixture(): FrontendFixture {
     },
     call: backend.call,
     bandCalls,
+    failNextBandCall() {
+      failBandCall = true;
+    },
     dataDirectory,
     cleanup() {
       frontendCleanup();
@@ -831,4 +841,66 @@ test("remount resumes partial and ready drafts and controlled updates", async ()
     assert.equal(itemRadios(container, 0)[second[0]!.correct]!.checked, true);
     remounted.dispose();
   } finally { f.cleanup(); }
+});
+
+test("a published answer is a copy: a later band does not change an earlier published value", async () => {
+  const f = frontendFixture();
+  const controller = new AbortController();
+  const input = { language: "en-US" } as PlacementPayload;
+  try {
+    const container = f.document.createElement("div");
+    f.document.body.append(container);
+    const published: PluginQuestionAnswerState[] = [];
+    f.renderer.mountAnswerEditor!(container, editorProps(controller.signal, input, value => { published.push(value); }));
+    await waitFor(() => container.querySelectorAll(".lh-coach-placement__item").length === PLACEMENT_ITEM_COUNT, "band 1 to render");
+    choose(container, f.document, 0, 0);
+    const seed = ((published.at(-1) as { value: unknown }).value as PlacementAnswer).seed;
+    const band1 = itemsOf(await f.call("placement-band", { language: "en-US", band: 1, seed }));
+    for (let index = 1; index < band1.length; index++) choose(container, f.document, index, band1[index]!.correct);
+    await waitFor(() => (container.textContent ?? "").includes("Band 2"), "band 2 to render");
+    const earlier = (published.at(-1) as { value: unknown }).value as PlacementAnswer;
+    assert.equal(earlier.bands.length, 1);
+    const band2 = itemsOf(await f.call("placement-band", { language: "en-US", band: 2, seed }));
+    for (let index = 0; index < band2.length; index++) choose(container, f.document, index, band2[index]!.correct);
+    await waitFor(() => (container.textContent ?? "").includes("Band 3"), "band 3 to render");
+    assert.equal(earlier.bands.length, 1, "the value published before band 2 completed is unchanged");
+  } finally {
+    controller.abort();
+    f.cleanup();
+  }
+});
+
+test("a failed placement-band call offers a retry that loads the same band under the same seed", async () => {
+  const f = frontendFixture();
+  const controller = new AbortController();
+  const input = { language: "en-US" } as PlacementPayload;
+  try {
+    f.failNextBandCall();
+    const container = f.document.createElement("div");
+    f.document.body.append(container);
+    f.renderer.mountAnswerEditor!(container, editorProps(controller.signal, input, () => {}));
+    await waitFor(() => container.querySelector(".lh-coach-placement__retry") !== null, "the retry control");
+    assert.equal(container.querySelectorAll(".lh-coach-placement__item").length, 0);
+    container.querySelector<HTMLButtonElement>(".lh-coach-placement__retry")!.click();
+    await waitFor(() => container.querySelectorAll(".lh-coach-placement__item").length === PLACEMENT_ITEM_COUNT, "band 1 after retry");
+    assert.equal(f.bandCalls.length, 2);
+    assert.deepEqual(f.bandCalls[1], f.bandCalls[0], "the retry asks for the same band and seed");
+  } finally {
+    controller.abort();
+    f.cleanup();
+  }
+});
+
+test("validateQuestion accepts a band of exactly 11 candidates after the duplicate-gloss rule", () => {
+  const entries: EnVocabEntry[] = [
+    ...PLACEMENT_EN_VOCAB.entries.filter(([headword]) => headword !== "all"),
+    ["milky", 2, "", ["牛奶"]],
+  ];
+  const backend = placementBackend({ enEntries: entries });
+  try {
+    assert.equal(placementCandidates(backend.words("en-US"), "en-US", 2).length, 11);
+    assert.equal(backend.placement.validateQuestion!(validateContext({ language: "en-US" })), undefined);
+  } finally {
+    backend.cleanup();
+  }
 });
