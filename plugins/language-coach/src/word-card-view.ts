@@ -27,7 +27,7 @@ function playInBrowser(document: Document, source: string): Promise<void> {
 function playButton(document: Document): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "lh-coach-word-card__play";
+  button.className = "lh-coach-word-card__play lh-coach-button";
   button.textContent = "Play";
   return button;
 }

@@ -12,7 +12,7 @@ function labeled<T extends HTMLInputElement | HTMLSelectElement>(document: Docum
   field.className = "lh-language-coach-settings__field";
   const title = document.createElement("span");
   title.textContent = label;
-  input.className = INPUT_CLASS;
+  input.className = `${INPUT_CLASS} ${input.tagName === "SELECT" ? "lh-coach-select" : "lh-coach-input"}`;
   field.append(title, input);
   return { field, input };
 }
@@ -49,6 +49,7 @@ export function selectField(document: Document, label: string, id: string, optio
 export function button(document: Document, type: "submit" | "button", text: string): HTMLButtonElement {
   const element = document.createElement("button");
   element.type = type;
+  element.className = type === "submit" ? "lh-coach-button lh-coach-button--primary" : "lh-coach-button";
   element.textContent = text;
   return element;
 }
