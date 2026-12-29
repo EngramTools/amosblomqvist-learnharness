@@ -1,3 +1,4 @@
+import { readClip } from "./clip-store.ts";
 import { RECORDING_LIMIT_MS } from "./recorder.ts";
 import { isRecord } from "./json-record.ts";
 
@@ -25,10 +26,16 @@ export function decodeClip(input: unknown): Uint8Array {
   return decodeWavBase64(input.wavBase64.trim());
 }
 
-/** Decode and bound a saved read-aloud recording exactly like an assess-pronunciation clip. */
-export function readRecording(answer: unknown): Uint8Array {
+/**
+ * The bytes of a saved recording: a `clip:` reference into the data directory, or the inline base64
+ * that older drafts and chats hold, bounded exactly like an assess-pronunciation clip.
+ */
+export function readRecording(answer: unknown, dataDirectory?: string): Uint8Array {
   if (!isRecord(answer) || typeof answer.recording !== "string") throw new Error("Expected a recorded WAV clip.");
-  return decodeWavBase64(answer.recording.trim());
+  const recording = answer.recording.trim();
+  // Base64 has no colon, so anything with one is meant as a reference and is validated as one.
+  if (dataDirectory !== undefined && recording.includes(":")) return readClip(dataDirectory, recording);
+  return decodeWavBase64(recording);
 }
 
 const SENTENCE_TOO_LONG = "Recording is too long (30 seconds at most).";

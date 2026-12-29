@@ -1,5 +1,5 @@
 import type { PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginQuestionEditorProps } from "learnharness-plugin-api";
-import { mountRecordingEditor, recordingOfValue } from "./recording-editor.ts";
+import { clipSaver, mountRecordingEditor, recordingOfValue } from "./recording-editor.ts";
 
 /** The recording a controlled answer state carries, when it is ready. */
 function recordingOf(answer: PluginQuestionAnswerState): string | undefined {
@@ -7,10 +7,15 @@ function recordingOf(answer: PluginQuestionAnswerState): string | undefined {
 }
 
 /** The read-aloud answer editor: the shared recorder wired to the question answer state. */
-export function mountReadAloudEditor(container: HTMLElement, props: PluginQuestionEditorProps): PluginQuestionEditorHandle {
+export function mountReadAloudEditor(
+  container: HTMLElement,
+  props: PluginQuestionEditorProps,
+  call: (operation: string, input?: unknown) => Promise<unknown>,
+): PluginQuestionEditorHandle {
   const handle = mountRecordingEditor(container, {
     recording: recordingOf(props.answer),
     active: props.active,
+    save: clipSaver(call),
     onChange(recording) {
       props.onChange(recording !== undefined ? { status: "ready", value: { recording } } : { status: "empty" });
     },
