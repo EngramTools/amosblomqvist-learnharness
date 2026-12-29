@@ -469,7 +469,9 @@ The bundled packages and their licences are listed under
 
 The plugin registers a `read-aloud` question type (tool `read_aloud`). The teacher poses
 a word, phrase or sentence plus the target language; the learner records themselves
-reading it and sees one row per word. Expected pronunciations come from the
+reading it and sees one row per word. The question card has a **Play reference** button,
+and a Mandarin drill also shows its pinyin and a short meaning from the bundled dictionaries,
+there and in the *Drill this* window. Expected pronunciations come from the
 [bundled dictionaries](#data-and-licence-attributions) only — CMUdict (Arpabet mapped to
 IPA) for en-US, and for zh-CN pinyin-pro with the HSK word list's readings applied over it
 for words the list holds (the HSK correction applies to zh-CN only) — never from a model. A word missing from CMUdict

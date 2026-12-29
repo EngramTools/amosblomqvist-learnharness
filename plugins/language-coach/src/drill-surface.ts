@@ -1,6 +1,6 @@
 import type { PluginUi, PluginWidgetHandle } from "learnharness-plugin-api";
 import type { CoachLocale } from "./judge-types.ts";
-import { createReferenceAudioPlayer } from "./reference-audio-player.ts";
+import { mountDrillHint, mountDrillReference } from "./drill-hint-view.ts";
 import { createRecordingFlow } from "./recording-flow.ts";
 import { assessmentLines, assessmentSummary } from "./assessment-details.ts";
 
@@ -35,13 +35,6 @@ export function openReadAloudDrillSurface(deps: OpenDrillDeps): PluginWidgetHand
       heading.className = "lh-coach-lesson-drill__text";
       heading.lang = deps.locale;
       heading.textContent = deps.text;
-      const play = document.createElement("button");
-      play.type = "button";
-      play.className = "lh-coach-button";
-      play.textContent = "Play reference";
-      const audioStatus = document.createElement("p");
-      audioStatus.className = "lh-coach-lesson-drill__status";
-      const audio = document.createElement("audio");
       const record = document.createElement("button");
       record.type = "button";
       record.className = "lh-coach-button";
@@ -55,7 +48,16 @@ export function openReadAloudDrillSurface(deps: OpenDrillDeps): PluginWidgetHand
       recordStatus.className = "lh-coach-lesson-drill__status";
       const details = document.createElement("ul");
       details.className = "lh-language-coach-settings__details";
-      root.append(heading, play, audioStatus, audio, record, stop, recordStatus, details);
+      root.append(heading);
+      const disposeHint = mountDrillHint(root, { call: deps.call, text: deps.text, locale: deps.locale, signal });
+      const disposeReference = mountDrillReference(root, {
+        call: deps.call,
+        text: deps.text,
+        locale: deps.locale,
+        isLive: linked,
+        onSettingsError: message => setRecordStatus(message, true),
+      });
+      root.append(record, stop, recordStatus, details);
       container.append(root);
 
       const setRecordStatus = (message: string, error = false) => {
@@ -73,15 +75,6 @@ export function openReadAloudDrillSurface(deps: OpenDrillDeps): PluginWidgetHand
       };
       const results = { show: showResult, clear: () => { details.textContent = ""; } };
 
-      const player = createReferenceAudioPlayer({
-        call: deps.call,
-        button: play,
-        status: audioStatus,
-        audio,
-        isLive: linked,
-        readInput: () => ({ text: deps.text, locale: deps.locale }),
-      });
-
       const flow = createRecordingFlow({
         call: deps.call,
         isLive: linked,
@@ -93,26 +86,13 @@ export function openReadAloudDrillSurface(deps: OpenDrillDeps): PluginWidgetHand
         recordWeakSounds: true,
       });
 
-      play.addEventListener("click", () => { void player.play(); });
       record.addEventListener("click", () => { void flow.start(); });
       stop.addEventListener("click", () => { void flow.stop(); });
 
-      void deps.call("get-settings").then(value => {
-        if (!linked()) return;
-        if (value && typeof value === "object") {
-          const record = value as Record<string, unknown>;
-          player.setAvailable({
-            configured: record.configured === true,
-            region: typeof record.region === "string" ? record.region : "",
-          });
-        }
-      }).catch(() => {
-        if (linked()) setRecordStatus("The saved settings could not be read.", true);
-      });
-
       signal.addEventListener("abort", () => {
         flow.dispose();
-        player.dispose();
+        disposeReference();
+        disposeHint();
         root.remove();
       }, { once: true });
     },
