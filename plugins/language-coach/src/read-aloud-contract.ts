@@ -12,7 +12,7 @@ export type ReadAloudPayload = {
 };
 
 export type ReadAloudAnswer = {
-  /** The recorded clip, 16 kHz mono PCM WAV, base64-encoded. */
+  /** A `clip:<hash>` reference to the saved WAV; older chats hold the base64 WAV itself. */
   recording: string;
 };
 
@@ -49,8 +49,11 @@ export type PitchOverlay =
   | { mode: "phrase"; learner: (number | null)[]; reference?: (number | null)[] }
   | { mode: "unavailable"; reason: string };
 
+/** Where a graded drill's curves are kept; older chats carry the curves inline. */
+export type StoredPitch = { mode: "stored"; ref: string };
+
 export type ReadAloudResult =
-  | { status: "ok"; version: number; words: WordScore[]; pitch?: PitchOverlay }
+  | { status: "ok"; version: number; words: WordScore[]; pitch?: PitchOverlay | StoredPitch }
   | { status: "unavailable"; reason: string };
 
 export const readAloudInstructions = [
@@ -87,7 +90,7 @@ export const definition = {
       recording: {
         type: "string",
         pattern: "\\S",
-        description: "The learner's recorded clip, base64-encoded 16 kHz mono PCM WAV.",
+        description: "A reference to the learner's saved recording (clip:<hash>), filled in by the recorder.",
       },
     },
     required: ["recording"],

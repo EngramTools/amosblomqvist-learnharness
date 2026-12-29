@@ -477,9 +477,15 @@ per-word pronunciation case, distinct from the judge's `unavailable` assessment 
 When the pronunciation assessment (the same provider call the
 recorded-clip flow uses) returns `unavailable`, the answer and recording are saved and
 the result shows the provider's reason — for example that Azure pronunciation assessment
-could not be reached or timed out — with no score. The base64 recording is part of the
-saved answer: it stays in the chat record and is sent to the configured LLM provider when
-the conversation continues, in addition to the speech provider that scores it.
+could not be reached or timed out — with no score.
+
+A recording is not part of the saved answer. The plugin stores it in its data directory
+(`clips/`, readable only by your user) and the answer holds a short `clip:<hash>` reference,
+so the audio goes to the speech provider that scores it and not to the LLM provider. Only the
+newest 64 recordings are kept: nothing plays a graded recording back, and submitting an older
+unsent draft asks you to record again. Mandarin pitch curves are stored the same way and are
+never pruned, because old chats draw them. Answers saved by earlier versions still contain the
+base64 recording, and those chats still send it to the LLM provider when they continue.
 
 ## Weak-sound review
 

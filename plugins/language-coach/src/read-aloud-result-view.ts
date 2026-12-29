@@ -1,6 +1,6 @@
 import type { PluginQuestionGradingOutcome } from "learnharness-plugin-api";
 import type { PhonemeScore, ReadAloudResult, WordScore } from "./read-aloud-contract.ts";
-import { mountPitchOverlay } from "./read-aloud-pitch-view.ts";
+import { mountResultPitch } from "./read-aloud-pitch-view.ts";
 import type { CoachLocale } from "./judge-types.ts";
 import { mountWordCard, type WordCardOptions } from "./word-card-view.ts";
 
@@ -147,6 +147,6 @@ export function mountReadAloudResult(container: HTMLElement, grading: PluginQues
   for (const word of result.words) mountWord(document, list, word, opener?.tap);
   words.append(list);
   root.append(words);
-  if (result.pitch) root.append(mountPitchOverlay(document, result.pitch));
+  if (result.pitch) root.append(mountResultPitch(document, result.pitch, cards?.call));
   return opener?.close ?? (() => {});
 }
