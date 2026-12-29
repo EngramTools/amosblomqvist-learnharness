@@ -28,6 +28,12 @@ for (const [word, sound, judged] of [["think", "θ", think(88, "s")], ["weather"
   });
 }
 
+test("a high-scoring θ heard as s is observed with its word as the example", () => {
+  const [observation] = weakObservations("en-US", gradeReadAloud("think", "en-US", think(88, "s")));
+  assert.equal(observation?.sound, "θ");
+  assert.equal(observation?.example, "think");
+});
+
 test("notation, allophone and reduction differences are not substitutions", () => {
   const same: [string, string][] = [
     ["θ", "θ"], ["i", "ˈiː"], ["ɡ", "g"], ["ɹ", "r"], ["ɚ", "ɝ"], ["ɚ", "ə"], ["ɑ", "ɑɹ"], ["t", "ɾ"], ["d", "ɾ"], ["t", "d"],
