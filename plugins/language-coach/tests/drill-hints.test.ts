@@ -7,6 +7,7 @@ import { parseHTML } from "linkedom";
 import type { PluginBackendContext } from "learnharness-plugin-api";
 import { activate } from "../src/backend.ts";
 import { mountDrillHint } from "../src/drill-hint-view.ts";
+import { openReadAloudDrillSurface } from "../src/drill-surface.ts";
 import { mountReadAloudQuestion } from "../src/read-aloud-question-view.ts";
 import { buildFixtureDist, tempFolder } from "./support/vocab-fixture.ts";
 
@@ -115,5 +116,30 @@ test("a failing hint leaves the question card with its text and a working Play r
   assert.ok(calls.includes("get-reference-audio"));
   assert.match(container.textContent ?? "", /Azure is down\./);
   dispose();
+  assert.equal(container.childElementCount, 0);
+});
+
+test("letters, digits and punctuation between the words never shift the pinyin", async () => {
+  const hints = await hintHandler();
+  const { words } = await hints({ text: "3马，用APP “茶” OK。王", locale: "zh-CN" }) as { words: { text: string; pinyin: string }[] };
+  assert.deepEqual(words.map(word => [word.text, word.pinyin]), [["马", "mǎ"], ["用", "yòng"], ["茶", "chá"], ["王", "wáng"]]);
+});
+
+test("the drill window shows the hint and Play reference under its text, and closing it removes both", async () => {
+  const container = page();
+  const surface = new AbortController();
+  openReadAloudDrillSurface({
+    ui: { openSurface(props: { content: (root: HTMLElement, signal: AbortSignal) => void }) { props.content(container, surface.signal); return { update() {}, dispose() {} }; } } as never,
+    signal: new AbortController().signal,
+    call: async operation => operation === "get-drill-hints"
+      ? { words: [{ text: "马", pinyin: "mǎ", meaning: "horse" }] }
+      : { configured: true, region: "westus" },
+    text: "马",
+    locale: "zh-CN",
+  });
+  await settle();
+  assert.deepEqual([...container.firstElementChild!.children].slice(0, 3).map(element => element.textContent), ["马", "mǎhorse", "Play reference"]);
+  assert.equal(container.querySelector("button")?.disabled, false);
+  surface.abort();
   assert.equal(container.childElementCount, 0);
 });
