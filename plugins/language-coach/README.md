@@ -369,6 +369,10 @@ least twice, and the scheduled mode. A passage that fails the check is never sho
 tool returns the offenders to the agent to rewrite, and only an accepted passage ends the
 run.
 
+Without a working level for the target language, the view first shows a level picker with the
+same bands as the **Working level** select. **Start** saves the chosen band (interests and word
+bank stay) and starts the passage; the level can be changed later in Language coach settings.
+
 The view shows "Writing a passage…" until the passage is ready, then runs the same flow
 as a teaching passage — read or listen, three questions, tapping and speaking. If the
 agent stops without an accepted passage, the view shows the error with a Retry button.

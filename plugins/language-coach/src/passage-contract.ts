@@ -1,5 +1,6 @@
 import type { PluginQuestionTypeDefinition } from "learnharness-plugin-api";
 import type { CoachLocale } from "./judge-types.ts";
+import type { LevelOption } from "./learner-store.ts";
 
 export const QUESTION_TYPE_ID = "graded-passage";
 export const RESULT_VERSION = 1;
@@ -133,3 +134,6 @@ export const definition = {
       "Pose a graded reading passage at the learner's level: payload.language, payload.text (120 to 200 words en-US, or 100 to 200 Han characters zh-CN), 3 to 5 payload.plannedWords used at least twice each, up to 4 payload.names, exactly three comprehension payload.questions with four options each, and payload.mode set to the nextPassageMode that learner_profile reports. The checker reports every problem to fix.",
   },
 } satisfies PluginQuestionTypeDefinition;
+
+/** The start-passage reply when the target language has no working level: the choices to offer instead of a passage. */
+export type NeedsLevel = { needsLevel: { locale: CoachLocale; levelOptions: LevelOption[] } };

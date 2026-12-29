@@ -4,7 +4,7 @@ import type { PluginQuestionGradingContext } from "learnharness-plugin-api";
 import { isRecord } from "../src/json-record.ts";
 import { LearnerStore } from "../src/learner-store.ts";
 import { LEARNER_DATA_NOTICE } from "../src/learner-profile-tools.ts";
-import { CHEAP_SLOT_MISSING, NO_ACCEPTED_PASSAGE, PASSAGE_NO_LEVEL } from "../src/passage-agent.ts";
+import { CHEAP_SLOT_MISSING, NO_ACCEPTED_PASSAGE } from "../src/passage-agent.ts";
 import type { PassageAnswer, PassagePayload, PassageQuestion } from "../src/passage-contract.ts";
 import { type FrontendFixture, type PassageAgentBackend, passageAgentBackend, withBackend, withFixture } from "./support/read-or-listen-fixture.ts";
 
@@ -84,12 +84,6 @@ test("start-passage registers one agent, creates one conversation and sends one 
   assert.equal(backend.agents.registrations.length, 1, "the same registered agent");
   assert.equal(backend.agents.creates.length, 2);
   assert.equal(backend.agents.sends.length, 2, "a new prompt for the new request");
-}));
-
-test("start-passage without a working level rejects with the placement message and registers nothing", () => withBackend(async backend => {
-  await assert.rejects(() => backend.call("start-passage", { requestId: "r1" }), new RegExp(PASSAGE_NO_LEVEL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-  assert.equal(backend.agents.registrations.length, 0);
-  assert.equal(backend.catalogCalls, 0, "the catalog is never read without a level");
 }));
 
 test("start-passage without a cheap slot rejects with the configure message", () => withBackend(async backend => {
