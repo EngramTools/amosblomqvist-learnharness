@@ -1,4 +1,4 @@
-import type { PitchOverlay } from "./read-aloud-contract.ts";
+import type { PitchOverlay, StoredPitch } from "./read-aloud-contract.ts";
 
 /** Small per-syllable pitch charts; geometry kept tiny so the card stays readable. */
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -122,4 +122,20 @@ export function mountPitchOverlay(document: Document, overlay: PitchOverlay): HT
   }
   section.append(charts);
   return section;
+}
+
+const PITCH_GONE: PitchOverlay = { mode: "unavailable", reason: "The pitch data could not be loaded." };
+
+/** A result's pitch section: inline curves draw at once, stored ones when `call` has fetched them. */
+export function mountResultPitch(
+  document: Document,
+  pitch: PitchOverlay | StoredPitch,
+  call?: (operation: string, input?: unknown) => Promise<unknown>,
+): HTMLElement {
+  if (pitch.mode !== "stored") return mountPitchOverlay(document, pitch);
+  const holder = document.createElement("div");
+  const draw = (overlay: PitchOverlay) => holder.replaceChildren(mountPitchOverlay(document, overlay));
+  if (!call) draw(PITCH_GONE);
+  else call("load-pitch", { ref: pitch.ref }).then(overlay => draw(overlay as PitchOverlay)).catch(() => draw(PITCH_GONE));
+  return holder;
 }

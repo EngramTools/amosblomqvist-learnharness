@@ -594,11 +594,11 @@ test("structural edge cases each name their problem", async () => {
   }
 });
 
-test("no working level rejects with the placement message", async () => {
+test("no working level asks the model to get the level from the learner", async () => {
   const backend = passageBackend();
   try {
     const input = payload({ text: enText(114, PLANNED_3), plannedWords: ["ferry", "harbor", "cargo"] });
-    assert.deepEqual(backend.passage.validateQuestion!(validateContext(input)), ["The learner has no working level yet. Pose placement_check first."]);
+    assert.deepEqual(backend.passage.validateQuestion!(validateContext(input)), ["The learner has no working level yet. Ask the learner for their level, and tell them to set it in Language coach settings or in Read or listen."]);
   } finally {
     backend.cleanup();
   }

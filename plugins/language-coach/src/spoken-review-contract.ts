@@ -74,7 +74,7 @@ export const spokenReviewProblemDefinition = {
       recording: {
         type: "string",
         pattern: "\\S",
-        description: "The learner's recorded clip, base64-encoded 16 kHz mono PCM WAV.",
+        description: "A reference to the learner's saved recording (clip:<hash>), filled in by the recorder.",
       },
     },
     required: ["recording"],

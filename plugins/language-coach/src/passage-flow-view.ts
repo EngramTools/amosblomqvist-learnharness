@@ -193,6 +193,7 @@ export function mountPassagePlay(container: HTMLElement, options: PassagePlayOpt
   root.className = "lh-coach-passage-play";
   const button = document.createElement("button");
   button.type = "button";
+  button.className = "lh-coach-button";
   button.textContent = "Play passage";
   const status = document.createElement("span");
   status.className = "lh-coach-passage-play__status";
