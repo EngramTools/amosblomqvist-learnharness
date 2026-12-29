@@ -193,6 +193,27 @@
   overflow-wrap: anywhere;
 }
 
+.lh-coach-read-aloud-question > .lh-coach-button {
+  align-self: flex-start;
+}
+
+.lh-coach-drill-hint {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.lh-coach-drill-hint__pinyin,
+.lh-coach-drill-hint__meaning {
+  margin: 0;
+  color: var(--muted-foreground, #8d8d8d);
+  overflow-wrap: anywhere;
+}
+
+.lh-coach-drill-hint__meaning {
+  font-size: 0.9rem;
+}
+
 .lh-coach-read-aloud__word-list {
   margin: 0;
   padding: 0;
@@ -712,4 +733,15 @@
 
 .lh-coach-speaking [hidden] {
   display: none !important;
+}
+
+/* The app's monospace font draws the third-tone vowels (ǎ, ǐ) like capital letters, so pinyin is set proportional. */
+.lh-coach-drill-hint__pinyin,
+.lh-coach-passage-reader__pinyin,
+.lh-coach-lesson__hint,
+.lh-coach-word-card__pronunciation,
+.lh-coach-read-aloud__sounds,
+.lh-coach-speaking__units,
+.lh-coach-pitch__chart figcaption {
+  font-family: ui-sans-serif, system-ui, sans-serif;
 }
