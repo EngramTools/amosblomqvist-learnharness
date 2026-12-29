@@ -65,7 +65,7 @@ afterEach(async () => {
 /** Browser globals the dictation engine reads; returns the undo. */
 function installBrowser(dom: ReturnType<typeof parseHTML>): () => void {
 	const stream = { getTracks: () => [{ stop: () => {} }] };
-	const settings = { settings: { version: 1, dictation: { language: "en" } } };
+	const settings = { settings: { version: 1, dictation: { language: "en" } }, dictationEngine: "deepgram" };
 	const globals = {
 		React, window: dom.window, document: dom.document, Node: dom.window.Node, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true,
 		navigator: { userAgent: "", platform: "", mediaDevices: { getUserMedia: async () => stream } },
@@ -155,9 +155,9 @@ test("an unmounted dock leaves no speech receiver behind for the main fallback",
 	assert.equal(fallbackRun.searchParams.has("filler_words"), false, "the fallback run is not opted in");
 });
 
-/** An audio message whose frame encodes `id` in two bytes (ids may exceed 255). */
-const audio = (id: number) => ({ type: "audio", buffer: new Uint8Array([id % 256, id >> 8]).buffer });
-const frameIds = (socket: Socket) => socket.sent.map(frame => { const [low, high] = new Uint8Array(frame as ArrayBuffer); return low! + high! * 256; });
+/** An audio message whose one PCM sample is `id`. */
+const audio = (id: number) => ({ type: "audio", buffer: new Int16Array([id]).buffer });
+const frameIds = (socket: Socket) => socket.sent.map(frame => (frame as Int16Array)[0]);
 
 test("audio captured before the socket opens queues at most 256 frames, oldest dropped, flushed in order", async () => {
 	const f = await fixture({ dock: false, rival: false });

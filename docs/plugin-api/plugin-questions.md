@@ -487,6 +487,7 @@ export interface PluginQuestionEditorHandle {
     appendTranscript?(text: string): void | Promise<void>;
     wantsDictatedWords?: boolean;
     appendDictatedSpeech?(speech: DictatedSpeech): void | Promise<void>;
+    getPreferredContentWidth?(): number | undefined | Promise<number | undefined>;
     dispose(): void;
 }
 ```
@@ -501,6 +502,7 @@ export interface PluginQuestionEditorHandle {
 - [appendTranscript](#pluginquestioneditorhandle-appendtranscript)
 - [wantsDictatedWords](#pluginquestioneditorhandle-wantsdictatedwords)
 - [appendDictatedSpeech](#pluginquestioneditorhandle-appenddictatedspeech)
+- [getPreferredContentWidth](#pluginquestioneditorhandle-getpreferredcontentwidth)
 - [dispose](#pluginquestioneditorhandle-dispose)
 
 ### PluginQuestionEditorHandle update
@@ -573,7 +575,9 @@ wantsDictatedWords?: boolean;
 Receives `{ text, words }` instead of a plain string when the editor
 opted in with `wantsDictatedWords`. `text` is the transcript
 `appendTranscript` would have received; `words` are every final's words
-in order. Same sync/async publication rules as `appendTranscript`.
+in order. Only Deepgram returns timings: with any other dictation engine
+`words` is empty and `language` is absent. Same sync/async publication
+rules as `appendTranscript`.
 
 ```ts
 appendDictatedSpeech?(speech: DictatedSpeech): void | Promise<void>;
@@ -584,6 +588,19 @@ appendDictatedSpeech?(speech: DictatedSpeech): void | Promise<void>;
 | `speech` | `DictatedSpeech` |
 
 **Returns:** `void \| Promise<void>`.
+
+### PluginQuestionEditorHandle getPreferredContentWidth
+
+Optional preferred content width in positive, finite CSS pixels. Include
+plugin chrome, not host padding/borders. Called at most once per live
+mounted editor when expanded, revealed and Adapt question layout is on.
+Use posed content, never the learner's draft. The host may clamp or ignore it.
+
+```ts
+getPreferredContentWidth?(): number | undefined | Promise<number | undefined>;
+```
+
+**Returns:** `number \| undefined \| Promise<number \| undefined>`.
 
 ### PluginQuestionEditorHandle dispose
 
@@ -884,6 +901,7 @@ export interface PluginQuestionRenderer<Q = JsonValue, A = JsonValue> {
     supportedContractVersions: number[];
     mountQuestion?(container: HTMLElement, context: PluginQuestionMountContext<Q>): void | PluginCleanup | Promise<void | PluginCleanup>;
     mountAnswerEditor(container: HTMLElement, context: PluginQuestionEditorProps<Q>): PluginQuestionEditorHandle | Promise<PluginQuestionEditorHandle>;
+    formatGradingBadge?(grading: Readonly<PluginQuestionGradingOutcome>): PluginBadgeProps | undefined;
     mountAnswered?(container: HTMLElement, context: PluginQuestionMountContext<Q> & {
         readonly answer: A;
         readonly grading?: PluginQuestionGradingOutcome;
@@ -893,7 +911,7 @@ export interface PluginQuestionRenderer<Q = JsonValue, A = JsonValue> {
 }
 ```
 
-**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginCleanup](plugins.md#plugincleanup), [PluginQuestionEditorHandle](plugin-questions.md#pluginquestioneditorhandle), [PluginQuestionEditorProps](plugin-questions.md#pluginquestioneditorprops), [PluginQuestionGradingOutcome](plugin-questions.md#pluginquestiongradingoutcome), [PluginQuestionMountContext](plugin-questions.md#pluginquestionmountcontext).
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginBadgeProps](plugin-ui.md#pluginbadgeprops), [PluginCleanup](plugins.md#plugincleanup), [PluginQuestionEditorHandle](plugin-questions.md#pluginquestioneditorhandle), [PluginQuestionEditorProps](plugin-questions.md#pluginquestioneditorprops), [PluginQuestionGradingOutcome](plugin-questions.md#pluginquestiongradingoutcome), [PluginQuestionMountContext](plugin-questions.md#pluginquestionmountcontext).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -901,6 +919,7 @@ export interface PluginQuestionRenderer<Q = JsonValue, A = JsonValue> {
 - [supportedContractVersions](#pluginquestionrenderer-supportedcontractversions)
 - [mountQuestion](#pluginquestionrenderer-mountquestion)
 - [mountAnswerEditor](#pluginquestionrenderer-mountanswereditor)
+- [formatGradingBadge](#pluginquestionrenderer-formatgradingbadge)
 - [mountAnswered](#pluginquestionrenderer-mountanswered)
 
 ### PluginQuestionRenderer id
@@ -940,6 +959,22 @@ mountAnswerEditor(container: HTMLElement, context: PluginQuestionEditorProps<Q>)
 | `context` | `PluginQuestionEditorProps<Q>` |
 
 **Returns:** `PluginQuestionEditorHandle \| Promise<PluginQuestionEditorHandle>`.
+
+### PluginQuestionRenderer formatGradingBadge
+
+Synchronous badge for saved grading, called with a detached, deeply frozen
+outcome before `mountAnswered` (if present). A valid descriptor replaces only
+the legacy `headerContainer`; returning undefined leaves that slot unchanged.
+
+```ts
+formatGradingBadge?(grading: Readonly<PluginQuestionGradingOutcome>): PluginBadgeProps | undefined;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `grading` | `Readonly<PluginQuestionGradingOutcome>` |
+
+**Returns:** `PluginBadgeProps \| undefined`.
 
 ### PluginQuestionRenderer mountAnswered
 
