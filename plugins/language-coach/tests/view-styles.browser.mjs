@@ -74,8 +74,10 @@ const server = http.createServer((request, response) => {
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
 
+let browser;
 try {
   await withBrowserPage(async page => {
+    browser = page.browser();
     await page.goto(origin, { waitUntil: "networkidle0" });
     const layout = await page.evaluate(() => {
       const read = selector => {
@@ -126,9 +128,9 @@ try {
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);
   console.error(message);
-  process.exit(1);
+  process.exitCode = 1;
 } finally {
   server.close();
+  // The shared headless helper stays resident and keeps the event loop alive, so quit it here.
+  await browser?.close();
 }
-// The shared headless browser helper keeps the event loop alive after the last page job.
-process.exit(0);
