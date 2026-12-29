@@ -64,5 +64,5 @@ test("browser screenshots show laid-out speaking and read-or-listen states", { s
   const payload = JSON.parse(line) as { skipped?: string; evidence?: string; scenes?: string[] };
   if (payload.skipped !== undefined) return;
   assert.ok(payload.evidence);
-  assert.equal(payload.scenes?.length, 6);
+  assert.equal(payload.scenes?.length, 8);
 });
