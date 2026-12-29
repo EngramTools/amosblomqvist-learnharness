@@ -23,6 +23,8 @@ export type SyllableScore = {
   pinyin: string;
   /** Absent when the provider did not score that syllable. */
   score?: number;
+  /** The parts the judge said to correct; absent when it named none. */
+  wrong?: ("initial" | "final" | "tone")[];
 };
 
 export type WordScore = {

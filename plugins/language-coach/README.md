@@ -506,12 +506,33 @@ Older chats still hold the base64 recording and send it to the LLM provider when
 ## Weak-sound review
 
 Every graded read-aloud drill, including a pronunciation lesson card's *Drill this*
-action, contributes each English phoneme or Mandarin syllable that scores below the
-weakness threshold of 60. When the same sound is weak in two graded drills (consecutive or
-not), the plugin creates one review item; a third weak drill does not duplicate it or move
-its due date. Only a graded spoken review moves the schedule; read-aloud drills never
-reschedule an existing item. The item keeps one example word from the drill as the
-spoken-review prompt.
+action, contributes its weak English phonemes or Mandarin syllables. A sound is weak when
+it scores below the weakness threshold of 60. It is also weak when the judge heard
+something else, even at 60 or higher.
+
+**English.** The best heard sound must differ from the expected one (θ heard as s). These
+differences are ignored (see `src/heard-sounds.ts`):
+
+- stress, length and other marks, alternative spellings of one symbol, and the r that
+  colours a vowel;
+- a reduced vowel (ə) in place of any vowel;
+- merged ɑ/ɔ, short spellings (e for eɪ or ɛ, o for oʊ or ɔ), and ɝ heard as ʌ or ɹ;
+- t, d and the flap ɾ for one another, and t heard as a glottal stop;
+- a word-final z or v heard devoiced as s or f;
+- a final i heard as ɪ, also before a final z or d;
+- r after θ heard as θ ("three"), and d after n heard as n ("and"), which fast speech blends;
+- the sound Azure itself expected, where the dictionary lists another reading (the verb "live").
+
+**Mandarin.** TonePerfect must mark an initial, final or tone `review` and name a
+different one as heard. Its less certain `uncertain` verdict does not count. Azure, the
+other speech service (see [credentials](#azure-and-toneperfect-credentials)), reports no
+such verdict for Mandarin, so only its scores apply.
+
+The result view labels these sounds in words. When the same sound is weak in two graded
+drills (consecutive or not), the plugin creates one review item; a third weak drill does
+not duplicate it or move its due date. Only a graded spoken review moves the schedule;
+read-aloud drills never reschedule an existing item. The item keeps one example word from
+the drill as the spoken-review prompt.
 
 Items are scheduled with FSRS-6 through [ts-fsrs](https://github.com/open-spaced-repetition/ts-fsrs)
 5.2.3 (MIT) in `src/review-schedule.ts`. The scheduler uses the package defaults: a
@@ -529,7 +550,9 @@ the item's text. The learner records the example word; the plugin grades it with
 pronunciation judge as a read-aloud drill. The lowest score reported for that target sound
 in the result — across words, if it occurs more than once — maps to an FSRS rating: below
 60 is Again, 60–84 is Good, and 85 or more is Easy. Only those three ratings apply; a
-spoken review never sends Hard. The resulting next due date is saved on the item.
+spoken review never sends Hard. Under the heard-sound rule above, a substituted target
+rates Again at any score. The score shown is unchanged. The resulting next due date is
+saved on the item.
 
 ## Word review
 

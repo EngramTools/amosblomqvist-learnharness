@@ -1,3 +1,4 @@
+import { isSubstitution, wrongParts } from "./heard-sounds.ts";
 import type { AssessmentResult, CoachLocale, PhonemeAssessment, SyllableAssessment, WordAssessment } from "./judge-types.ts";
 import { expectedPronunciation, type ExpectedPronunciation } from "./pronunciation.ts";
 import { RESULT_VERSION, type ReadAloudResult, type SyllableScore, type WordScore } from "./read-aloud-contract.ts";
@@ -145,7 +146,9 @@ function scoredSyllable(syllable: SyllableAssessment, index: number, pinyin: str
     syllable: bound?.syllable ?? String(index + 1),
     pinyin: bound?.pinyin ?? pinyin,
   };
-  return syllable.score === undefined ? entry : { ...entry, score: syllable.score };
+  if (syllable.score === undefined) return entry;
+  const wrong = wrongParts(syllable);
+  return wrong.length === 0 ? { ...entry, score: syllable.score } : { ...entry, score: syllable.score, wrong };
 }
 
 /** Score a token the dictionary gives pinyin for: per-syllable detail, or the run the judge aligned to it. */
@@ -179,8 +182,10 @@ function scorePhonemeWord(word: string, judged: WordAssessment | undefined, expe
   return {
     ...withScore(word, judged?.score),
     phonemes: judgedPhonemes.map((sound, index) => {
-      const heard = sound.heard[0];
       // What was heard comes only from the judge; with none reported it is omitted, never the expected sound.
+      // The judge's reference can be another valid reading than the dictionary's (the verb "live"): a
+      // speaker who said the judge's reference made no mistake, so that is not reported as heard.
+      const heard = isSubstitution(expected.ipa[index]!, sound.phoneme) && sound.heard[0] === sound.phoneme ? undefined : sound.heard[0];
       return heard === undefined
         ? { phoneme: expected.ipa[index]!, score: sound.score }
         : { phoneme: expected.ipa[index]!, score: sound.score, heard };
