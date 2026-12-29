@@ -14,9 +14,14 @@ function toneless(marked: string): string {
   return marked.normalize("NFD").replace(/[\u0300\u0301\u0304\u030c]/g, "").normalize("NFC");
 }
 
+/** The judge heard this syllable, whatever its tone, on its own or with an erhua 儿 fused on (`huir` for 会). */
+function sameSyllable(expected: Sound, heard: Sound): boolean {
+  return heard.base === expected.base || heard.base === `${expected.base}r`;
+}
+
 function pairCost(expected: Sound, heard: Sound): number {
-  if (expected.base !== heard.base) return SUBSTITUTION;
-  return expected.marked === heard.marked ? 0 : OTHER_TONE;
+  if (!sameSyllable(expected, heard)) return SUBSTITUTION;
+  return heard.marked === expected.marked || heard.marked === `${expected.marked}r` ? 0 : OTHER_TONE;
 }
 
 /** `table[i][j]` is the cheapest alignment of `expected` from `i` with `heard` from `j`. */
@@ -37,9 +42,9 @@ function suffixCosts(expected: Sound[], heard: Sound[]): number[][] {
 
 /**
  * Pair a judge's syllables with the dictionary's when their counts differ (erhua, a skipped character):
- * one slot per expected syllable, empty where the judge has no partner for it; extra judged syllables
- * are dropped. Gives nothing unless every judged syllable names itself and at least half of the expected
- * ones find their own base, since anything less would hand scores to the wrong characters.
+ * one slot per expected syllable, empty where the judge has no matching one; any other judged syllable
+ * is dropped. Gives nothing unless every judged syllable names itself and at least half of the expected
+ * ones match, since anything less would hand scores to the wrong characters.
  */
 export function alignSyllables(expected: string[], judged: SyllableAssessment[]): (SyllableAssessment | undefined)[] | undefined {
   const ids = judged.map(syllable => syllable.syllable.trim());
@@ -52,10 +57,13 @@ export function alignSyllables(expected: string[], judged: SyllableAssessment[])
   let i = 0;
   let j = 0;
   while (i < wanted.length && j < heard.length) {
-    // Ties pair first, so a fused erhua syllable scores its character rather than the 儿 after it.
     if (table[i]![j] === table[i + 1]![j + 1]! + pairCost(wanted[i]!, heard[j]!)) {
-      if (wanted[i]!.base === heard[j]!.base) matched++;
-      slots[i++] = judged[j++];
+      if (sameSyllable(wanted[i]!, heard[j]!)) {
+        matched++;
+        slots[i] = judged[j];
+      }
+      i++;
+      j++;
     } else if (table[i]![j] === table[i + 1]![j]! + GAP) i++;
     else j++;
   }

@@ -137,18 +137,6 @@ function meanScoredSyllables(syllables: SyllableRun): number | undefined {
   return scores.length === 0 ? undefined : scores.reduce((sum, score) => sum + score, 0) / scores.length;
 }
 
-/**
- * A one-token drill whose unnamed syllables differ in count from the dictionary's cannot say which
- * character each belongs to, but all of them are this token's, so their mean is its score.
- * Partial coverage is intended: the mean covers the syllables the judge returned and leaves the
- * characters it did not return out rather than counting them as zero.
- */
-function unpairedScore(expected: ExpectedPronunciation[], flat: SyllableAssessment[]): number | undefined {
-  const only = expected.length === 1 ? expected[0] : undefined;
-  if (only?.kind !== "syllables" || only.pinyin.length === flat.length) return undefined;
-  return flat.every(syllable => isToneSyllable(syllable.syllable)) ? undefined : meanScoredSyllables(flat);
-}
-
 /** One graded syllable for the card: the judge's own label and score, or none when it did not score it. */
 function scoredSyllable(syllable: SyllableAssessment, index: number, pinyin: string): SyllableScore {
   // A judge that names the tone of every syllable (Azure's SAPI ids) is bound as it recorded it.
@@ -161,15 +149,15 @@ function scoredSyllable(syllable: SyllableAssessment, index: number, pinyin: str
 }
 
 /** Score a token the dictionary gives pinyin for: per-syllable detail, or the run the judge aligned to it. */
-function scoreSyllableWord(word: string, judged: WordAssessment | undefined, run: SyllableRun | undefined, unpaired: number | undefined, expected: ExpectedPronunciation & { kind: "syllables" }): WordScore {
+function scoreSyllableWord(word: string, judged: WordAssessment | undefined, run: SyllableRun | undefined, expected: ExpectedPronunciation & { kind: "syllables" }): WordScore {
   const own = judgedSyllablesOf(judged);
   // The judged word's own syllables when they number as expected, else the run paired to this token.
   const judgedSyllables = own.length === expected.pinyin.length ? own : run;
   if (!judgedSyllables) {
-    const score = judged?.score ?? unpaired;
-    // There is a score but the syllables cannot be paired with the dictionary's (none, or too unlike
-    // them to align): say so, for a word of any length.
-    return score !== undefined ? { ...withScore(word, score), noSyllableDetail: true } : { word };
+    const scored = withScore(word, judged?.score);
+    // The judge scored the word but its syllables cannot be paired with the dictionary's (none, or too
+    // unlike them to align): say so, for a word of any length.
+    return judged?.score !== undefined ? { ...scored, noSyllableDetail: true } : scored;
   }
   // A per-character provider gives no word score; the word's score is then the mean of its scored characters'.
   const score = judged?.score ?? meanScoredSyllables(judgedSyllables);
@@ -201,7 +189,7 @@ function scorePhonemeWord(word: string, judged: WordAssessment | undefined, expe
 }
 
 /** Score one expected word against the judge's word entry and syllable run, when they aligned to it. */
-function scoreWord(word: string, locale: CoachLocale, judged: WordAssessment | undefined, run: SyllableRun | undefined, unpaired: number | undefined): WordScore {
+function scoreWord(word: string, locale: CoachLocale, judged: WordAssessment | undefined, run: SyllableRun | undefined): WordScore {
   if (judged?.omitted) return { word, omitted: true };
   const expected = expectedPronunciation(word, locale);
   if (expected.kind === "missing") {
@@ -209,7 +197,7 @@ function scoreWord(word: string, locale: CoachLocale, judged: WordAssessment | u
       ? { ...withScore(judged.word, judged.score), noDictionaryPronunciation: true }
       : { word, noDictionaryPronunciation: true };
   }
-  if (expected.kind === "syllables") return scoreSyllableWord(word, judged, run, unpaired, expected);
+  if (expected.kind === "syllables") return scoreSyllableWord(word, judged, run, expected);
   return scorePhonemeWord(word, judged, expected);
 }
 
@@ -224,13 +212,11 @@ export function gradeReadAloud(text: string, locale: CoachLocale, judge: Assessm
   const aligned = positional.every(slot => slot === undefined)
     ? alignJudgeWords(words, judge.words, locale)
     : positional;
-  const flat = locale === "zh-CN" ? judge.syllables ?? [] : [];
-  const runs = sliceSyllables(expected, flat);
-  const unpaired = unpairedScore(expected, flat);
+  const runs = sliceSyllables(expected, locale === "zh-CN" ? judge.syllables ?? [] : []);
   return {
     status: "ok",
     version: RESULT_VERSION,
-    words: words.map((word, index) => scoreWord(word, locale, aligned[index], runs[index], unpaired)),
+    words: words.map((word, index) => scoreWord(word, locale, aligned[index], runs[index])),
   };
 }
 

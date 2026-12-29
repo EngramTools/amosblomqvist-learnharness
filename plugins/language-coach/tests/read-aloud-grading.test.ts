@@ -388,14 +388,10 @@ test("TonePerfect's per-character words grade a drill written as separate charac
   ]);
 });
 
-test("a Mandarin drill the per-character judge result partially covers gets its returned syllables' mean and no detail", async () => {
+test("a Mandarin drill the per-character judge result does not cover gets no wrong word score", async () => {
   const result = await tonePerfectGrade()(gradingContext({ text: "你好吗", language: "zh-CN" }, recordingBase64()));
   const word = result.status === "ok" ? result.words[0] : undefined;
-  // Unnamed syllables cannot be paired with three characters: the mean of the two returned
-  // syllables (你, 好) is the word's score, with no syllable detail.
-  assert.equal(word?.syllables, undefined);
-  assert.equal(word?.noSyllableDetail, true);
-  assert.equal(word?.score, (65.6 + 83) / 2);
+  assert.deepEqual(word, { word: "你好吗" });
 });
 
 test("TonePerfect's partial 你 好 result saves no weak sound for the unscored 好", async () => {
@@ -630,7 +626,7 @@ test("a recorded zh-CN word with ü syllables renders lüè on the answered card
   assert.match(container.textContent ?? "", /lüè 87/);
 });
 
-test("an erhua word whose Azure syllable count differs from the dictionary's says no syllable detail", async () => {
+test("a lone erhua word shows the fused syllable on its character and leaves 儿 unscored", async () => {
   const phoneme = (label: string, score: number) => ({ Phoneme: label, AccuracyScore: score });
   // The docs' `hui r 4` for 一会儿: Azure gives two syllables where pinyin-pro expects three.
   const body = {
@@ -643,12 +639,8 @@ test("an erhua word whose Azure syllable count differs from the dictionary's say
   const result = await backendGrade(respondWith(body), {})(gradingContext({ text: "一会儿", language: "zh-CN" }, recordingBase64()));
   const word = result.status === "ok" ? result.words[0] : undefined;
   assert.equal(word?.score, 85);
-  assert.equal(word?.syllables, undefined);
-  assert.equal(word?.noSyllableDetail, true);
-  const { document } = parseHTML("<!doctype html><html><body></body></html>");
-  const container = document.createElement("div");
-  mountReadAloudResult(container as unknown as HTMLElement, { result: result as never });
-  assert.match(container.textContent ?? "", /no syllable detail/);
+  assert.equal(word?.noSyllableDetail, undefined);
+  assert.deepEqual(word?.syllables?.map(syllable => [syllable.pinyin, syllable.score]), [["yī", 90], ["huìr", 80], ["er", undefined]]);
 });
 
 test("a SAPI label needs a base before its tone: a bare tone digit is no syllable", () => {
@@ -703,6 +695,12 @@ test("a fused erhua syllable scores its character and leaves 儿 unscored", () =
   ]);
 });
 
+test("a judged syllable that matches no character leaves the character beside it unscored", () => {
+  assert.deepEqual(syllableScores("我们明天去", syllableJudge(["wo3", "men5", "shi4", "qu4"], [10, 20, 30, 40])), [
+    [10, 20, null, null, 40],
+  ]);
+});
+
 test("an extra judged syllable is dropped without shifting scores", () => {
   assert.deepEqual(syllableScores("我很好", syllableJudge(["wo3", "a5", "hen3", "hao3"], [10, 20, 30, 40])), [[10, 30, 40]]);
 });
@@ -727,7 +725,7 @@ test("judged syllables unrelated to the text give no syllable detail", () => {
   assert.deepEqual(syllableScores("我很好", syllableJudge(["ta1", "shi4"], [10, 20])), [undefined]);
 });
 
-test("unnamed syllables with a count mismatch give a one-token drill their mean and no detail", () => {
+test("unnamed syllables with a count mismatch give a drill no score", () => {
   const judged: AssessmentResult = {
     status: "ok",
     words: [],
@@ -735,5 +733,5 @@ test("unnamed syllables with a count mismatch give a one-token drill their mean 
     scores: { accuracy: 75 },
   };
   const result = gradeReadAloud("我很好", "zh-CN", judged);
-  assert.deepEqual(result.status === "ok" ? result.words : [], [{ word: "我很好", score: 75, noSyllableDetail: true }]);
+  assert.deepEqual(result.status === "ok" ? result.words : [], [{ word: "我很好" }]);
 });
