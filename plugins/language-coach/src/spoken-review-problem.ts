@@ -1,3 +1,4 @@
+import { Rating } from "ts-fsrs";
 import type { PluginProblemProcessingContext, PluginProblemTypeDefinition, PluginProblemValidationContext } from "learnharness-plugin-api";
 import { readRecording } from "./audio-input.ts";
 import type { PronunciationJudge } from "./judge-types.ts";
@@ -10,7 +11,7 @@ import {
   type SpokenReviewObservation,
   type SpokenReviewPayload,
 } from "./spoken-review-contract.ts";
-import { scoreForReview } from "./weak-sounds.ts";
+import { heardWrong, scoreForReview } from "./weak-sounds.ts";
 
 export type SpokenReviewProblemDeps = {
   store: ReviewStore;
@@ -52,7 +53,7 @@ async function processSpokenReview(
   if (!isReviewDue(current.schedule, deps.now())) {
     return { result, review: { itemId: current.id, score, rating: null, due: current.schedule.due } };
   }
-  const rating = ratingForScore(score);
+  const rating = heardWrong(result, payload.kind, payload.sound) ? Rating.Again : ratingForScore(score);
   const updated = deps.store.rate(current, rating, deps.now());
   return {
     result,
