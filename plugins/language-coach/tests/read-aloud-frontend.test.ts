@@ -455,3 +455,19 @@ test("the drill text is set as text, never parsed as markup", () => {
   controller.abort();
   f.cleanup();
 });
+
+test("a sound heard as another is marked in words and as low, even at a high score", () => {
+  const f = fixture();
+  const container = f.document.createElement("div");
+  f.document.body.append(container);
+  const phonemes = [{ phoneme: "θ", score: 88, heard: "s" }, { phoneme: "ɪ", score: 97, heard: "ɪ" }];
+  f.renderer.mountAnswered!(container, {
+    ...mountContext(new AbortController().signal, { text: "think", language: "en-US" }),
+    answer: { recording: "Zml4dHVyZQ==" },
+    grading: { result: { ...GRADED_THINK, words: [{ word: "think", score: 97, phonemes }] } as unknown as JsonValue },
+  });
+  const sounds = container.querySelector(".lh-coach-read-aloud__sounds");
+  assert.match(sounds?.textContent ?? "", /θ 88 \(heard s\) wrong sound · ɪ 97$/);
+  assert.equal(sounds?.getAttribute("data-low"), "true");
+  f.cleanup();
+});

@@ -1,3 +1,4 @@
+import { wrongParts } from "./heard-sounds.ts";
 import type { AssessmentResult, CoachLocale, PhonemeAssessment, SyllableAssessment, WordAssessment } from "./judge-types.ts";
 import { expectedPronunciation, type ExpectedPronunciation } from "./pronunciation.ts";
 import { RESULT_VERSION, type ReadAloudResult, type SyllableScore, type WordScore } from "./read-aloud-contract.ts";
@@ -140,7 +141,9 @@ function scoredSyllable(syllable: SyllableAssessment, index: number, pinyin: str
     syllable: bound?.syllable ?? String(index + 1),
     pinyin: bound?.pinyin ?? pinyin,
   };
-  return syllable.score === undefined ? entry : { ...entry, score: syllable.score };
+  if (syllable.score === undefined) return entry;
+  const wrong = wrongParts(syllable);
+  return wrong.length === 0 ? { ...entry, score: syllable.score } : { ...entry, score: syllable.score, wrong };
 }
 
 /** Score a token the dictionary gives pinyin for: per-syllable detail, or the run the judge aligned to it. */
