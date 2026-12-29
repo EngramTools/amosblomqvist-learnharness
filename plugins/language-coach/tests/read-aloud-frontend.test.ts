@@ -156,6 +156,8 @@ function editorFixture(answer: PluginQuestionAnswerState, active = true) {
   document.body.append(container);
   const changes: EditorChanges = [];
   const controller = new AbortController();
+  /** The WAVs handed to save-clip, in order; the editor publishes `clip:<index>`. */
+  const saved: string[] = [];
   const handle = mountReadAloudEditor(container, {
     input: { question: "Read this aloud.", type: "check", nodeId: "node-1", payload: { text: "think", language: "en-US" } },
     chatId: "chat-1",
@@ -166,8 +168,8 @@ function editorFixture(answer: PluginQuestionAnswerState, active = true) {
     active,
     answer,
     onChange: (state: PluginQuestionAnswerState) => changes.push(state as { status: string }),
-  } as unknown as PluginQuestionEditorProps);
-  return { document, container, handle, changes, controller, button: container.querySelector("button")! };
+  } as unknown as PluginQuestionEditorProps, async (_operation, input) => ({ ref: `clip:${saved.push((input as { wavBase64: string }).wavBase64) - 1}` }));
+  return { document, container, handle, changes, controller, saved, button: container.querySelector("button")! };
 }
 
 test("the editor adopts a retained recording and publishes it ready on mount", () => {
@@ -317,8 +319,8 @@ test("record, speak, stop: the clip has samples and is published ready", async (
     await settle();
     const last = f.changes.at(-1);
     assert.equal(last?.status, "ready");
-    const recording = (last?.value as { recording: string }).recording;
-    assert.equal(wavSamples(recording), 800, "the clip holds the captured samples");
+    assert.equal((last?.value as { recording: string }).recording, "clip:0", "only the reference is published");
+    assert.equal(wavSamples(f.saved[0]!), 800, "the clip holds the captured samples");
     assert.equal(capture.trackStops() > 0, true, "the microphone is released");
     assert.equal(capture.contexts[0]?.closed, true);
     assert.equal(buttonLabelled(f.container, "Record again").disabled, false);
@@ -343,7 +345,7 @@ test("the 30 second limit finishes the clip without pressing Stop", async () => 
     await settle();
     const last = f.changes.at(-1);
     assert.equal(last?.status, "ready");
-    assert.equal(wavSamples((last?.value as { recording: string }).recording), 400);
+    assert.equal(wavSamples(f.saved[0]!), 400);
     f.controller.abort();
     f.handle.dispose();
   } finally {

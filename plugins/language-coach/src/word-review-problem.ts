@@ -297,7 +297,7 @@ function processMeaning(payload: WordReviewPayload, context: PluginProblemProces
 }
 
 async function processSayWord(payload: WordReviewPayload, context: PluginProblemProcessingContext<unknown, unknown>, deps: WordReviewProblemDeps): Promise<WordReviewObservation> {
-  const judged = await deps.judge(payload.language).assess(readRecording(context.submission), payload.headword, payload.language, context.signal);
+  const judged = await deps.judge(payload.language).assess(readRecording(context.submission, deps.dataDirectory), payload.headword, payload.language, context.signal);
   const result = gradeReadAloud(payload.headword, payload.language, judged);
   if (result.status !== "ok") return { result, review: { word: payload.headword, rating: null, due: null } };
   return rateAndObserve(attemptOf(payload, context), { rating: ratingForSayWord(result), result }, deps);

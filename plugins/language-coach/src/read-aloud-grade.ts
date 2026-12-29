@@ -3,6 +3,7 @@ import type { AssessmentResult, CoachLocale, PhonemeAssessment, SyllableAssessme
 import { expectedPronunciation, type ExpectedPronunciation } from "./pronunciation.ts";
 import { RESULT_VERSION, type ReadAloudResult, type SyllableScore, type WordScore } from "./read-aloud-contract.ts";
 import { isToneSyllable, toneMarkedPinyin } from "./sapi-syllable.ts";
+import { alignSyllables } from "./syllable-alignment.ts";
 
 /** Learner-visible tokens: split on whitespace, keeping the written form for display. */
 export function splitWords(text: string): string[] {
@@ -95,19 +96,23 @@ function alignBySpokenPosition(words: string[], expected: ExpectedPronunciation[
   });
 }
 
+/** One token's share of the judge's syllables; a hole is an expected syllable with no judged partner. */
+type SyllableRun = (SyllableAssessment | undefined)[];
+
 /**
- * The judge's flat syllable list cut into one run per drill token. It only lines up when the
- * judge scored exactly the syllables the drill expects; a count mismatch cannot be paired.
+ * The judge's flat syllable list cut into one run per drill token. Equal counts pair by position;
+ * otherwise only syllables that name themselves can be aligned to the dictionary's.
  */
-function sliceSyllables(expected: ExpectedPronunciation[], flat: SyllableAssessment[]): (SyllableAssessment[] | undefined)[] {
-  const counts = expected.map(entry => entry.kind === "syllables" ? entry.pinyin.length : 0);
-  const total = counts.reduce((sum, count) => sum + count, 0);
-  if (total === 0 || total !== flat.length) return expected.map(() => undefined);
+function sliceSyllables(expected: ExpectedPronunciation[], flat: SyllableAssessment[]): (SyllableRun | undefined)[] {
+  const pinyin = expected.flatMap(entry => entry.kind === "syllables" ? entry.pinyin : []);
+  const paired = pinyin.length === flat.length ? flat : alignSyllables(pinyin, flat);
+  if (pinyin.length === 0 || !paired) return expected.map(() => undefined);
   let offset = 0;
-  return counts.map(count => {
-    const run = flat.slice(offset, offset + count);
-    offset += count;
-    return count > 0 ? run : undefined;
+  return expected.map(entry => {
+    if (entry.kind !== "syllables") return undefined;
+    const run = paired.slice(offset, offset + entry.pinyin.length);
+    offset += entry.pinyin.length;
+    return run;
   });
 }
 
@@ -128,8 +133,8 @@ function toneSyllable(syllable: SyllableAssessment): { syllable: string; pinyin:
 }
 
 /** The mean of the syllable scores the judge actually gave; an unscored syllable is not a zero. */
-function meanScoredSyllables(syllables: SyllableAssessment[]): number | undefined {
-  const scores = syllables.flatMap(syllable => syllable.score === undefined ? [] : [syllable.score]);
+function meanScoredSyllables(syllables: SyllableRun): number | undefined {
+  const scores = syllables.flatMap(syllable => syllable?.score === undefined ? [] : [syllable.score]);
   return scores.length === 0 ? undefined : scores.reduce((sum, score) => sum + score, 0) / scores.length;
 }
 
@@ -147,21 +152,25 @@ function scoredSyllable(syllable: SyllableAssessment, index: number, pinyin: str
 }
 
 /** Score a token the dictionary gives pinyin for: per-syllable detail, or the run the judge aligned to it. */
-function scoreSyllableWord(word: string, judged: WordAssessment | undefined, run: SyllableAssessment[] | undefined, expected: ExpectedPronunciation & { kind: "syllables" }): WordScore {
+function scoreSyllableWord(word: string, judged: WordAssessment | undefined, run: SyllableRun | undefined, expected: ExpectedPronunciation & { kind: "syllables" }): WordScore {
   const own = judgedSyllablesOf(judged);
-  // Per-syllable detail only when the judge scored every syllable; a count mismatch cannot be paired.
+  // The judged word's own syllables when they number as expected, else the run paired to this token.
   const judgedSyllables = own.length === expected.pinyin.length ? own : run;
   if (!judgedSyllables) {
     const scored = withScore(word, judged?.score);
-    // The judge scored the word but its syllables cannot be paired with the dictionary's (none, or a
-    // different count, as with erhua): say so, for a word of any length.
+    // The judge scored the word but its syllables cannot be paired with the dictionary's (none, or too
+    // unlike them to align): say so, for a word of any length.
     return judged?.score !== undefined ? { ...scored, noSyllableDetail: true } : scored;
   }
   // A per-character provider gives no word score; the word's score is then the mean of its scored characters'.
   const score = judged?.score ?? meanScoredSyllables(judgedSyllables);
   return {
     ...withScore(word, score),
-    syllables: judgedSyllables.map((syllable, index) => scoredSyllable(syllable, index, expected.pinyin[index]!)),
+    // An unpaired syllable keeps its dictionary pinyin and no score.
+    syllables: expected.pinyin.map((pinyin, index) => {
+      const syllable = judgedSyllables[index];
+      return syllable ? scoredSyllable(syllable, index, pinyin) : { syllable: String(index + 1), pinyin };
+    }),
   };
 }
 
@@ -183,7 +192,7 @@ function scorePhonemeWord(word: string, judged: WordAssessment | undefined, expe
 }
 
 /** Score one expected word against the judge's word entry and syllable run, when they aligned to it. */
-function scoreWord(word: string, locale: CoachLocale, judged: WordAssessment | undefined, run: SyllableAssessment[] | undefined): WordScore {
+function scoreWord(word: string, locale: CoachLocale, judged: WordAssessment | undefined, run: SyllableRun | undefined): WordScore {
   if (judged?.omitted) return { word, omitted: true };
   const expected = expectedPronunciation(word, locale);
   if (expected.kind === "missing") {
@@ -206,9 +215,7 @@ export function gradeReadAloud(text: string, locale: CoachLocale, judge: Assessm
   const aligned = positional.every(slot => slot === undefined)
     ? alignJudgeWords(words, judge.words, locale)
     : positional;
-  const runs = locale === "zh-CN"
-    ? sliceSyllables(expected, judge.syllables ?? [])
-    : [];
+  const runs = sliceSyllables(expected, locale === "zh-CN" ? judge.syllables ?? [] : []);
   return {
     status: "ok",
     version: RESULT_VERSION,

@@ -15,6 +15,7 @@ import { heardWrong, scoreForReview } from "./weak-sounds.ts";
 
 export type SpokenReviewProblemDeps = {
   store: ReviewStore;
+  dataDirectory: string;
   judge: (language: SpokenReviewPayload["language"]) => PronunciationJudge;
   now: () => number;
 };
@@ -41,7 +42,7 @@ async function processSpokenReview(
   const item = deps.store.find(payload.language, payload.kind, payload.sound);
   if (!item) throw new Error("The spoken review is no longer stored.");
   if (payload.text !== item.example) throw new Error(TEXT_MISMATCH);
-  const judged = await deps.judge(payload.language).assess(readRecording(context.submission), payload.text, payload.language, context.signal);
+  const judged = await deps.judge(payload.language).assess(readRecording(context.submission, deps.dataDirectory), payload.text, payload.language, context.signal);
   const result = gradeReadAloud(payload.text, payload.language, judged);
   const score = scoreForReview(result, payload.kind, payload.sound);
   if (score === undefined) return unavailableObservation(item.id, result);
