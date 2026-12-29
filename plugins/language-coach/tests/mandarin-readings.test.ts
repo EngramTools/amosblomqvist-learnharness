@@ -66,6 +66,15 @@ test("a reading that does not spell the word's characters is ignored", () => {
   assert.deepEqual(drill("重要"), ["zhòng", "yào"]);
 });
 
+test("mixed-script and normalized tokens never get misaligned readings", () => {
+  for (const text of ["hello朋友", "朋友abc", "ＡＢ朋友", "朋友1"]) {
+    const expected = expectedPronunciation(text, "zh-CN");
+    const syllables = expected.kind === "syllables" ? expected.pinyin : [];
+    assert.ok(!syllables.includes("péng") || !syllables.includes("you") || syllables.indexOf("péng") + 1 === syllables.indexOf("you"), text);
+    assert.ok(syllables.every(syllable => syllable !== "you" || syllables[syllables.indexOf(syllable) - 1] === "péng"), text);
+  }
+});
+
 test("without a word list the readings are pinyin-pro's", () => {
   setMandarinReadings({ status: "unreadable" });
   assert.deepEqual(drill("朋友"), ["péng", "yǒu"]);

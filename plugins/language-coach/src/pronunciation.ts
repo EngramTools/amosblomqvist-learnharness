@@ -108,7 +108,9 @@ function alignedSyllables(text: string, characters: string[]): string[] {
 /** Puts the word list's reading over pinyin-pro's for each Han character that has one; counts never change. */
 function withWordReadings(text: string, characters: string[], syllables: string[], format: (reading: string) => string): string[] {
   const readings = mandarinReadings(text);
-  if (!readings.length) return syllables;
+  const hanCount = characters.filter(character => HAN_CHARACTER.test(character)).length;
+  // Mixed-script or transformed tokens can shift the syllables; skip rather than misapply readings.
+  if (!readings.length || syllables.length !== characters.length || readings.length !== hanCount) return syllables;
   let han = 0;
   return syllables.map((syllable, index) => {
     const reading = HAN_CHARACTER.test(characters[index] ?? "") ? readings[han++] : undefined;
