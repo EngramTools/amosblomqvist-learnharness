@@ -439,6 +439,8 @@ from bundled dictionary data:
   followed by its tone as a separate token, in Azure's zh-CN phone set (for example
   `ph="ni 3 hao 3"` for 你好). The neutral tone is written `5` and ü is written `v`
   (`nv 3` for 女, `lue 4` for 略).
+  Words of two or more characters take the bundled HSK word list's reading (朋友 `peng 2 you 5`),
+  except that 一 keeps its base tone `yi 1` and 不 keeps its base tone `bu 4`.
 
 **Azure SAPI separator.** The reference audio sends space-separated SAPI tokens (for
 example `ph="ni 3 hao 3"`). On 2026-11-29 a live Azure check with voice
@@ -469,12 +471,16 @@ The plugin registers a `read-aloud` question type (tool `read_aloud`). The teach
 a word, phrase or sentence plus the target language; the learner records themselves
 reading it and sees one row per word. Expected pronunciations come from the
 [bundled dictionaries](#data-and-licence-attributions) only — CMUdict (Arpabet mapped to
-IPA) for en-US, pinyin-pro for zh-CN — never from a model. A word missing from CMUdict
+IPA) for en-US, and for zh-CN pinyin-pro with the HSK word list's readings applied over it
+for words the list holds (the HSK correction applies to zh-CN only) — never from a model. A word missing from CMUdict
 (en-US) is reported as "no dictionary pronunciation" instead of being guessed; zh-CN
 syllables are counted from pinyin-pro, and when Azure labels every syllable with its tone
 (its SAPI ids) the row shows Azure's own label, which can differ from the dictionary (妈妈
 shows `mā mā` where pinyin-pro says `mā ma`). When Azure's syllable count differs from the
-dictionary's (for example 一会儿, erhua) the row says "no syllable detail". A zh-CN token
+dictionary's (erhua, a skipped character), Azure's syllables are matched to the dictionary's in
+order. A dictionary syllable without a match is shown unscored, and an Azure syllable without one
+is left out. If fewer than half of the dictionary's syllables match, the row says "no syllable
+detail". A zh-CN token
 with no letters at all (for example punctuation only) gets the same "no dictionary
 pronunciation" row. That is a
 per-word pronunciation case, distinct from the judge's `unavailable` assessment status.
