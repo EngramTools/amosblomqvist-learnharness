@@ -474,7 +474,10 @@ IPA) for en-US, pinyin-pro for zh-CN — never from a model. A word missing from
 syllables are counted from pinyin-pro, and when Azure labels every syllable with its tone
 (its SAPI ids) the row shows Azure's own label, which can differ from the dictionary (妈妈
 shows `mā mā` where pinyin-pro says `mā ma`). When Azure's syllable count differs from the
-dictionary's (for example 一会儿, erhua) the row says "no syllable detail". A zh-CN token
+dictionary's (erhua, a skipped character), Azure's syllables are matched to the dictionary's in
+order. A dictionary syllable without a match is shown unscored, and an Azure syllable without one
+is left out. If fewer than half of the dictionary's syllables match, the row says "no syllable
+detail". A zh-CN token
 with no letters at all (for example punctuation only) gets the same "no dictionary
 pronunciation" row. That is a
 per-word pronunciation case, distinct from the judge's `unavailable` assessment status.
