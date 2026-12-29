@@ -8,7 +8,7 @@ import type {
 import { isRecord } from "./json-record.ts";
 import { mountReadAloudResult } from "./read-aloud-result-view.ts";
 import { readReferenceAudio } from "./reference-audio-player.ts";
-import { mountRecordingEditor, recordingOfValue } from "./recording-editor.ts";
+import { clipSaver, mountRecordingEditor, recordingOfValue } from "./recording-editor.ts";
 import {
   PROBLEM_TYPE_ID,
   readWordReviewObservation,
@@ -56,7 +56,7 @@ function mountPlay(container: HTMLElement, payload: WordReviewPayload, call: Cal
   const document = container.ownerDocument;
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "lh-coach-word-review__play";
+  button.className = "lh-coach-word-review__play lh-coach-button";
   button.textContent = "Play";
   const status = document.createElement("span");
   status.className = "lh-coach-word-review__play-status";
@@ -104,7 +104,7 @@ function mountMeaningEditor(
   const buttons = options.map((gloss, index) => {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "lh-coach-word-review__option";
+    button.className = "lh-coach-word-review__option lh-coach-button";
     button.textContent = gloss;
     button.addEventListener("click", () => context.onChange({ status: "ready", value: { choice: index } }));
     return button;
@@ -132,7 +132,11 @@ function mountMeaningEditor(
   };
 }
 
-function mountSayEditor(container: HTMLElement, context: PluginProblemEditorProps<WordReviewPayload>, meaning: string | undefined): PluginProblemEditorHandle {
+function mountSayEditor(
+  container: HTMLElement,
+  context: PluginProblemEditorProps<WordReviewPayload>,
+  { meaning, call }: { meaning: string | undefined; call: Call },
+): PluginProblemEditorHandle {
   const document = container.ownerDocument;
   const prompt = document.createElement("p");
   prompt.className = "lh-coach-word-review__meaning";
@@ -141,6 +145,7 @@ function mountSayEditor(container: HTMLElement, context: PluginProblemEditorProp
   const handle = mountRecordingEditor(container, {
     recording: recordingOfSubmission(context.submission),
     active: context.active,
+    save: clipSaver(call),
     onChange(recording) {
       context.onChange(recording !== undefined ? { status: "ready", value: { recording } } : { status: "empty" });
     },
@@ -213,7 +218,7 @@ export function wordReviewRenderer(call: Call, playAudio?: PlayAudio) {
     supportedContractVersions: [1],
     async mountSubmissionEditor(container: HTMLElement, context: PluginProblemEditorProps<WordReviewPayload>) {
       const payload = context.input.payload;
-      if (payload.direction === "say-word") return mountSayEditor(container, context, await readMeaning(call, payload));
+      if (payload.direction === "say-word") return mountSayEditor(container, context, { meaning: await readMeaning(call, payload), call });
       return mountMeaningEditor(container, context, { options: await readOptions(call, payload), call, playAudio });
     },
     mountSubmitted,
