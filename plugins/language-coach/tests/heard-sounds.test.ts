@@ -48,6 +48,26 @@ test("notation, allophone and reduction differences are not substitutions", () =
   }
 });
 
+test("only r after th and d after n may be heard as the sound before", () => {
+  assert.equal(isSubstitution("d", "n", [], "n"), false, "and");
+  assert.equal(isSubstitution("ɹ", "θ", ["i"], "θ"), false, "three");
+  assert.equal(isSubstitution("d", "n", ["ɔ", "ɡ"]), true, "dog heard as nog");
+  assert.equal(isSubstitution("t", "s", [], "s"), true, "best without its t");
+  assert.equal(isSubstitution("d", "l", [], "l"), true, "cold without its d");
+});
+
+test("speech that matches the judge's own reference is right when the dictionary lists another reading", () => {
+  const live = (heard: string): AssessmentResult => ({
+    status: "ok",
+    words: [{ word: "live", score: 97, phonemes: [["l", "l"], ["ɪ", heard], ["v", "v"]].map(([phoneme, best]) => ({ phoneme: phoneme!, score: 97, heard: [best!] })) }],
+    scores: { accuracy: 97, fluency: 90, completeness: 100 },
+  });
+  const right = gradeReadAloud("live", "en-US", live("ɪ"));
+  assert.equal(right.status === "ok" && right.words[0]?.phonemes?.[1]?.phoneme, "aɪ");
+  assert.deepEqual(weakObservations("en-US", right), []);
+  assert.equal(weakObservations("en-US", gradeReadAloud("live", "en-US", live("æ"))).length, 1);
+});
+
 test("only a word-final z or v may be devoiced", () => {
   assert.equal(isSubstitution("z", "s"), false, "is");
   assert.equal(isSubstitution("v", "f"), false, "of");

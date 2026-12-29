@@ -54,7 +54,7 @@ function soundsOf(word: WordScore): SoundEvidence[] {
     kind: "phoneme" as const,
     sound: phoneme.phoneme,
     score: phoneme.score,
-    wrong: isSubstitution(phoneme.phoneme, phoneme.heard, expected.slice(index + 1)),
+    wrong: isSubstitution(phoneme.phoneme, phoneme.heard, expected.slice(index + 1), expected[index - 1]),
     example: exampleFor(word),
   }));
   // An unscored syllable is not evidence of anything: record nothing for it, never a zero.

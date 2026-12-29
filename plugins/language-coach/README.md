@@ -514,7 +514,9 @@ differences are ignored (see `src/heard-sounds.ts`):
 - merged ɑ/ɔ, short spellings (e for eɪ or ɛ, o for oʊ or ɔ), and ɝ heard as ʌ or ɹ;
 - t, d and the flap ɾ for one another, and t heard as a glottal stop;
 - a word-final z or v heard devoiced as s or f;
-- a final i heard as ɪ, also before a final z or d.
+- a final i heard as ɪ, also before a final z or d;
+- r after θ heard as θ ("three"), and d after n heard as n ("and"), which fast speech blends;
+- the sound Azure itself expected, where the dictionary lists another reading (the verb "live").
 
 **Mandarin.** TonePerfect must mark an initial, final or tone `review` and name a
 different one as heard. Its less certain `uncertain` verdict does not count. Azure, the

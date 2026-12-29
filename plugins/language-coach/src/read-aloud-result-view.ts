@@ -81,7 +81,7 @@ function mountWord(document: Document, list: HTMLElement, word: WordScore, tap?:
   const phonemes = word.phonemes ?? [];
   if (phonemes.length > 0) {
     const expected = phonemes.map(sound => sound.phoneme);
-    const wrong = phonemes.map((sound, index) => isSubstitution(sound.phoneme, sound.heard, expected.slice(index + 1)));
+    const wrong = phonemes.map((sound, index) => isSubstitution(sound.phoneme, sound.heard, expected.slice(index + 1), expected[index - 1]));
     const labels = phonemes.map((sound, index) => soundLabel(sound, wrong[index]!));
     item.append(soundsLine(document, labels.join(" · "), wrong.includes(true) || phonemes.some(sound => sound.score < 60)));
   }

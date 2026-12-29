@@ -17,19 +17,23 @@ const VARIANTS: Record<string, true> = {
   "t d": true, "t ɾ": true, "d ɾ": true, "t ʔ": true, "ɑ ɔ": true, "e eɪ": true, "e ɛ": true, "o oʊ": true, "o ɔ": true, "ɝ ʌ": true, "ɝ ɹ": true,
 };
 
+/** A sound (first) that Azure reports as the one before it (second) in correct speech: "three", "and". */
+const BLENDS: Record<string, true> = { "ɹ θ": true, "d n": true };
+
 /** Drop stress, length and other marks, and the r that colours a vowel. */
 function normalise(sound: string): string {
   const bare = sound.normalize("NFD").replace(/[\p{M}\p{Lm}ˈˌːˑ.\s]/gu, "").replace(/(?<=.)[ɹr]$/u, "");
   return SPELLINGS[bare] ?? bare;
 }
 
-/** Whether `heard` is a different sound from the expected one; `following` is the rest of the word. */
-export function isSubstitution(expected: string, heard: string | undefined, following: readonly string[] = []): boolean {
+/** Whether `heard` is a different sound from the expected one; `following` is the rest of the word, `previous` the sound before. */
+export function isSubstitution(expected: string, heard: string | undefined, following: readonly string[] = [], previous?: string): boolean {
   if (heard === undefined) return false;
   const want = normalise(expected);
   const got = normalise(heard);
   if (!want || !got || want === got) return false;
   if (`${want} ${got}` in VARIANTS || `${got} ${want}` in VARIANTS) return false;
+  if (previous !== undefined && normalise(previous) === got && `${want} ${got}` in BLENDS) return false;
   // A reduced vowel stands in for any vowel.
   if ((want === "ə" && got in VOWELS) || (got === "ə" && want in VOWELS)) return false;
   // Native speakers devoice a word-final z or v ("is", "of").
