@@ -9,6 +9,17 @@ export type LevelPickerOptions = NeedsLevel["needsLevel"] & {
 
 const INTRO = "Choose your level; you can change it later in Language coach settings.";
 const SAVE_FAILED = "The level could not be saved.";
+const PLACEHOLDER = "Choose your level";
+
+/** The unpickable first entry, so no level is ever saved without the learner choosing it. */
+function placeholderOption(document: Document): HTMLOptionElement {
+  const option = document.createElement("option");
+  option.value = "";
+  option.textContent = PLACEHOLDER;
+  option.disabled = true;
+  option.selected = true;
+  return option;
+}
 
 function buildPicker(document: Document, options: LevelPickerOptions) {
   const root = document.createElement("div");
@@ -20,11 +31,11 @@ function buildPicker(document: Document, options: LevelPickerOptions) {
   title.textContent = "Working level";
   const select = document.createElement("select");
   select.className = "lh-coach-select";
+  select.append(placeholderOption(document));
   for (const { level, label } of options.levelOptions) {
     const option = document.createElement("option");
     option.value = String(level);
     option.textContent = label;
-    if (select.options.length === 0) option.selected = true;
     select.append(option);
   }
   field.append(title, select);
@@ -32,11 +43,17 @@ function buildPicker(document: Document, options: LevelPickerOptions) {
   start.type = "button";
   start.className = "lh-coach-button lh-coach-button--primary";
   start.textContent = "Start";
+  start.disabled = true;
   const error = document.createElement("p");
   error.className = "lh-coach-read-or-listen__error";
   error.setAttribute("role", "alert");
   root.append(intro, field, start, error);
   return { root, select, start, error };
+}
+
+/** The selected option's value; empty while the placeholder is selected. */
+function chosenValue(select: HTMLSelectElement): string {
+  return Array.from(select.options).find(option => option.selected)?.value ?? "";
 }
 
 /** The first-run level choice: save the working level (interests and word bank stay), then report it. */
@@ -54,7 +71,7 @@ export function mountLevelPicker(container: HTMLElement, options: LevelPickerOpt
     if (start.disabled) return;
     setSaving(true);
     error.textContent = "";
-    const workingLevel = Number(Array.from(select.options).find(option => option.selected)?.value);
+    const workingLevel = Number(chosenValue(select));
     try {
       await options.call("save-learner-profile", { locale: options.locale, workingLevel });
       if (live) options.onSaved();
@@ -64,6 +81,7 @@ export function mountLevelPicker(container: HTMLElement, options: LevelPickerOpt
     }
   };
 
+  select.addEventListener("change", () => { start.disabled = !chosenValue(select); });
   start.addEventListener("click", () => void save());
 
   return () => {
