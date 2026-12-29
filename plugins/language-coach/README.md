@@ -479,13 +479,17 @@ recorded-clip flow uses) returns `unavailable`, the answer and recording are sav
 the result shows the provider's reason — for example that Azure pronunciation assessment
 could not be reached or timed out — with no score.
 
-A recording is not part of the saved answer. The plugin stores it in its data directory
-(`clips/`, readable only by your user) and the answer holds a short `clip:<hash>` reference,
-so the audio goes to the speech provider that scores it and not to the LLM provider. Only the
-newest 64 recordings are kept: nothing plays a graded recording back, and submitting an older
-unsent draft asks you to record again. Mandarin pitch curves are stored the same way and are
-never pruned, because old chats draw them. Answers saved by earlier versions still contain the
-base64 recording, and those chats still send it to the LLM provider when they continue.
+A recording is not part of the saved answer. The plugin stores it in its data directory, in
+`clips/`, readable only by your user. The answer holds a short `clip:<hash>` reference. The
+hash is the SHA-256 of the recording and names the stored file. The audio goes to the speech
+provider that scores it, not to the LLM provider.
+
+Nothing plays a graded recording back. Recordings are kept up to 200 MB in total, and the
+oldest are deleted first. If an unsent draft's recording has been deleted, you are asked to
+record again. Mandarin pitch curves are stored in the same folder. The newest 2,000 are kept.
+An old chat whose curves are gone says the pitch data is unavailable.
+
+Older chats still hold the base64 recording and send it to the LLM provider when they continue.
 
 ## Weak-sound review
 

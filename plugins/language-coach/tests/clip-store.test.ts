@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import { readRecording } from "../src/audio-input.ts";
-import { readClip, readPitch, RETAINED_CLIPS, saveClip, storePitch } from "../src/clip-store.ts";
+import { readClip, readPitch, saveClip, storePitch } from "../src/clip-store.ts";
 import type { ReadAloudResult } from "../src/read-aloud-contract.ts";
 import { clipSaver, mountRecordingEditor } from "../src/recording-editor.ts";
 import type { SpokenReviewObservation } from "../src/spoken-review-contract.ts";
@@ -87,17 +87,51 @@ test("malformed, traversing and unknown references are rejected", async () => {
   assert.throws(() => readPitch(directory, "pitch:../../settings"), /reference is not valid/);
 });
 
-test("only the newest clips are kept, and pitch curves are never pruned", () => {
+/** Date one stored file, so which is oldest does not depend on the file system's clock. */
+function age(directory: string, name: string, seconds: number): void {
+  fs.utimesSync(path.join(directory, "clips", name), seconds, seconds);
+}
+
+test("clips are pruned oldest first once they pass the size limit, never the one just saved", () => {
   const directory = tempDirectory();
-  const curves = { mode: "phrase" as const, learner: [1, null, 2] };
-  const stored = storePitch(directory, curves);
-  assert.ok(stored.mode === "stored");
-  const first = saveClip(directory, new Uint8Array([0]));
-  fs.utimesSync(path.join(directory, "clips", `${first.slice(5)}.wav`), 1, 1);
-  const rest = Array.from({ length: RETAINED_CLIPS }, (_, index) => saveClip(directory, new Uint8Array([1, index])));
+  const save = (byte: number, seconds: number) => {
+    const ref = saveClip(directory, new Uint8Array(10).fill(byte), 25);
+    age(directory, `${ref.slice("clip:".length)}.wav`, seconds);
+    return ref;
+  };
+  const first = save(1, 1);
+  const second = save(2, 2);
+  const third = save(3, 3);
   assert.throws(() => readClip(directory, first), /no longer stored/);
-  for (const ref of rest) assert.ok(readClip(directory, ref).length);
-  assert.deepEqual(readPitch(directory, stored.ref), curves);
+  assert.equal(readClip(directory, second).length, 10);
+  assert.equal(readClip(directory, third).length, 10);
+  const oversized = saveClip(directory, new Uint8Array(30), 25);
+  assert.equal(readClip(directory, oversized).length, 30);
+  assert.throws(() => readClip(directory, third), /no longer stored/);
+});
+
+test("only the newest pitch files are kept", () => {
+  const directory = tempDirectory();
+  const [first, second, third] = [1, 2, 3].map(value => {
+    const stored = storePitch(directory, { mode: "phrase", learner: [value] }, 2);
+    assert.ok(stored.mode === "stored");
+    age(directory, `${stored.ref.slice("pitch:".length)}.pitch.json`, value);
+    return stored.ref;
+  });
+  assert.equal(readPitch(directory, first!).mode, "unavailable");
+  assert.equal(readPitch(directory, second!).mode, "phrase");
+  assert.equal(readPitch(directory, third!).mode, "phrase");
+});
+
+test("a damaged pitch file reads as unavailable", () => {
+  const directory = tempDirectory();
+  const stored = storePitch(directory, { mode: "phrase", learner: [1] });
+  assert.ok(stored.mode === "stored");
+  const file = path.join(directory, "clips", `${stored.ref.slice("pitch:".length)}.pitch.json`);
+  for (const damaged of ["null", '{"mode":"syllables","syllables":[{"pinyin":"nǐ"}]}']) {
+    fs.writeFileSync(file, damaged);
+    assert.equal(readPitch(directory, stored.ref).mode, "unavailable", damaged);
+  }
 });
 
 test("stored pitch draws once loaded, and missing data says it is unavailable", async () => {
