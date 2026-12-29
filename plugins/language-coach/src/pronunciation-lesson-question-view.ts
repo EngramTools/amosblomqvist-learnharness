@@ -42,7 +42,7 @@ function pairRow(
     const play = document.createElement("button");
     play.type = "button";
     play.textContent = "Play";
-    play.className = "lh-coach-lesson__play";
+    play.className = "lh-coach-lesson__play lh-coach-button";
     const playStatus = document.createElement("p");
     playStatus.className = "lh-coach-lesson__play-status";
     const audio = document.createElement("audio");
@@ -58,7 +58,7 @@ function pairRow(
     const drill = document.createElement("button");
     drill.type = "button";
     drill.textContent = "Drill this";
-    drill.className = "lh-coach-lesson__drill";
+    drill.className = "lh-coach-lesson__drill lh-coach-button";
     drill.addEventListener("click", () => {
       openReadAloudDrillSurface({ ui, signal, call, text: word.text, locale });
     });
