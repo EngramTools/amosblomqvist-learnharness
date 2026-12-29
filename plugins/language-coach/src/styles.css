@@ -607,6 +607,11 @@
   gap: 0.5rem;
 }
 
+/* The chat card has no flex gap between Play passage and the offer; Read or listen already spaces them. */
+:not(.lh-coach-read-or-listen__result) > .lh-coach-passage-play + .lh-coach-speaking-offer {
+  margin-top: 0.5rem;
+}
+
 .lh-coach-speaking-offer__button {
   align-self: flex-start;
   font: inherit;
