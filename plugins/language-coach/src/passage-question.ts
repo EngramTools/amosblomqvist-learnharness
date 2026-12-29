@@ -29,7 +29,7 @@ export function scheduledPassageMode(store: LearnerStore, locale: CoachLocale, c
   return canListen ? nextPassageMode(store.passages(locale)) : "read-first";
 }
 
-const PASSAGE_NO_LEVEL = "The learner has no working level yet. Pose placement_check first.";
+const PASSAGE_NO_LEVEL = "The learner has no working level yet. Ask the learner for their level, and tell them to set it in Language coach settings or in Read or listen.";
 const WORD_DATA_UNAVAILABLE = "The word data is unavailable.";
 
 /** The declared names: a list of 0 to 4 non-blank strings (a blank name would match everywhere in the text). */

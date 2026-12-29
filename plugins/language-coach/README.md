@@ -369,6 +369,10 @@ least twice, and the scheduled mode. A passage that fails the check is never sho
 tool returns the offenders to the agent to rewrite, and only an accepted passage ends the
 run.
 
+Without a working level for the target language, the view first shows a level picker with the
+same bands as the **Working level** select. **Start** saves the chosen band (interests and word
+bank stay) and starts the passage; the level can be changed later in Language coach settings.
+
 The view shows "Writing a passage…" until the passage is ready, then runs the same flow
 as a teaching passage — read or listen, three questions, tapping and speaking. If the
 agent stops without an accepted passage, the view shows the error with a Retry button.
@@ -435,6 +439,8 @@ from bundled dictionary data:
   followed by its tone as a separate token, in Azure's zh-CN phone set (for example
   `ph="ni 3 hao 3"` for 你好). The neutral tone is written `5` and ü is written `v`
   (`nv 3` for 女, `lue 4` for 略).
+  Words of two or more characters take the bundled HSK word list's reading (朋友 `peng 2 you 5`),
+  except that 一 keeps its base tone `yi 1` and 不 keeps its base tone `bu 4`.
 
 **Azure SAPI separator.** The reference audio sends space-separated SAPI tokens (for
 example `ph="ni 3 hao 3"`). On 2026-11-29 a live Azure check with voice
@@ -467,21 +473,35 @@ reading it and sees one row per word. The question card has a **Play reference**
 and a Mandarin drill also shows its pinyin and a short meaning from the bundled dictionaries,
 there and in the *Drill this* window. Expected pronunciations come from the
 [bundled dictionaries](#data-and-licence-attributions) only — CMUdict (Arpabet mapped to
-IPA) for en-US, pinyin-pro for zh-CN — never from a model. A word missing from CMUdict
+IPA) for en-US, and for zh-CN pinyin-pro with the HSK word list's readings applied over it
+for words the list holds (the HSK correction applies to zh-CN only) — never from a model. A word missing from CMUdict
 (en-US) is reported as "no dictionary pronunciation" instead of being guessed; zh-CN
 syllables are counted from pinyin-pro, and when Azure labels every syllable with its tone
 (its SAPI ids) the row shows Azure's own label, which can differ from the dictionary (妈妈
 shows `mā mā` where pinyin-pro says `mā ma`). When Azure's syllable count differs from the
-dictionary's (for example 一会儿, erhua) the row says "no syllable detail". A zh-CN token
+dictionary's (erhua, a skipped character), Azure's syllables are matched to the dictionary's in
+order. A dictionary syllable without a match is shown unscored, and an Azure syllable without one
+is left out. If fewer than half of the dictionary's syllables match, the row says "no syllable
+detail". A zh-CN token
 with no letters at all (for example punctuation only) gets the same "no dictionary
 pronunciation" row. That is a
 per-word pronunciation case, distinct from the judge's `unavailable` assessment status.
 When the pronunciation assessment (the same provider call the
 recorded-clip flow uses) returns `unavailable`, the answer and recording are saved and
 the result shows the provider's reason — for example that Azure pronunciation assessment
-could not be reached or timed out — with no score. The base64 recording is part of the
-saved answer: it stays in the chat record and is sent to the configured LLM provider when
-the conversation continues, in addition to the speech provider that scores it.
+could not be reached or timed out — with no score.
+
+A recording is not part of the saved answer. The plugin stores it in its data directory, in
+`clips/`, readable only by your user. The answer holds a short `clip:<hash>` reference. The
+hash is the SHA-256 of the recording and names the stored file. The audio goes to the speech
+provider that scores it, not to the LLM provider.
+
+Nothing plays a graded recording back. Recordings are kept up to 200 MB in total, and the
+oldest are deleted first. If an unsent draft's recording has been deleted, you are asked to
+record again. Mandarin pitch curves are stored in the same folder. The newest 2,000 are kept.
+An old chat whose curves are gone says the pitch data is unavailable.
+
+Older chats still hold the base64 recording and send it to the LLM provider when they continue.
 
 ## Weak-sound review
 

@@ -73,7 +73,7 @@ test("final-t-d pairs differ at the last sound only, so a mid-word pair such as 
   assert.ok(!texts.includes("writer") && !texts.includes("rider"));
 });
 
-for (const contrast of MANDARIN) {
+for (const contrast of MANDARIN.filter(name => name !== "tone-4-neutral")) {
   test(`zh-CN ${contrast} cards use pinyin-pro pinyin and never repeat a syllable`, () => {
     const result = generateLessonPairs("zh-CN", contrast);
     const [toneA, toneB] = TONES[contrast];
@@ -97,12 +97,31 @@ test("zh-CN tone 2 versus 3 starts with ma", () => {
   assert.ok(result.pairs.some(pair => pair.a.text === "麻" && pair.b.text === "马"));
 });
 
-test("zh-CN tone-4-neutral generation finds 骂 and 吗 and the card says it is the only pair", () => {
+/** The last syllable of a tone-marked hint, split into its letters and tone (0 is neutral). */
+function lastSyllable(side: LessonPair["a"]): { letters: string; tone: number } {
+  const letters = pinyin(side.text, { toneType: "none", type: "array", toneSandhi: false }).at(-1)!;
+  const tail = side.hint.normalize("NFD").match(/(?:[a-z][\u0300-\u036f]*)/g)!.slice(-letters.length).join("");
+  assert.equal(tail.replace(/[\u0300\u0301\u0304\u030c]/g, "").normalize("NFC"), letters, `${side.hint} does not end in ${letters}`);
+  const mark = /[\u0300\u0301\u0304\u030c]/.exec(tail)?.[0];
+  return { letters, tone: mark ? "\u0304\u0301\u030c\u0300".indexOf(mark) + 1 : 0 };
+}
+
+test("zh-CN tone-4-neutral has enough pairs, each ending in one syllable said in tone 4 and then neutral", () => {
   const result = generateLessonPairs("zh-CN", "tone-4-neutral");
-  assert.equal(result.found, 1);
-  assert.equal(result.shortfall, true);
+  assert.ok(result.pairs.length >= 6);
+  assert.equal(result.shortfall, false);
   assert.deepEqual([result.pairs[0]?.a.text, result.pairs[0]?.b.text], ["骂", "吗"]);
-  assert.match(lessonPairCountMessage(result) ?? "", /Only 1 dictionary pair /);
+  for (const { a, b } of result.pairs) {
+    assert.notEqual(a.text, b.text);
+    const [four, neutral] = [lastSyllable(a), lastSyllable(b)];
+    assert.equal(four.letters, neutral.letters, `${a.text}/${b.text} end in different syllables`);
+    assert.deepEqual([four.tone, neutral.tone], [4, 0], `${a.text}/${b.text}`);
+  }
+});
+
+test("a lexicon override leaves the curated word pairs out", () => {
+  const result = generateLessonPairs("zh-CN", "tone-4-neutral", { lexicon: "骂吗" });
+  assert.equal(result.found, 1);
 });
 
 test("a syllable with several characters pairs the first one listed, once", () => {

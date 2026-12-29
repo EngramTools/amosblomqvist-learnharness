@@ -6,6 +6,7 @@ import { assess, createAzureJudge, type AzureJudgeRuntime } from "./azure-judge.
 import { createTonePerfectJudge, type TonePerfectJudgeRuntime } from "./toneperfect-judge.ts";
 import { assessmentService } from "./assessment-service.ts";
 import { decodeClip, readRecording } from "./audio-input.ts";
+import { readPitch, saveClip, storePitch } from "./clip-store.ts";
 import { isRecord } from "./json-record.ts";
 import { drillHints } from "./drill-hints.ts";
 import { definition as readAloudDefinition, type ReadAloudAnswer, type ReadAloudPayload, type ReadAloudResult } from "./read-aloud-contract.ts";
@@ -39,6 +40,7 @@ import { attachReferenceTimings, referenceJudgeFor, resolveReferenceTimings } fr
 import { acceptTimings, alignedSyllableTimings, computePitchOverlay } from "./read-aloud-pitch.ts";
 import type { PitchOverlay } from "./read-aloud-contract.ts";
 import { pronunciationFor } from "./pronunciation.ts";
+import { setMandarinReadings } from "./mandarin-readings.ts";
 import { normalizeVoice } from "./voice-config.ts";
 import { loadVocabulary, lookupWord, type Vocabulary } from "./vocab-lookup.ts";
 import { weakObservations } from "./weak-sounds.ts";
@@ -110,14 +112,14 @@ export function readAloudQuestionType(
       const locale = normalizeTargetLanguage(gradingContext.input.payload.language);
       const text = splitWords(gradingContext.input.payload.text).join(" ");
       if (!text) throw new Error("The drill text must contain at least one word.");
-      const clip = readRecording(gradingContext.answer);
+      const clip = readRecording(gradingContext.answer, dataDirectory);
       const judged = await judgeFor(settings(), locale, options).assess(clip, text, locale, gradingContext.signal);
       const result = gradeReadAloud(text, locale, judged);
       recordWeakSounds(reviews, locale, result, options.now ?? Date.now);
       // Pitch is additive and only exists for a graded drill: an unavailable judge saves no pitch.
       if (result.status !== "ok") return result;
       const pitch = await pitchOverlayFor(gradingContext, locale, text, judged, clip, settings(), options, dataDirectory);
-      return pitch === undefined ? result : { ...result, pitch };
+      return pitch === undefined ? result : { ...result, pitch: storePitch(dataDirectory, pitch) };
     },
   };
 }
@@ -253,6 +255,22 @@ function applyTonePerfectKey(next: StoredSettings, input: Record<string, unknown
     if (supplied.trim()) throw new Error("A TonePerfect key cannot be saved while removing the saved key.");
   }
   delete next.tonePerfectKey;
+}
+
+/** The recorder and result view's side of the clip store: recordings and curves never travel in a message. */
+function clipHandlers(ctx: PluginBackendContext, assertActive: () => void): (() => void)[] {
+  return [
+    ctx.handle("save-clip", input => {
+      assertActive();
+      return { ref: saveClip(ctx.dataDirectory, decodeClip(input)) };
+    }),
+    ctx.handle("load-pitch", input => {
+      assertActive();
+      const ref = isRecord(input) ? input.ref : undefined;
+      if (typeof ref !== "string") throw new Error("Expected a pitch reference.");
+      return readPitch(ctx.dataDirectory, ref);
+    }),
+  ];
 }
 
 /** The learner profile is read from disk per call, so a damaged file rejects instead of being overwritten. */
@@ -466,6 +484,7 @@ function registerSpokenReview(
 ): void {
   disposers.push(ctx.registerProblemType(createSpokenReviewProblem({
     store: reviews,
+    dataDirectory: ctx.dataDirectory,
     judge: locale => judgeFor(settings, locale, options),
     now,
   })));
@@ -519,9 +538,11 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
   const canListen = () => Boolean(settings.azureSpeechKey?.trim() && settings.azureRegion?.trim());
   // One parse of the word lists per activation, shared by lookups, passages and word review.
   const vocabulary = loadVocabulary(ctx.directory);
+  setMandarinReadings(vocabulary["zh-CN"]);
 
   const disposers = [
     ...settingsHandlers(ctx, settings, assertActive),
+    ...clipHandlers(ctx, assertActive),
     ...learnerHandlers(ctx, settings, assertActive),
     ...vocabularyHandlers(ctx, vocabulary, assertActive),
     ...passageReaderHandlers(ctx, vocabulary, options, assertActive),

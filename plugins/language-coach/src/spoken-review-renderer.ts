@@ -6,7 +6,7 @@ import type {
 } from "learnharness-plugin-api";
 import type { ReadAloudAnswer } from "./read-aloud-contract.ts";
 import { mountReadAloudResult } from "./read-aloud-result-view.ts";
-import { mountRecordingEditor, recordingOfValue } from "./recording-editor.ts";
+import { clipSaver, mountRecordingEditor, recordingOfValue } from "./recording-editor.ts";
 import {
   PROBLEM_TYPE_ID,
   readSpokenReviewObservation,
@@ -14,11 +14,13 @@ import {
   type SpokenReviewPayload,
 } from "./spoken-review-contract.ts";
 
+type Call = (operation: string, input?: unknown) => Promise<unknown>;
+
 function recordingOfSubmission(submission: PluginProblemEditorProps<SpokenReviewPayload>["submission"]): string | undefined {
   return submission.status === "ready" ? recordingOfValue(submission.value) : undefined;
 }
 
-function mountSubmissionEditor(container: HTMLElement, context: PluginProblemEditorProps<SpokenReviewPayload>) {
+function mountSubmissionEditor(container: HTMLElement, context: PluginProblemEditorProps<SpokenReviewPayload>, call: Call) {
   const prompt = container.ownerDocument.createElement("p");
   prompt.className = "lh-coach-read-aloud-question__text";
   prompt.lang = context.input.payload.language;
@@ -27,6 +29,7 @@ function mountSubmissionEditor(container: HTMLElement, context: PluginProblemEdi
   const handle = mountRecordingEditor(container, {
     recording: recordingOfSubmission(context.submission),
     active: context.active,
+    save: clipSaver(call),
     onChange(recording) {
       context.onChange(recording !== undefined ? { status: "ready", value: { recording } } : { status: "empty" });
     },
@@ -82,9 +85,12 @@ function mountSubmitted(container: HTMLElement, context: PluginProblemMountConte
   root.append(reviewLine(document, observation));
 }
 
-export const spokenReviewRenderer = {
-  id: PROBLEM_TYPE_ID,
-  supportedContractVersions: [1],
-  mountSubmissionEditor,
-  mountSubmitted,
-} satisfies PluginProblemRenderer<SpokenReviewPayload, ReadAloudAnswer>;
+export function spokenReviewRenderer(call: Call) {
+  return {
+    id: PROBLEM_TYPE_ID,
+    supportedContractVersions: [1],
+    mountSubmissionEditor: (container: HTMLElement, context: PluginProblemEditorProps<SpokenReviewPayload>) =>
+      mountSubmissionEditor(container, context, call),
+    mountSubmitted,
+  } satisfies PluginProblemRenderer<SpokenReviewPayload, ReadAloudAnswer>;
+}

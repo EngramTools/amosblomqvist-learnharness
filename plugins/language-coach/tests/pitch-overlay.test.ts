@@ -7,9 +7,9 @@ import type { ServerResponse } from "node:http";
 import type { PluginBackendContext, PluginQuestionGradingContext, PluginQuestionTypeDefinition } from "learnharness-plugin-api";
 import { activate, type LanguageCoachBackendOptions } from "../src/backend.ts";
 import { mountReadAloudResult } from "../src/read-aloud-result-view.ts";
-import { acceptTimings, alignedSyllableTimings } from "../src/read-aloud-pitch.ts";
+import { acceptTimings, alignedSyllableTimings, pitchCurve } from "../src/read-aloud-pitch.ts";
 import type { AssessmentResult } from "../src/judge-types.ts";
-import type { ReadAloudResult } from "../src/read-aloud-contract.ts";
+import type { PitchOverlay, ReadAloudResult } from "../src/read-aloud-contract.ts";
 import type { ReadAloudAnswer, ReadAloudPayload } from "../src/read-aloud-contract.ts";
 import { encodeWav16kMono } from "../src/wav-encoder.ts";
 import { parseHTML } from "linkedom";
@@ -104,7 +104,10 @@ type Hosts = {
 };
 
 function backendFixture(dataDirectory: string, hosts: Hosts): {
+  /** The graded result with its stored curves loaded back, as the result view sees it. */
   grade: Grade;
+  /** The graded result exactly as the host saves it and sends it to the model. */
+  gradeSaved: Grade;
   call: (name: string, input?: unknown) => Promise<unknown>;
   cleanup: () => void;
   /** How many reference TTS requests the stub has seen. */
@@ -171,7 +174,12 @@ function backendFixture(dataDirectory: string, hosts: Hosts): {
   const cleanup = activate(ctx, runtime);
   assert.ok(definition?.gradeAnswer, "activation registers the read-aloud question type");
   return {
-    grade: definition!.gradeAnswer as unknown as Grade,
+    grade: async context => {
+      const result = await (definition!.gradeAnswer as unknown as Grade)(context);
+      if (result.status !== "ok" || result.pitch?.mode !== "stored") return result;
+      return { ...result, pitch: await handlers.get("load-pitch")!({ ref: result.pitch.ref }) as PitchOverlay };
+    },
+    gradeSaved: definition!.gradeAnswer as unknown as Grade,
     call: async (name, input) => {
       const handler = handlers.get(name);
       if (!handler) throw new Error(`Missing handler ${name}`);
@@ -576,13 +584,21 @@ test("an unavailable judge result renders no pitch charts", async () => {
   assert.match(container.textContent ?? "", /could not finish/);
 });
 
-test("repeated grading reuses the decoded reference curve", async () => {
-  const hosts = { judge: "toneperfect", referenceTts: { status: 200 }, judgeBody: withoutTimings("toneperfect-zh-cn.json") } as const;
-  const first = assertOk(await gradeZh(hosts, { tonePerfectKey: "tp-key" }, encodeWav16kMono(new Float32Array(16_000), 16_000)));
-  const second = assertOk(await gradeZh(hosts, { tonePerfectKey: "tp-key" }, encodeWav16kMono(new Float32Array(16_000), 16_000)));
-  if (first.pitch?.mode !== "phrase" || second.pitch?.mode !== "phrase") throw new Error("expected phrase overlays");
-  assert.ok(first.pitch.reference, "the phrase overlay has a reference curve");
-  assert.strictEqual(first.pitch.reference, second.pitch.reference, "the reference curve is decoded once");
+test("the same clip is decoded into its curve once", () => {
+  assert.strictEqual(pitchCurve(REFERENCE_WAV), pitchCurve(Uint8Array.from(REFERENCE_WAV)));
+});
+
+test("a graded zh-CN drill sends the model the clip reference and a pitch marker, never audio or curves", async () => {
+  const backend = backendFixture(tempDirectory(), TONEP);
+  await backend.call("save-settings", { key: "azure-key", region: "westus", targetLanguage: "zh-CN", tonePerfectKey: "tp-key" });
+  const wavBase64 = Buffer.from(learnerWav()).toString("base64");
+  const { ref } = await backend.call("save-clip", { wavBase64 }) as { ref: string };
+  const result = assertOk(await backend.gradeSaved(gradingContext({ text: "你好", language: "zh-CN" }, ref)));
+  assert.equal(result.pitch?.mode, "stored");
+  const sent = JSON.stringify({ answer: { recording: ref }, grading: { result } });
+  assert.ok(!sent.includes("learner") && !sent.includes(wavBase64.slice(0, 200)), "no curves and no audio");
+  assert.ok(sent.length < 5000, `${sent.length} characters`);
+  assert.equal(result.words[0]!.syllables?.length, 2, "the tutor still sees the syllable scores");
 });
 
 test("an empty Azure key makes no reference request", async () => {

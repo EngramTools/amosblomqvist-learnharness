@@ -91,7 +91,7 @@ export const wordReviewProblemDefinition = {
     type: "object",
     properties: {
       choice: { type: "integer", minimum: 0, maximum: 3, description: "The selected meaning option, 0 to 3, for read-meaning and hear-meaning." },
-      recording: { type: "string", pattern: "\\S", description: "The learner's recorded clip, base64-encoded 16 kHz mono PCM WAV, for say-word." },
+      recording: { type: "string", pattern: "\\S", description: "A reference to the learner's saved recording (clip:<hash>), filled in by the recorder, for say-word." },
     },
     additionalProperties: false,
   },
