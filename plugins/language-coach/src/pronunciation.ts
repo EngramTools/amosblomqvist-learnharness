@@ -1,6 +1,7 @@
 import { dictionary } from "cmu-pronouncing-dictionary";
-import { pinyin } from "pinyin-pro";
+import { convert, pinyin } from "pinyin-pro";
 import type { CoachLocale } from "./judge-types.ts";
+import { HAN_CHARACTER, mandarinReadings } from "./mandarin-readings.ts";
 
 export type PronunciationOk = { status: "ok"; value: string; markup: string };
 export type PronunciationUnavailable = { status: "unavailable"; reason: string };
@@ -104,6 +105,17 @@ function alignedSyllables(text: string, characters: string[]): string[] {
     : characters.map(character => pinyin(character, PINYIN_OPTIONS)[0] ?? "");
 }
 
+/** Puts the word list's reading over pinyin-pro's for each Han character that has one; counts never change. */
+function withWordReadings(text: string, characters: string[], syllables: string[], format: (reading: string) => string): string[] {
+  const readings = mandarinReadings(text);
+  if (!readings.length) return syllables;
+  let han = 0;
+  return syllables.map((syllable, index) => {
+    const reading = HAN_CHARACTER.test(characters[index] ?? "") ? readings[han++] : undefined;
+    return reading === undefined ? syllable : format(reading);
+  });
+}
+
 /** A run of consecutive Chinese characters, or one literal character with no syllables. */
 type Segment = { text: string; syllables: string[] };
 
@@ -128,7 +140,10 @@ function segmentMarkup(segment: Segment): string {
 
 function mandarinPronunciation(text: string): Pronunciation {
   const characters = Array.from(text);
-  const segments = segmentMandarin(characters, alignedSyllables(text, characters));
+  const syllables = withWordReadings(text, characters, alignedSyllables(text, characters),
+    // pinyin-pro's numeric form ("you0"), which the SAPI mapping reads.
+    reading => convert(reading, { format: "symbolToNum" }));
+  const segments = segmentMandarin(characters, syllables);
   const values = segments.flatMap(segment => segment.syllables);
   return values.length
     ? { status: "ok", value: values.join(" "), markup: segments.map(segmentMarkup).join("") }
@@ -153,14 +168,16 @@ function dictionaryKey(token: string): string {
 
 /**
  * Per-word expectation for read-aloud grading: IPA phonemes from CMUdict for en-US, tone-marked
- * pinyin-pro syllables for zh-CN. A word CMUdict lacks is `missing`, never guessed.
+ * pinyin syllables for zh-CN (word list readings over pinyin-pro's). A word CMUdict lacks is `missing`, never guessed.
  */
 export function expectedPronunciation(word: Word, locale: CoachLocale): ExpectedPronunciation {
   const key = dictionaryKey(word);
   if (!key) return { kind: "missing" };
   if (locale === "zh-CN") {
     // Base tones, like the reference audio: the drill shows "bù shì" because the audio says it.
-    const syllables = pinyin(key, { type: "array", toneType: "symbol", toneSandhi: false });
+    const read = pinyin(key, { type: "array", toneType: "symbol", toneSandhi: false });
+    // Words are found in the token as written, so punctuation stripped from the key still separates them.
+    const syllables = withWordReadings(word, Array.from(key), read, reading => reading);
     return syllables.length ? { kind: "syllables", pinyin: syllables } : { kind: "missing" };
   }
   const ipa = ipaPhonesForWord(splitClosingQuote(key)[0]);

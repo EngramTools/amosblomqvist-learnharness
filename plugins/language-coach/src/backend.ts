@@ -38,6 +38,7 @@ import { attachReferenceTimings, referenceJudgeFor, resolveReferenceTimings } fr
 import { acceptTimings, alignedSyllableTimings, computePitchOverlay } from "./read-aloud-pitch.ts";
 import type { PitchOverlay } from "./read-aloud-contract.ts";
 import { pronunciationFor } from "./pronunciation.ts";
+import { setMandarinReadings } from "./mandarin-readings.ts";
 import { normalizeVoice } from "./voice-config.ts";
 import { loadVocabulary, lookupWord, type Vocabulary } from "./vocab-lookup.ts";
 import { weakObservations } from "./weak-sounds.ts";
@@ -514,6 +515,7 @@ export function activate(ctx: PluginBackendContext, options: LanguageCoachBacken
   const canListen = () => Boolean(settings.azureSpeechKey?.trim() && settings.azureRegion?.trim());
   // One parse of the word lists per activation, shared by lookups, passages and word review.
   const vocabulary = loadVocabulary(ctx.directory);
+  setMandarinReadings(vocabulary["zh-CN"]);
 
   const disposers = [
     ...settingsHandlers(ctx, settings, assertActive),
