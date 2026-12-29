@@ -42,6 +42,15 @@ test("notation, allophone and reduction differences are not substitutions", () =
   }
 });
 
+test("only a word-final z or v may be devoiced", () => {
+  assert.equal(isSubstitution("z", "s"), false, "is");
+  assert.equal(isSubstitution("v", "f"), false, "of");
+  assert.equal(isSubstitution("z", "s", ["u"]), true, "zoo");
+  assert.equal(isSubstitution("v", "f", ["ɛ", "ɹ", "i"]), true, "very");
+  assert.equal(isSubstitution("θ", "s"), true, "mouth");
+  assert.equal(isSubstitution("ð", "z"), true, "breathe");
+});
+
 test("correct speech with notation differences records nothing", () => {
   const judged = drill("water", ["w", 97, "w"], ["ɔ", 90, "ɑ"], ["t", 80, "ɾ"], ["ɚ", 85, "ə"]);
   assert.deepEqual(weakObservations("en-US", gradeReadAloud("water", "en-US", judged)), []);

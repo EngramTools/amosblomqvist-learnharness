@@ -32,6 +32,8 @@ export function isSubstitution(expected: string, heard: string | undefined, foll
   if (`${want} ${got}` in VARIANTS || `${got} ${want}` in VARIANTS) return false;
   // A reduced vowel stands in for any vowel.
   if ((want === "ə" && got in VOWELS) || (got === "ə" && want in VOWELS)) return false;
+  // Native speakers devoice a word-final z or v ("is", "of").
+  if (following.length === 0 && ((want === "z" && got === "s") || (want === "v" && got === "f"))) return false;
   // The dictionary's final "happy" vowel, also before a plural or past ending, is often heard lax.
   const ending = following.length === 0 || (following.length === 1 && /^[zd]$/.test(following[0]!));
   return !(want === "i" && got === "ɪ" && ending);

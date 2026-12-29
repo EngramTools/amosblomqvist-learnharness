@@ -488,8 +488,8 @@ action, contributes each English phoneme or Mandarin syllable that scores below 
 weakness threshold of 60, and also each one the judge heard as something else even at 60
 or higher. For English that means the best heard sound differs from the expected one
 (θ heard as s); notation and accent differences are ignored (stress and length marks,
-r-coloured and reduced vowels, merged ɑ/ɔ, t and d variants including the flap; see
-`src/heard-sounds.ts`). For Mandarin it needs TonePerfect to mark an initial, final or
+r-coloured and reduced vowels, merged ɑ/ɔ, t and d variants including the flap, a
+word-final z or v heard devoiced as s or f; see `src/heard-sounds.ts`). For Mandarin it needs TonePerfect to mark an initial, final or
 tone `review` and name a different one as heard; `uncertain` does not count, and Azure
 reports no such verdict for Mandarin, so only its scores apply. The result view labels
 these sounds in words. When the same sound is weak in two graded drills (consecutive or
