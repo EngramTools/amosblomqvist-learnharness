@@ -388,13 +388,14 @@ test("TonePerfect's per-character words grade a drill written as separate charac
   ]);
 });
 
-test("a Mandarin drill the per-character judge result does not cover gets no wrong word score", async () => {
+test("a Mandarin drill the per-character judge result partially covers gets its returned syllables' mean and no detail", async () => {
   const result = await tonePerfectGrade()(gradingContext({ text: "你好吗", language: "zh-CN" }, recordingBase64()));
   const word = result.status === "ok" ? result.words[0] : undefined;
-  // Unnamed syllables cannot be paired with three characters: a score, but no syllable detail.
+  // Unnamed syllables cannot be paired with three characters: the mean of the two returned
+  // syllables (你, 好) is the word's score, with no syllable detail.
   assert.equal(word?.syllables, undefined);
   assert.equal(word?.noSyllableDetail, true);
-  assert.equal(typeof word?.score, "number");
+  assert.equal(word?.score, (65.6 + 83) / 2);
 });
 
 test("TonePerfect's partial 你 好 result saves no weak sound for the unscored 好", async () => {

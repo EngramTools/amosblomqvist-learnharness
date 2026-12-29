@@ -140,6 +140,8 @@ function meanScoredSyllables(syllables: SyllableRun): number | undefined {
 /**
  * A one-token drill whose unnamed syllables differ in count from the dictionary's cannot say which
  * character each belongs to, but all of them are this token's, so their mean is its score.
+ * Partial coverage is intended: the mean covers the syllables the judge returned and leaves the
+ * characters it did not return out rather than counting them as zero.
  */
 function unpairedScore(expected: ExpectedPronunciation[], flat: SyllableAssessment[]): number | undefined {
   const only = expected.length === 1 ? expected[0] : undefined;
