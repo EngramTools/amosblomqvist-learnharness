@@ -92,23 +92,6 @@ function age(directory: string, name: string, seconds: number): void {
   fs.utimesSync(path.join(directory, "clips", name), seconds, seconds);
 }
 
-test("a draft recording stays readable after many newer clips are saved", () => {
-  const directory = tempDirectory();
-  const draft = saveClip(directory, new Uint8Array([42]), 64);
-  age(directory, `${draft.slice("clip:".length)}.wav`, 1);
-  for (let i = 0; i < 65; i++) saveClip(directory, new Uint8Array([i]), 64, [draft]);
-  assert.equal(readClip(directory, draft)[0], 42);
-});
-
-test("referenced-clips.json keeps draft recordings across later saves", () => {
-  const directory = tempDirectory();
-  const pinned = saveClip(directory, new Uint8Array([1]), 1);
-  age(directory, `${pinned.slice("clip:".length)}.wav`, 1);
-  fs.writeFileSync(path.join(directory, "referenced-clips.json"), JSON.stringify([pinned]));
-  saveClip(directory, new Uint8Array([2]), 1);
-  assert.equal(readClip(directory, pinned)[0], 1);
-});
-
 test("clips are pruned oldest first once they pass the size limit, never the one just saved", () => {
   const directory = tempDirectory();
   const save = (byte: number, seconds: number) => {

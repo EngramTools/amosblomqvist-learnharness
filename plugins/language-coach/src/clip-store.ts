@@ -50,36 +50,10 @@ type Retention = {
   limit: number;
   /** What one file of `size` bytes counts towards the limit. */
   weigh(size: number): number;
-  /** Stored clip files still needed by an unsent draft or resubmittable chat. */
-  keep: ReadonlySet<string>;
 };
 
-/** Clip references listed for drafts and open chats; optional and ignored when missing or damaged. */
-const REFERENCED_CLIPS = "referenced-clips.json";
-
-function clipNameOf(reference: string): string | undefined {
-  const hash = CLIP_REFERENCE.exec(reference)?.[1];
-  return hash === undefined ? undefined : `${hash}${CLIP_SUFFIX}`;
-}
-
-function keptClipNames(dataDirectory: string, references: Iterable<string>): Set<string> {
-  const names = new Set<string>();
-  const keep = (reference: string) => {
-    const name = clipNameOf(reference);
-    if (name !== undefined) names.add(name);
-  };
-  for (const reference of references) keep(reference);
-  try {
-    const listed: unknown = JSON.parse(fs.readFileSync(path.join(dataDirectory, REFERENCED_CLIPS), "utf8"));
-    if (Array.isArray(listed)) for (const reference of listed) if (typeof reference === "string") keep(reference);
-  } catch {
-    // No list yet, or not readable: pruning uses only the references passed in.
-  }
-  return names;
-}
-
 /** Delete the oldest matching files until what is left fits the limit. */
-function pruneOldest(directory: string, { files, saved, limit, weigh, keep }: Retention): void {
+function pruneOldest(directory: string, { files, saved, limit, weigh }: Retention): void {
   const found = fs.readdirSync(directory).filter(name => files.test(name)).flatMap(name => {
     const file = path.join(directory, name);
     const stats = fs.statSync(file, { throwIfNoEntry: false });
@@ -88,30 +62,19 @@ function pruneOldest(directory: string, { files, saved, limit, weigh, keep }: Re
   let total = found.reduce((sum, entry) => sum + entry.weight, 0);
   for (const entry of found.sort((left, right) => left.modified - right.modified)) {
     if (total <= limit) return;
-    if (entry.name === saved || keep.has(entry.name)) continue;
+    if (entry.name === saved) continue;
     fs.rmSync(entry.file, { force: true });
     total -= entry.weight;
   }
 }
 
 /** Store one validated WAV clip and return its `clip:<hash>` reference. */
-export function saveClip(
-  dataDirectory: string,
-  clip: Uint8Array,
-  maxBytes = RETAINED_CLIP_BYTES,
-  references: Iterable<string> = [],
-): string {
+export function saveClip(dataDirectory: string, clip: Uint8Array, maxBytes = RETAINED_CLIP_BYTES): string {
   const directory = path.join(dataDirectory, DIRECTORY);
   const hash = createHash("sha256").update(clip).digest("hex");
   const name = `${hash}${CLIP_SUFFIX}`;
   writePrivate(directory, name, clip);
-  pruneOldest(directory, {
-    files: CLIP_FILE,
-    saved: name,
-    limit: maxBytes,
-    weigh: size => size,
-    keep: keptClipNames(dataDirectory, references),
-  });
+  pruneOldest(directory, { files: CLIP_FILE, saved: name, limit: maxBytes, weigh: size => size });
   return `clip:${hash}`;
 }
 
@@ -133,7 +96,7 @@ export function storePitch(dataDirectory: string, overlay: PitchOverlay, maxFile
     const directory = path.join(dataDirectory, DIRECTORY);
     const name = `${hash}${PITCH_SUFFIX}`;
     writePrivate(directory, name, data);
-    pruneOldest(directory, { files: PITCH_FILE, saved: name, limit: maxFiles, weigh: () => 1, keep: new Set() });
+    pruneOldest(directory, { files: PITCH_FILE, saved: name, limit: maxFiles, weigh: () => 1 });
     return { mode: "stored", ref: `pitch:${hash}` };
   } catch {
     return { mode: "unavailable", reason: "The pitch overlay could not be saved." };
