@@ -37,9 +37,11 @@ export function openReadAloudDrillSurface(deps: OpenDrillDeps): PluginWidgetHand
       heading.textContent = deps.text;
       const record = document.createElement("button");
       record.type = "button";
+      record.className = "lh-coach-button";
       record.textContent = "Record";
       const stop = document.createElement("button");
       stop.type = "button";
+      stop.className = "lh-coach-button";
       stop.textContent = "Stop";
       stop.disabled = true;
       const recordStatus = document.createElement("p");

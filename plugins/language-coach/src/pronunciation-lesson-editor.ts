@@ -11,7 +11,7 @@ export function mountPronunciationLessonEditor(
   root.className = "lh-coach-lesson-editor";
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "lh-coach-lesson-editor__done";
+  button.className = "lh-coach-lesson-editor__done lh-coach-button lh-coach-button--primary";
   button.textContent = "Done reviewing";
   const status = document.createElement("p");
   status.className = "lh-coach-lesson-editor__status";
