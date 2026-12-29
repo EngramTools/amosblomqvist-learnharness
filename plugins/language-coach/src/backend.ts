@@ -7,6 +7,7 @@ import { createTonePerfectJudge, type TonePerfectJudgeRuntime } from "./toneperf
 import { assessmentService } from "./assessment-service.ts";
 import { decodeClip, readRecording } from "./audio-input.ts";
 import { isRecord } from "./json-record.ts";
+import { drillHints } from "./drill-hints.ts";
 import { definition as readAloudDefinition, type ReadAloudAnswer, type ReadAloudPayload, type ReadAloudResult } from "./read-aloud-contract.ts";
 import { definition as pronunciationLessonDefinition, LESSON_PAIRS_OPERATION, pronunciationLessonInstructions } from "./pronunciation-lesson-contract.ts";
 import { isPronunciationContrast } from "./pronunciation-contrasts.ts";
@@ -379,6 +380,10 @@ function vocabularyHandlers(ctx: PluginBackendContext, vocabulary: Vocabulary, a
       const word = isRecord(input) ? input.word : undefined;
       if (typeof word !== "string" || !word.trim()) throw new Error("Expected a word.");
       return lookupWord(vocabulary, normalizeTargetLanguage(isRecord(input) ? input.locale : undefined), word);
+    }),
+    ctx.handle("get-drill-hints", input => {
+      assertActive();
+      return drillHints(vocabulary, readText(input, "text"), normalizeTargetLanguage(isRecord(input) ? input.locale : undefined));
     }),
   ];
 }

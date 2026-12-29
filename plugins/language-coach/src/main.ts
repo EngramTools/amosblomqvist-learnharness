@@ -22,7 +22,7 @@ export function activate(ctx: PluginFrontendContext, options: LanguageCoachFront
       id: QUESTION_TYPE_ID,
       supportedContractVersions: [1],
       mountQuestion(container, props) {
-        return mountReadAloudQuestion(container, ctx.ui, props);
+        return mountReadAloudQuestion(container, ctx.ui, props, ctx.call);
       },
       mountAnswerEditor(container: HTMLElement, props: Parameters<NonNullable<PluginQuestionRenderer["mountAnswerEditor"]>>[1]): PluginQuestionEditorHandle {
         return mountReadAloudEditor(container, props);
