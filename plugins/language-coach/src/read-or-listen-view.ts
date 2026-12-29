@@ -1,6 +1,7 @@
 import type { PluginFrontendContext } from "learnharness-plugin-api";
 import { isRecord } from "./json-record.ts";
-import type { PassagePayload, PassageResult } from "./passage-contract.ts";
+import { mountLevelPicker } from "./level-picker-view.ts";
+import type { NeedsLevel, PassagePayload, PassageResult } from "./passage-contract.ts";
 import { mountPassagePlay, mountPassageQuestions, mountPassageResult, mountPassageText } from "./passage-flow-view.ts";
 import { mountPassageSpeakingOffer } from "./passage-speaking-view.ts";
 
@@ -21,6 +22,11 @@ function replyError(reply: Record<string, unknown>): string | undefined {
 /** The message of a thrown error, or the fallback for anything else. */
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
+}
+
+/** The level choices in a start-passage reply that started nothing for want of a working level. */
+function neededLevel(reply: unknown): NeedsLevel["needsLevel"] | undefined {
+  return isRecord(reply) && isRecord(reply.needsLevel) ? reply.needsLevel as NeedsLevel["needsLevel"] : undefined;
 }
 
 /** The agent id in a start-passage reply; throws when there is none. */
@@ -75,6 +81,7 @@ function mountPassageStage(
   let choices: Array<number | null> = payload.questions.map(() => null);
   const submit = document.createElement("button");
   submit.type = "button";
+  submit.className = "lh-coach-button lh-coach-button--primary";
   submit.textContent = "Check answers";
   submit.disabled = true;
   const status = document.createElement("p");
@@ -173,10 +180,17 @@ export function mountReadOrListenView(
       notice.textContent = message;
       const button = document.createElement("button");
       button.type = "button";
+      button.className = "lh-coach-button";
       button.textContent = "Retry";
       button.addEventListener("click", retry);
       root.append(notice, button);
       disposeStage = () => button.removeEventListener("click", retry);
+    });
+  };
+
+  const showLevelPicker = (needed: NeedsLevel["needsLevel"]) => {
+    replaceStage(() => {
+      disposeStage = mountLevelPicker(root, { call: ctx.call, ...needed, onSaved: () => void start() });
     });
   };
 
@@ -218,9 +232,11 @@ export function mountReadOrListenView(
     shownAgent = undefined;
     showWriting();
     try {
-      const id = startedAgentId(await ctx.call("start-passage", { requestId }));
+      const reply = await ctx.call("start-passage", { requestId });
       if (!isCurrent(requestId)) return;
-      agentId = id;
+      const needed = neededLevel(reply);
+      if (needed) return showLevelPicker(needed);
+      agentId = startedAgentId(reply);
       await refresh();
     } catch (error) {
       if (isCurrent(requestId)) showError(errorMessage(error, "Read or listen could not start."), () => void start());

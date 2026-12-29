@@ -11,7 +11,7 @@ import { isRecord } from "./json-record.ts";
 import type { LearnerProfileView } from "./learner-store.ts";
 import { LearnerStore } from "./learner-store.ts";
 import { learnerProfileTools } from "./learner-profile-tools.ts";
-import type { PassageAnswer, PassageMode, PassagePayload, PassageResult } from "./passage-contract.ts";
+import type { NeedsLevel, PassageAnswer, PassageMode, PassagePayload, PassageResult } from "./passage-contract.ts";
 import { definition as passageDefinition } from "./passage-contract.ts";
 import type { PassageSegmenter } from "./passage-coverage.ts";
 import {
@@ -23,8 +23,6 @@ import {
 import { coachProfile, type StoredSettings } from "./settings-store.ts";
 import type { Vocabulary } from "./vocab-lookup.ts";
 
-/** The read-or-listen start message when the learner has no working band yet. */
-export const PASSAGE_NO_LEVEL = "Run the placement check first (ask the teacher in a teaching session).";
 /** The read-or-listen start message when the cheap model slot is unset. */
 export const CHEAP_SLOT_MISSING = "Configure the cheap model slot in LearnHarness settings to use Read or listen.";
 /** The grading message when the agent id names no accepted passage. */
@@ -146,17 +144,23 @@ function agentIdOf(input: unknown): string {
   return id;
 }
 
-/** The learner's profile with the scheduled mode; throws the placement message when there is no working level. */
-function requireLevel(deps: PassageAgentDeps): LearnerProfileView & { nextPassageMode: PassageMode } {
+/** The profile a passage is written for. */
+type PassageProfile = LearnerProfileView & { nextPassageMode: PassageMode };
+
+/** The learner's profile with the scheduled mode, or the level choices to offer when there is no working level. */
+function passageProfile(deps: PassageAgentDeps): PassageProfile | NeedsLevel {
   const locale = coachProfile(deps.settings).targetLanguage;
   const store = LearnerStore.load(deps.dataDirectory);
   const profile = store.read(locale);
-  if (profile.workingLevel === null) throw new Error(PASSAGE_NO_LEVEL);
+  if (profile.workingLevel === null) return { needsLevel: { locale, levelOptions: profile.levelOptions } };
   return { ...profile, nextPassageMode: scheduledPassageMode(store, locale, deps.canListen()) };
 }
 
-/** Starts one passage run: the level check, the cheap model, the agent registered once per model, then one prompt. */
-function passageStarter(ctx: PluginBackendContext, deps: PassageAgentDeps): (requestId: string) => Promise<{ id: string }> {
+/** Starts one passage run: the cheap model, the agent registered once per model, then one prompt. */
+function passageStarter(
+  ctx: PluginBackendContext,
+  deps: PassageAgentDeps,
+): (requestId: string, profile: PassageProfile) => Promise<{ id: string }> {
   const registered = new Set<string>();
 
   // Recorded only once register returns, so a failed registration is attempted again on the next start.
@@ -175,8 +179,7 @@ function passageStarter(ctx: PluginBackendContext, deps: PassageAgentDeps): (req
     return { id: conversation.id };
   };
 
-  return async requestId => {
-    const profile = requireLevel(deps);
+  return async (requestId, profile) => {
     const model = cheapModel(await ctx.inference.catalog());
     return sendPrompt(ensureRegistered(model), passagePrompt(profile), requestId);
   };
@@ -194,7 +197,10 @@ export function passageAgentHandlers(ctx: PluginBackendContext, deps: PassageAge
       const requestId = requestIdOf(input);
       const reserved = starts.get(requestId);
       if (reserved) return reserved;
-      const started = startPassage(requestId);
+      const profile = passageProfile(deps);
+      // Nothing is reserved without a level: the same request id can start once one is saved.
+      if ("needsLevel" in profile) return profile;
+      const started = startPassage(requestId, profile);
       starts.set(requestId, started);
       // A failed start releases its request id, so a retry with the same id runs again from the top.
       started.catch(() => { if (starts.get(requestId) === started) starts.delete(requestId); });
