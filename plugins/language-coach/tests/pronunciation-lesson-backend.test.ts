@@ -92,7 +92,7 @@ test("the get-lesson-pairs handle generates the card pairs in the backend", () =
     assert.deepEqual(result, generateLessonPairs("en-US", "l-r"));
     assert.ok(result.pairs.length >= 4);
     const tone = f.handlers.get("get-lesson-pairs")!({ language: "zh-CN", contrast: "tone-4-neutral" }) as ReturnType<typeof generateLessonPairs>;
-    assert.equal(tone.found, 1);
+    assert.deepEqual(tone, generateLessonPairs("zh-CN", "tone-4-neutral"));
   } finally {
     f.done();
   }
