@@ -60,8 +60,18 @@ export type ReadAloudResult =
 
 export const readAloudInstructions = [
   "You can pose a read-aloud drill with the read_aloud tool. Use it when the learner should practice pronouncing a specific word, phrase or sentence in the target language — for example after a pronunciation mistake, or to train a difficult sound.",
+  "In pronunciation work, hearing the learner replaces quizzing them. Plan one step per sound, explain how to make it in a few sentences, and end every such step with a pronunciation_lesson card or a read_aloud drill where you would otherwise use quiz or explain. Knowing where the tongue goes is no evidence that the learner can make the sound, so never quiz mouth positions or sound theory, and never ask the learner to type how something sounds.",
   "Put the text to read in payload.text and the target language in payload.language (en-US or zh-CN). The learner records themselves reading it.",
   "The plugin supplies the expected pronunciation from its bundled dictionaries (CMUdict for English, pinyin-pro for Mandarin); you never need to provide or guess pronunciations. Each word is scored per sound (English) or per syllable (Mandarin), with the sound actually heard.",
+].join(" ");
+
+/** The prober runs a teaching session's opening questions, before the teacher and its lesson tools exist. */
+export const openingInstructions = [
+  "When the learner wants to speak, pronounce or practise English (en-US) or Mandarin (zh-CN), hear them speak instead of asking them to type: pose a recorded check with the probe_read_aloud tool.",
+  "Typed text shows vocabulary and grammar only. Never ask the learner to type what they would say, or how something sounds, to judge their speaking or pronunciation. Do not test listening with speech written out as text either; the lesson has audio passages for that.",
+  "Make the recorded check your first question, unless you do not yet know which language they want to practise. Put one natural sentence at the learner's level in payload.text, containing several sounds that speakers of their first language often find hard, and the language in payload.language.",
+  "The result scores each sound (English) or syllable (Mandarin) and names the sound heard. One or two recorded checks are enough. If a result is unavailable, do not repeat the check.",
+  "Keep the opening short: after the recorded checks ask at most two more questions, then call probe_done and report the weak sounds. The teacher can continue with pronunciation lesson cards, more recorded drills and graded reading or listening passages.",
 ].join(" ");
 
 export const definition = {
@@ -97,6 +107,10 @@ export const definition = {
     },
     required: ["recording"],
     additionalProperties: false,
+  },
+  probe: {
+    toolName: "probe_read_aloud",
+    description: "Hear the learner speak: they record themselves reading payload.text in payload.language (en-US or zh-CN), and you get per-sound (English) or per-syllable (Mandarin) pronunciation scores with the sounds actually heard. Use it to find out how they pronounce the language.",
   },
   teach: {
     toolName: "read_aloud",
