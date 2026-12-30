@@ -113,6 +113,17 @@ test("activation registers the read-aloud question and the teacher instructions"
   f.cleanup();
 });
 
+test("the opening questions can pose a recorded drill and are told to use it", () => {
+  const f = fixture(THINK_MISHEARD);
+  const tool = f.definition.probe?.toolName;
+  assert.ok(tool, "the prober can pose the drill");
+  assert.notEqual(tool, f.definition.teach?.toolName);
+  const prober = f.instructions.filter(instruction => instruction.agents.includes("prober")).map(instruction => instruction.text).join(" ");
+  assert.ok(prober.includes(tool), "the prober's instructions name its own tool");
+  assert.doesNotMatch(prober, /\b(read_aloud|pronunciation_lesson|graded_passage)\b/, "the prober has none of the teacher's tools");
+  f.cleanup();
+});
+
 test("grading think with θ heard as s saves a low θ with heard /s/", async () => {
   const f = fixture(THINK_MISHEARD);
   const grade = f.definition.gradeAnswer as unknown as Grade;
@@ -215,7 +226,7 @@ test("a Mandarin judged word that does not split like the drill text keeps only 
   assert.equal(words[0]?.syllables, undefined);
 });
 
-test("a failing question registration unregisters the teacher instructions", () => {
+test("a failing question registration unregisters all earlier instructions", () => {
   const calls: string[] = [];
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "language-coach-grade-"));
   temporaryDirectories.push(dataDirectory);
@@ -230,7 +241,7 @@ test("a failing question registration unregisters the teacher instructions", () 
       return () => calls.push("unregister");
     },
   } as unknown as PluginBackendContext, { judge: {} }));
-  assert.deepEqual(calls, ["register", "unregister"]);
+  assert.deepEqual(calls, ["register", "register", "unregister", "unregister"]);
 });
 
 test("stopping grading aborts the judge request", { timeout: 2_000 }, async () => {

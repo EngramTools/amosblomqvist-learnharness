@@ -469,7 +469,10 @@ The bundled packages and their licences are listed under
 
 The plugin registers a `read-aloud` question type (tool `read_aloud`). The teacher poses
 a word, phrase or sentence plus the target language; the learner records themselves
-reading it and sees one row per word. The question card has a **Play reference** button,
+reading it and sees one row per word. The opening questions of a teaching session, before
+the lesson plan, use the same drill (tool `probe_read_aloud`), so a learner who wants to
+work on speaking is asked to record a sentence instead of typing one. In both places the
+card has a **Play reference** button,
 and a Mandarin drill also shows its pinyin and a short meaning from the bundled dictionaries,
 there and in the *Drill this* window. Expected pronunciations come from the
 [bundled dictionaries](#data-and-licence-attributions) only — CMUdict (Arpabet mapped to
