@@ -58,7 +58,7 @@ export const definition = {
   teach: {
     toolName: "pronunciation_lesson",
     description:
-      "Present a pronunciation lesson for one target contrast: payload.language (en-US or zh-CN) and payload.contrast. The card shows IPA or pinyin, reference audio, and dictionary minimal or tone pairs the learner can play and drill.",
+      "Present a pronunciation lesson for one target contrast: payload.language (en-US or zh-CN) and payload.contrast. Use it, not a quiz, when a step teaches one of these contrasts. The card shows IPA or pinyin, reference audio, and dictionary minimal or tone pairs the learner can play and drill.",
   },
   validateQuestion: ({ input }) => {
     const payload = input.payload as PronunciationLessonPayload;
