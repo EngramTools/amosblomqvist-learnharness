@@ -1,7 +1,7 @@
 import { dictionary } from "cmu-pronouncing-dictionary";
 import { pinyin } from "pinyin-pro";
 import type { CoachLocale } from "./judge-types.ts";
-import { MANDARIN_PAIR_LEXICON } from "./pronunciation-pairs-lexicon.ts";
+import { MANDARIN_PAIR_LEXICON, MANDARIN_WORD_PAIRS } from "./pronunciation-pairs-lexicon.ts";
 import { COMMON_ENGLISH_WORDS } from "./pronunciation-pair-words.ts";
 import {
   ENGLISH_CONTRAST_ALIASES,
@@ -90,7 +90,9 @@ export function generateLessonPairs(
     pairs = englishPhonemePairs(contrast as EnglishContrast);
   } else {
     const [toneA, toneB] = MANDARIN_TONE_CONTRASTS[contrast as MandarinContrast];
-    pairs = toneSyllablePairs(options.lexicon ?? MANDARIN_PAIR_LEXICON, toneA, toneB);
+    // A lexicon override replaces all the Mandarin data, so the curated words stay out of it.
+    const words = options.lexicon === undefined ? (MANDARIN_WORD_PAIRS[contrast as MandarinContrast] ?? []) : [];
+    pairs = [...toneSyllablePairs(options.lexicon ?? MANDARIN_PAIR_LEXICON, toneA, toneB), ...words];
   }
   return {
     pairs: pairs.slice(0, MAX_SHOW),

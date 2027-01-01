@@ -2,6 +2,7 @@
 import type { Static, TSchema } from "typebox";
 import type { PluginCleanup } from "./plugins.ts";
 import type { DictatedSpeech } from "./dictation.ts";
+import type { PluginBadgeProps } from "./plugin-ui.ts";
 import { checkPluginSchema, preparePluginSchema } from "./plugin-validation.ts";
 import { copyImmutableData, ImmutableReadCache } from "./immutable-data.ts";
 import { Format } from "typebox/format";
@@ -76,8 +77,15 @@ export interface PluginQuestionEditorHandle {
 	/** Receives `{ text, words }` instead of a plain string when the editor
 	 *  opted in with `wantsDictatedWords`. `text` is the transcript
 	 *  `appendTranscript` would have received; `words` are every final's words
-	 *  in order. Same sync/async publication rules as `appendTranscript`. */
+	 *  in order. Only Deepgram returns timings: with any other dictation engine
+	 *  `words` is empty and `language` is absent. Same sync/async publication
+	 *  rules as `appendTranscript`. */
 	appendDictatedSpeech?(speech: DictatedSpeech): void | Promise<void>;
+	/** Optional preferred content width in positive, finite CSS pixels. Include
+	 * plugin chrome, not host padding/borders. Called at most once per live
+	 * mounted editor when expanded, revealed and Adapt question layout is on.
+	 * Use posed content, never the learner's draft. The host may clamp or ignore it. */
+	getPreferredContentWidth?(): number | undefined | Promise<number | undefined>;
 	dispose(): void;
 }
 export interface PluginQuestionRenderer<Q = JsonValue, A = JsonValue> {
@@ -85,6 +93,10 @@ export interface PluginQuestionRenderer<Q = JsonValue, A = JsonValue> {
 	supportedContractVersions: number[];
 	mountQuestion?(container: HTMLElement, context: PluginQuestionMountContext<Q>): void | PluginCleanup | Promise<void | PluginCleanup>;
 	mountAnswerEditor(container: HTMLElement, context: PluginQuestionEditorProps<Q>): PluginQuestionEditorHandle | Promise<PluginQuestionEditorHandle>;
+	/** Synchronous badge for saved grading, called with a detached, deeply frozen
+	 * outcome before `mountAnswered` (if present). A valid descriptor replaces only
+	 * the legacy `headerContainer`; returning undefined leaves that slot unchanged. */
+	formatGradingBadge?(grading: Readonly<PluginQuestionGradingOutcome>): PluginBadgeProps | undefined;
 	mountAnswered?(container: HTMLElement, context: PluginQuestionMountContext<Q> & { readonly answer: A; readonly grading?: PluginQuestionGradingOutcome; readonly headerContainer?: HTMLElement; readonly footerContainer?: HTMLElement }): void | PluginCleanup | Promise<void | PluginCleanup>;
 }
 export interface PluginQuestionOccurrence {
@@ -144,6 +156,12 @@ export interface PluginQuestionCancellation {
 	questionId?: string;
 	occurrence: PluginQuestionOccurrence;
 	reason: "dismissed" | "incompatible" | "unreadable-protocol";
+}
+/** A cancellation is a host disposition, never a learner answer. */
+export function pluginQuestionCancellationText(reason: PluginQuestionCancellation["reason"]): string {
+	return reason === "dismissed" ? "The learner dismissed this question without submitting an answer."
+		: reason === "incompatible" ? "The host cancelled this question because its plugin explicitly declared the saved contract incompatible."
+		: "The host cancelled this question because its saved host protocol is unreadable.";
 }
 
 export function preparePluginQuestionType<Q extends TSchema, A extends TSchema>(definition: PluginQuestionTypeDefinition<Q, A>): PluginQuestionTypeDefinition<Q, A> {

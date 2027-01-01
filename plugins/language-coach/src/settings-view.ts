@@ -179,7 +179,7 @@ function buildRecorder(document: Document): RecorderUi {
   const reference = document.createElement("input");
   reference.type = "text";
   reference.placeholder = "Reference text to read aloud";
-  reference.className = "lh-language-coach-settings__input";
+  reference.className = "lh-language-coach-settings__input lh-coach-input";
   const record = button(document, "button", "Record");
   const stop = button(document, "button", "Stop");
   stop.disabled = true;
@@ -194,7 +194,10 @@ function buildRecorder(document: Document): RecorderUi {
   const details = document.createElement("ul");
   details.className = "lh-language-coach-settings__details";
   const limitNote = note(document, `Recording stops automatically after ${RECORDING_LIMIT_MS / 1000} seconds.`);
-  section.append(title, reference, play, record, stop, audio, limitNote, audioStatus, details);
+  const actions = document.createElement("div");
+  actions.className = "lh-language-coach-settings__recorder-actions";
+  actions.append(play, record, stop);
+  section.append(title, reference, actions, audio, limitNote, audioStatus, details);
   return { section, reference, record, stop, play, audio, audioStatus, details };
 }
 

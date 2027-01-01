@@ -113,6 +113,17 @@ test("activation registers the read-aloud question and the teacher instructions"
   f.cleanup();
 });
 
+test("the opening questions can pose a recorded drill and are told to use it", () => {
+  const f = fixture(THINK_MISHEARD);
+  const tool = f.definition.probe?.toolName;
+  assert.ok(tool, "the prober can pose the drill");
+  assert.notEqual(tool, f.definition.teach?.toolName);
+  const prober = f.instructions.filter(instruction => instruction.agents.includes("prober")).map(instruction => instruction.text).join(" ");
+  assert.ok(prober.includes(tool), "the prober's instructions name its own tool");
+  assert.doesNotMatch(prober, /\b(read_aloud|pronunciation_lesson|graded_passage)\b/, "the prober has none of the teacher's tools");
+  f.cleanup();
+});
+
 test("grading think with θ heard as s saves a low θ with heard /s/", async () => {
   const f = fixture(THINK_MISHEARD);
   const grade = f.definition.gradeAnswer as unknown as Grade;
@@ -215,7 +226,7 @@ test("a Mandarin judged word that does not split like the drill text keeps only 
   assert.equal(words[0]?.syllables, undefined);
 });
 
-test("a failing question registration unregisters the teacher instructions", () => {
+test("a failing question registration unregisters all earlier instructions", () => {
   const calls: string[] = [];
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "language-coach-grade-"));
   temporaryDirectories.push(dataDirectory);
@@ -230,7 +241,7 @@ test("a failing question registration unregisters the teacher instructions", () 
       return () => calls.push("unregister");
     },
   } as unknown as PluginBackendContext, { judge: {} }));
-  assert.deepEqual(calls, ["register", "unregister"]);
+  assert.deepEqual(calls, ["register", "register", "unregister", "unregister"]);
 });
 
 test("stopping grading aborts the judge request", { timeout: 2_000 }, async () => {
@@ -626,7 +637,7 @@ test("a recorded zh-CN word with ü syllables renders lüè on the answered card
   assert.match(container.textContent ?? "", /lüè 87/);
 });
 
-test("an erhua word whose Azure syllable count differs from the dictionary's says no syllable detail", async () => {
+test("a lone erhua word shows the fused syllable on its character and leaves 儿 unscored", async () => {
   const phoneme = (label: string, score: number) => ({ Phoneme: label, AccuracyScore: score });
   // The docs' `hui r 4` for 一会儿: Azure gives two syllables where pinyin-pro expects three.
   const body = {
@@ -639,12 +650,8 @@ test("an erhua word whose Azure syllable count differs from the dictionary's say
   const result = await backendGrade(respondWith(body), {})(gradingContext({ text: "一会儿", language: "zh-CN" }, recordingBase64()));
   const word = result.status === "ok" ? result.words[0] : undefined;
   assert.equal(word?.score, 85);
-  assert.equal(word?.syllables, undefined);
-  assert.equal(word?.noSyllableDetail, true);
-  const { document } = parseHTML("<!doctype html><html><body></body></html>");
-  const container = document.createElement("div");
-  mountReadAloudResult(container as unknown as HTMLElement, { result: result as never });
-  assert.match(container.textContent ?? "", /no syllable detail/);
+  assert.equal(word?.noSyllableDetail, undefined);
+  assert.deepEqual(word?.syllables?.map(syllable => [syllable.pinyin, syllable.score]), [["yī", 90], ["huìr", 80], ["er", undefined]]);
 });
 
 test("a SAPI label needs a base before its tone: a bare tone digit is no syllable", () => {
@@ -661,4 +668,81 @@ test("a repeated English word takes the judged entries in the order they were sp
   };
   const result = gradeReadAloud("hello hello", "en-US", judged);
   assert.deepEqual((result.status === "ok" ? result.words : []).map(word => word.score), [60, 90]);
+});
+
+/** An Azure-shaped result for an unspaced drill: named syllables only, no word the drill can match. */
+function syllableJudge(ids: string[], scores: number[]): AssessmentResult {
+  return {
+    status: "ok",
+    words: [],
+    syllables: ids.map((id, index) => ({ syllable: id, pinyin: toneMarkedPinyin(id), score: scores[index]! })),
+    scores: { accuracy: 80 },
+  };
+}
+
+/** Per token: the syllable scores, `null` for a syllable left unscored, or no detail at all. */
+function syllableScores(text: string, judged: AssessmentResult) {
+  const result = gradeReadAloud(text, "zh-CN", judged);
+  return (result.status === "ok" ? result.words : []).map(word => word.syllables?.map(syllable => syllable.score ?? null));
+}
+
+// 我们明天去北京看朋友
+const SENTENCE = ["wo3", "men5", "ming2", "tian1", "qu4", "bei3", "jing1", "kan4", "peng2", "you3"];
+const SENTENCE_SCORES = [11, 22, 33, 44, 55, 66, 77, 88, 99, 100];
+
+test("a syllable missing mid-sentence is left unscored and the others keep their own scores", () => {
+  const without = <T>(list: T[]) => list.filter((_, index) => index !== 4);
+  const judged = syllableJudge(without(SENTENCE), without(SENTENCE_SCORES));
+  const result = gradeReadAloud("我们明天去北京看朋友", "zh-CN", judged);
+  const word = result.status === "ok" ? result.words[0] : undefined;
+  assert.deepEqual(word?.syllables?.map(syllable => syllable.score), [11, 22, 33, 44, undefined, 66, 77, 88, 99, 100]);
+  assert.equal(word?.syllables?.[4]?.pinyin, "qù");
+  assert.equal(word?.score, (11 + 22 + 33 + 44 + 66 + 77 + 88 + 99 + 100) / 9);
+});
+
+test("a fused erhua syllable scores its character and leaves 儿 unscored", () => {
+  assert.deepEqual(syllableScores("我们一会儿去", syllableJudge(["wo3", "men5", "yi1", "huir4", "qu4"], [10, 20, 30, 40, 50])), [
+    [10, 20, 30, 40, null, 50],
+  ]);
+});
+
+test("a judged syllable that matches no character leaves the character beside it unscored", () => {
+  assert.deepEqual(syllableScores("我们明天去", syllableJudge(["wo3", "men5", "shi4", "qu4"], [10, 20, 30, 40])), [
+    [10, 20, null, null, 40],
+  ]);
+});
+
+test("an extra judged syllable is dropped without shifting scores", () => {
+  assert.deepEqual(syllableScores("我很好", syllableJudge(["wo3", "a5", "hen3", "hao3"], [10, 20, 30, 40])), [[10, 30, 40]]);
+});
+
+test("a repeated syllable beside the gap keeps each score on its own side", () => {
+  assert.deepEqual(syllableScores("妈妈很忙", syllableJudge(["ma1", "ma5", "mang2"], [10, 20, 30])), [[10, 20, null, 30]]);
+  assert.deepEqual(syllableScores("谢谢你", syllableJudge(["xie4", "ni3"], [10, 20])), [[10, null, 20]]);
+});
+
+test("a gap in the second token leaves the first token's run alone", () => {
+  assert.deepEqual(syllableScores("你好 我很忙", syllableJudge(["ni3", "hao3", "wo3", "mang2"], [10, 20, 30, 40])), [
+    [10, 20],
+    [30, null, 40],
+  ]);
+});
+
+test("a tone difference and Azure's ü spelling still pair on the base", () => {
+  assert.deepEqual(syllableScores("绿色很好", syllableJudge(["lv4", "se4", "hao2"], [10, 20, 30])), [[10, 20, null, 30]]);
+});
+
+test("judged syllables unrelated to the text give no syllable detail", () => {
+  assert.deepEqual(syllableScores("我很好", syllableJudge(["ta1", "shi4"], [10, 20])), [undefined]);
+});
+
+test("unnamed syllables with a count mismatch give a drill no score", () => {
+  const judged: AssessmentResult = {
+    status: "ok",
+    words: [],
+    syllables: [{ syllable: "我", pinyin: "wǒ", score: 60 }, { syllable: "好", pinyin: "hǎo", score: 90 }],
+    scores: { accuracy: 75 },
+  };
+  const result = gradeReadAloud("我很好", "zh-CN", judged);
+  assert.deepEqual(result.status === "ok" ? result.words : [], [{ word: "我很好" }]);
 });

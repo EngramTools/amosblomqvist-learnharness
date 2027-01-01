@@ -43,9 +43,9 @@ function drillOf(word: JudgedWord, accuracy: number): AssessmentResult {
 
 const syllable = (id: string, pinyin: string, score: number) => ({ syllable: id, pinyin, score });
 
-/** An en-US "think" assessment with the given θ score. */
+/** An en-US "think" assessment with the given θ score; a weak θ is heard as s. */
 export function englishDrill(thetaScore: number): AssessmentResult {
-  const heard = (phoneme: string, score: number) => ({ phoneme, score, heard: [phoneme === "θ" ? "s" : phoneme] });
+  const heard = (phoneme: string, score: number) => ({ phoneme, score, heard: [phoneme === "θ" && score < 60 ? "s" : phoneme] });
   return drillOf({ word: "think", score: thetaScore, phonemes: [heard("θ", thetaScore), heard("ɪ", 90), heard("ŋ", 90), heard("k", 90)] }, thetaScore);
 }
 

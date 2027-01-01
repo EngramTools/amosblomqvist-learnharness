@@ -34,10 +34,10 @@ export function activate(ctx: PluginFrontendContext, options: LanguageCoachFront
       id: QUESTION_TYPE_ID,
       supportedContractVersions: [1],
       mountQuestion(container, props) {
-        return mountReadAloudQuestion(container, ctx.ui, props);
+        return mountReadAloudQuestion(container, ctx.ui, props, ctx.call);
       },
       mountAnswerEditor(container: HTMLElement, props: Parameters<NonNullable<PluginQuestionRenderer["mountAnswerEditor"]>>[1]): PluginQuestionEditorHandle {
-        return mountReadAloudEditor(container, props);
+        return mountReadAloudEditor(container, props, ctx.call);
       },
       mountAnswered(container, props) {
         const outcome = props.grading;
@@ -161,7 +161,7 @@ export function activate(ctx: PluginFrontendContext, options: LanguageCoachFront
         return mountReadOrListenView(container, ctx, signal, options);
       },
     }),
-    ctx.registerProblemRenderer(spokenReviewRenderer),
+    ctx.registerProblemRenderer(spokenReviewRenderer(ctx.call)),
     ctx.registerProblemRenderer(wordReviewRenderer(ctx.call, options.playAudio)),
   ];
   return () => {

@@ -206,10 +206,10 @@ test("a zh-CN card drills the character with the zh-CN locale", async () => {
   f.cleanup();
 });
 
-test("tone-4-neutral has one pair, so the card says so and does not pad it", async () => {
+test("the tone-4-neutral card shows a full set of pairs and no shortfall notice", async () => {
   const f = await mountCard({ language: "zh-CN", contrast: "tone-4-neutral" });
-  assert.equal(f.container.querySelector(".lh-coach-lesson__notice")?.textContent, "Only 1 dictionary pair matched this target; showing them without inventing more.");
-  assert.deepEqual(rowWords(f.container), [["骂", "吗"]]);
+  assert.equal(f.container.querySelector(".lh-coach-lesson__notice"), null);
+  assert.equal(rowWords(f.container).length, 8);
   f.controller.abort();
   f.cleanup();
 });

@@ -8,7 +8,9 @@ Azure assesses both target languages; when a TonePerfect key is saved it assesse
 ## Install from a release zip (no Node toolchain)
 
 Download `language-coach-<version>.zip` from this repository's GitHub Releases (fork
-releases use tags like `language-coach-v<version>`). The archive contains a ready-made
+releases use tags like `language-coach-v<version>`) or from
+[EngramTools/learnharness-language-coach](https://github.com/EngramTools/learnharness-language-coach)
+releases tagged `v<version>` for the community catalog. The archive contains a ready-made
 `language-coach/dist/` tree — you do not build from source on the machine running
 LearnHarness.
 
@@ -393,6 +395,10 @@ least twice, and the scheduled mode. A passage that fails the check is never sho
 tool returns the offenders to the agent to rewrite, and only an accepted passage ends the
 run.
 
+Without a working level for the target language, the view first shows a level picker with the
+same bands as the **Working level** select. **Start** saves the chosen band (interests and word
+bank stay) and starts the passage; the level can be changed later in Language coach settings.
+
 The view shows "Writing a passage…" until the passage is ready, then runs the same flow
 as a teaching passage — read or listen, three questions, tapping and speaking. If the
 agent stops without an accepted passage, the view shows the error with a Retry button.
@@ -459,6 +465,8 @@ from bundled dictionary data:
   followed by its tone as a separate token, in Azure's zh-CN phone set (for example
   `ph="ni 3 hao 3"` for 你好). The neutral tone is written `5` and ü is written `v`
   (`nv 3` for 女, `lue 4` for 略).
+  Words of two or more characters take the bundled HSK word list's reading (朋友 `peng 2 you 5`),
+  except that 一 keeps its base tone `yi 1` and 不 keeps its base tone `bu 4`.
 
 **Azure SAPI separator.** The reference audio sends space-separated SAPI tokens (for
 example `ph="ni 3 hao 3"`). On 2026-11-29 a live Azure check with voice
@@ -487,33 +495,73 @@ The bundled packages and their licences are listed under
 
 The plugin registers a `read-aloud` question type (tool `read_aloud`). The teacher poses
 a word, phrase or sentence plus the target language; the learner records themselves
-reading it and sees one row per word. Expected pronunciations come from the
+reading it and sees one row per word. The opening questions of a teaching session, before
+the lesson plan, use the same drill (tool `probe_read_aloud`), so a learner who wants to
+work on speaking is asked to record a sentence instead of typing one. In both places the
+card has a **Play reference** button,
+and a Mandarin drill also shows its pinyin and a short meaning from the bundled dictionaries,
+there and in the *Drill this* window. Expected pronunciations come from the
 [bundled dictionaries](#data-and-licence-attributions) only — CMUdict (Arpabet mapped to
-IPA) for en-US, pinyin-pro for zh-CN — never from a model. A word missing from CMUdict
+IPA) for en-US, and for zh-CN pinyin-pro with the HSK word list's readings applied over it
+for words the list holds (the HSK correction applies to zh-CN only) — never from a model. A word missing from CMUdict
 (en-US) is reported as "no dictionary pronunciation" instead of being guessed; zh-CN
 syllables are counted from pinyin-pro, and when Azure labels every syllable with its tone
 (its SAPI ids) the row shows Azure's own label, which can differ from the dictionary (妈妈
 shows `mā mā` where pinyin-pro says `mā ma`). When Azure's syllable count differs from the
-dictionary's (for example 一会儿, erhua) the row says "no syllable detail". A zh-CN token
+dictionary's (erhua, a skipped character), Azure's syllables are matched to the dictionary's in
+order. A dictionary syllable without a match is shown unscored, and an Azure syllable without one
+is left out. If fewer than half of the dictionary's syllables match, the row says "no syllable
+detail". A zh-CN token
 with no letters at all (for example punctuation only) gets the same "no dictionary
 pronunciation" row. That is a
 per-word pronunciation case, distinct from the judge's `unavailable` assessment status.
 When the pronunciation assessment (the same provider call the
 recorded-clip flow uses) returns `unavailable`, the answer and recording are saved and
 the result shows the provider's reason — for example that Azure pronunciation assessment
-could not be reached or timed out — with no score. The base64 recording is part of the
-saved answer: it stays in the chat record and is sent to the configured LLM provider when
-the conversation continues, in addition to the speech provider that scores it.
+could not be reached or timed out — with no score.
+
+A recording is not part of the saved answer. The plugin stores it in its data directory, in
+`clips/`, readable only by your user. The answer holds a short `clip:<hash>` reference. The
+hash is the SHA-256 of the recording and names the stored file. The audio goes to the speech
+provider that scores it, not to the LLM provider.
+
+Nothing plays a graded recording back. Recordings are kept up to 200 MB in total, and the
+oldest are deleted first. If an unsent draft's recording has been deleted, you are asked to
+record again. Mandarin pitch curves are stored in the same folder. The newest 2,000 are kept.
+An old chat whose curves are gone says the pitch data is unavailable.
+
+Older chats still hold the base64 recording and send it to the LLM provider when they continue.
 
 ## Weak-sound review
 
 Every graded read-aloud drill, including a pronunciation lesson card's *Drill this*
-action, contributes each English phoneme or Mandarin syllable that scores below the
-weakness threshold of 60. When the same sound is weak in two graded drills (consecutive or
-not), the plugin creates one review item; a third weak drill does not duplicate it or move
-its due date. Only a graded spoken review moves the schedule; read-aloud drills never
-reschedule an existing item. The item keeps one example word from the drill as the
-spoken-review prompt.
+action, contributes its weak English phonemes or Mandarin syllables. A sound is weak when
+it scores below the weakness threshold of 60. It is also weak when the judge heard
+something else, even at 60 or higher.
+
+**English.** The best heard sound must differ from the expected one (θ heard as s). These
+differences are ignored (see `src/heard-sounds.ts`):
+
+- stress, length and other marks, alternative spellings of one symbol, and the r that
+  colours a vowel;
+- a reduced vowel (ə) in place of any vowel;
+- merged ɑ/ɔ, short spellings (e for eɪ or ɛ, o for oʊ or ɔ), and ɝ heard as ʌ or ɹ;
+- t, d and the flap ɾ for one another, and t heard as a glottal stop;
+- a word-final z or v heard devoiced as s or f;
+- a final i heard as ɪ, also before a final z or d;
+- r after θ heard as θ ("three"), and d after n heard as n ("and"), which fast speech blends;
+- the sound Azure itself expected, where the dictionary lists another reading (the verb "live").
+
+**Mandarin.** TonePerfect must mark an initial, final or tone `review` and name a
+different one as heard. Its less certain `uncertain` verdict does not count. Azure, the
+other speech service (see [credentials](#azure-and-toneperfect-credentials)), reports no
+such verdict for Mandarin, so only its scores apply.
+
+The result view labels these sounds in words. When the same sound is weak in two graded
+drills (consecutive or not), the plugin creates one review item; a third weak drill does
+not duplicate it or move its due date. Only a graded spoken review moves the schedule;
+read-aloud drills never reschedule an existing item. The item keeps one example word from
+the drill as the spoken-review prompt.
 
 Items are scheduled with FSRS-6 through [ts-fsrs](https://github.com/open-spaced-repetition/ts-fsrs)
 5.2.3 (MIT) in `src/review-schedule.ts`. The scheduler uses the package defaults: a
@@ -531,7 +579,9 @@ the item's text. The learner records the example word; the plugin grades it with
 pronunciation judge as a read-aloud drill. The lowest score reported for that target sound
 in the result — across words, if it occurs more than once — maps to an FSRS rating: below
 60 is Again, 60–84 is Good, and 85 or more is Easy. Only those three ratings apply; a
-spoken review never sends Hard. The resulting next due date is saved on the item.
+spoken review never sends Hard. Under the heard-sound rule above, a substituted target
+rates Again at any score. The score shown is unchanged. The resulting next due date is
+saved on the item.
 
 ## Word review
 

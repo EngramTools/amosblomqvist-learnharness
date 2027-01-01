@@ -1,8 +1,10 @@
 import type { PluginQuestionGradingOutcome } from "learnharness-plugin-api";
 import type { PhonemeScore, ReadAloudResult, WordScore } from "./read-aloud-contract.ts";
-import { mountPitchOverlay } from "./read-aloud-pitch-view.ts";
+import { mountResultPitch } from "./read-aloud-pitch-view.ts";
 import type { CoachLocale } from "./judge-types.ts";
 import { mountWordCard, type WordCardOptions } from "./word-card-view.ts";
+import { isSubstitution } from "./heard-sounds.ts";
+import type { SyllableScore } from "./read-aloud-contract.ts";
 
 /** Tapping a word row opens its dictionary card; without this the rows are plain items. */
 export type WordCardAccess = Pick<WordCardOptions, "call" | "playAudio"> & { locale: CoachLocale };
@@ -34,11 +36,27 @@ function mountUnavailable(document: Document, container: HTMLElement, reason: st
   container.append(unavailable);
 }
 
-/** One detail chip per sound: IPA with what was heard, or pinyin. */
-function soundLabel(phoneme: PhonemeScore): string {
-  return phoneme.heard === undefined || phoneme.heard === phoneme.phoneme
-    ? `${phoneme.phoneme} ${Math.round(phoneme.score)}`
-    : `${phoneme.phoneme} ${Math.round(phoneme.score)} (heard ${phoneme.heard})`;
+/** One detail chip per sound: IPA with what was heard. */
+function soundLabel(phoneme: PhonemeScore, wrong: boolean): string {
+  const scored = `${phoneme.phoneme} ${Math.round(phoneme.score)}`;
+  if (phoneme.heard === undefined || phoneme.heard === phoneme.phoneme) return scored;
+  return `${scored} (heard ${phoneme.heard})${wrong ? " wrong sound" : ""}`;
+}
+
+/** Pinyin with its score, naming the parts the judge said to correct. */
+function syllableLabel(syllable: SyllableScore): string {
+  if (syllable.score === undefined) return `${syllable.pinyin} unscored`;
+  const scored = `${syllable.pinyin} ${Math.round(syllable.score)}`;
+  return syllable.wrong ? `${scored} (wrong ${syllable.wrong.join(", ")})` : scored;
+}
+
+/** The sound-by-sound line; `low` marks a weak score or a sound heard as another. */
+function soundsLine(document: Document, text: string, low?: boolean): HTMLElement {
+  const detail = document.createElement("span");
+  detail.className = "lh-coach-read-aloud__sounds";
+  if (low !== undefined) detail.dataset.low = String(low);
+  detail.textContent = text;
+  return detail;
 }
 
 /** A missing score is shown as unavailable, never as a zero. */
@@ -62,23 +80,16 @@ function mountWord(document: Document, list: HTMLElement, word: WordScore, tap?:
   item.append(name, score);
   const phonemes = word.phonemes ?? [];
   if (phonemes.length > 0) {
-    const detail = document.createElement("span");
-    detail.className = "lh-coach-read-aloud__sounds";
-    detail.dataset.low = String(phonemes.some(sound => sound.score < 60));
-    detail.textContent = phonemes.map(soundLabel).join(" · ");
-    item.append(detail);
+    const expected = phonemes.map(sound => sound.phoneme);
+    const wrong = phonemes.map((sound, index) => isSubstitution(sound.phoneme, sound.heard, expected.slice(index + 1), expected[index - 1]));
+    const labels = phonemes.map((sound, index) => soundLabel(sound, wrong[index]!));
+    item.append(soundsLine(document, labels.join(" · "), wrong.includes(true) || phonemes.some(sound => sound.score < 60)));
   }
   const syllables = word.syllables ?? [];
   if (syllables.length > 0) {
-    const detail = document.createElement("span");
-    detail.className = "lh-coach-read-aloud__sounds";
-    detail.textContent = syllables.map(syllable => syllable.score === undefined ? `${syllable.pinyin} unscored` : `${syllable.pinyin} ${Math.round(syllable.score)}`).join(" · ");
-    item.append(detail);
+    item.append(soundsLine(document, syllables.map(syllableLabel).join(" · "), syllables.some(syllable => syllable.wrong !== undefined)));
   } else if (word.noSyllableDetail) {
-    const detail = document.createElement("span");
-    detail.className = "lh-coach-read-aloud__sounds";
-    detail.textContent = "no syllable detail";
-    item.append(detail);
+    item.append(soundsLine(document, "no syllable detail"));
   }
   if (tap) {
     const button = document.createElement("button");
@@ -147,6 +158,6 @@ export function mountReadAloudResult(container: HTMLElement, grading: PluginQues
   for (const word of result.words) mountWord(document, list, word, opener?.tap);
   words.append(list);
   root.append(words);
-  if (result.pitch) root.append(mountPitchOverlay(document, result.pitch));
+  if (result.pitch) root.append(mountResultPitch(document, result.pitch, cards?.call));
   return opener?.close ?? (() => {});
 }

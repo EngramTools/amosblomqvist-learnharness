@@ -14,6 +14,7 @@ import type {
 import { activate } from "../src/backend.ts";
 import { checkPassage, mandarinSegments, type PassageSegmenter } from "../src/passage-coverage.ts";
 import { PASSAGE_RECORD_UNAVAILABLE, type PassageAnswer, type PassagePayload, type PassageQuestion, type PassageResult } from "../src/passage-contract.ts";
+import { setMandarinReadings } from "../src/mandarin-readings.ts";
 import { expectedPronunciation, pronunciationFor } from "../src/pronunciation.ts";
 import { loadVocabulary, lookupWord } from "../src/vocab-lookup.ts";
 import { PASSAGE_EN_VOCAB, PASSAGE_ZH_GLOSSES, PASSAGE_ZH_VOCAB } from "./fixtures/passage-vocab.ts";
@@ -533,6 +534,8 @@ test("a zh-CN passage check leaves pinyin-pro's readings for read-aloud and pron
     await setZhLevel(backend, 3);
     const text = Array(94).fill("水").join("") + ZH_PLANNED_3.join("") + PINYIN_SENTENCE;
     backend.passage.validateQuestion!(validateContext(payload({ language: "zh-CN", text, plannedWords: ["周末", "经济", "环境"] })));
+    // Without the word list's corrections, only a dictionary left in pinyin-pro could change these.
+    setMandarinReadings({ status: "empty" });
     assert.deepEqual(zhReadings(), READINGS_BEFORE_SEGMENTATION);
     assert.deepEqual(READINGS_BEFORE_SEGMENTATION.word, { kind: "syllables", pinyin: ["péng", "yǒu"] });
   } finally {
@@ -591,11 +594,11 @@ test("structural edge cases each name their problem", async () => {
   }
 });
 
-test("no working level rejects with the placement message", async () => {
+test("no working level asks the model to get the level from the learner", async () => {
   const backend = passageBackend();
   try {
     const input = payload({ text: enText(114, PLANNED_3), plannedWords: ["ferry", "harbor", "cargo"] });
-    assert.deepEqual(backend.passage.validateQuestion!(validateContext(input)), ["The learner has no working level yet. Pose placement_check first."]);
+    assert.deepEqual(backend.passage.validateQuestion!(validateContext(input)), ["The learner has no working level yet. Ask the learner for their level, and tell them to set it in Language coach settings or in Read or listen."]);
   } finally {
     backend.cleanup();
   }
