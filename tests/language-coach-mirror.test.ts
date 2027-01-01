@@ -30,7 +30,8 @@ const fs = require("node:fs");
 const { spawnSync } = require("node:child_process");
 const world = JSON.parse(fs.readFileSync(process.env.GH_STUB_WORLD, "utf8"));
 const args = process.argv.slice(2);
-fs.appendFileSync(process.env.GH_STUB_LOG, JSON.stringify({ args, token: process.env.GH_TOKEN ?? "" }) + "\n");
+const input = args.includes("--input") ? JSON.parse(fs.readFileSync(0, "utf8")) : undefined;
+fs.appendFileSync(process.env.GH_STUB_LOG, JSON.stringify({ args, token: process.env.GH_TOKEN ?? "", input }) + "\n");
 const refuse = (code) => { console.error("gh stub refused: " + args.join(" ")); process.exit(code); };
 const [group, action, name] = args;
 const mirror = world.mirrorRepo;
@@ -86,6 +87,11 @@ if (group === "api") {
   if (isWrite) {
     world.writes = world.writes ?? [];
     world.writes.push(args.slice());
+  }
+
+  if (repo === mirror && world.failLookup && pathArg.includes("/" + world.failLookup + "/")) {
+    console.error("gh: Bad Gateway (HTTP 502)");
+    process.exit(1);
   }
 
   const matching = /^repos\/[^/]+\/[^/]+\/git\/matching-refs\/tags\/(.+)$/.exec(pathArg);
@@ -153,7 +159,10 @@ if (group === "api") {
     const key = releaseTag[1];
     const store = repo === mirror ? world.mirrorReleases : world.forkReleases;
     const body = store?.[key] ?? null;
-    if (!body) refuse(1);
+    if (!body) {
+      console.error("gh: Not Found (HTTP 404)");
+      process.exit(1);
+    }
     const filter = args.indexOf("--jq");
     const out = filter < 0 ? JSON.stringify(body) : jq(body, args[filter + 1]);
     process.stdout.write(out);
@@ -166,7 +175,16 @@ if (group === "api") {
 refuse(99);
 `.replace("MAIN_HEAD", JSON.stringify(MAIN_HEAD.slice(0, 40)));
 
-type GhLogEntry = { args: string[]; token: string };
+type GhLogEntry = {
+	args: string[];
+	token: string;
+	input?: {
+		content?: string;
+		tree?: { path: string; mode: string; type: string; sha: string }[];
+		message?: string;
+		parents?: string[];
+	};
+};
 type MirrorWorld = {
 	mirrorRepo?: string;
 	forkRepo?: string;
@@ -177,6 +195,7 @@ type MirrorWorld = {
 	forkReleases?: Record<string, { assets: { name: string; digest?: string | null }[] }>;
 	mirrorReleaseNames?: Record<string, boolean>;
 	releases?: Record<string, boolean>;
+	failLookup?: "matching-refs" | "releases";
 	writes?: string[][];
 };
 
@@ -192,7 +211,7 @@ function initGitPluginTree(dir: string) {
 	spawnSync("git", ["config", "user.email", "t@test"], { cwd: dir });
 	spawnSync("git", ["config", "user.name", "t"], { cwd: dir });
 	fs.mkdirSync(path.join(dir, "plugins", "language-coach"), { recursive: true });
-	fs.writeFileSync(path.join(dir, "plugins", "language-coach", "README.md"), "# Language coach\n\nBody.\n");
+	fs.writeFileSync(path.join(dir, "plugins", "language-coach", "README.md"), "# Language coach\n\nIntro.\n\n## Install\n");
 	fs.writeFileSync(path.join(dir, "plugins", "language-coach", "manifest.json"), JSON.stringify({ version: VERSION }));
 	fs.mkdirSync(path.join(dir, "plugins", "language-coach", "dist"), { recursive: true });
 	fs.writeFileSync(path.join(dir, "plugins", "language-coach", "dist", "manifest.json"), JSON.stringify({ version: VERSION }));
@@ -200,6 +219,7 @@ function initGitPluginTree(dir: string) {
 	fs.writeFileSync(path.join(dir, ARCHIVE), "zip-bytes");
 	spawnSync("git", ["add", "plugins/language-coach"], { cwd: dir });
 	spawnSync("git", ["commit", "-m", "plugin"], { cwd: dir });
+	fs.writeFileSync(path.join(dir, "plugins", "language-coach", "untracked.txt"), "not published");
 }
 
 function runMirror(world: Partial<MirrorWorld>, env: Record<string, string | undefined> = {}): MirrorRun {
@@ -235,6 +255,7 @@ function runMirror(world: Partial<MirrorWorld>, env: Record<string, string | und
 			GH_TOKEN: FORK_TOKEN,
 			GH_REPO: "EngramTools/amosblomqvist-learnharness",
 			GITHUB_SHA: BUILT,
+			LANGUAGE_COACH_MIRROR_BLOB_DELAY_MS: "0",
 			LANGUAGE_COACH_MIRROR_TOKEN: MIRROR_TOKEN,
 			...env,
 		};
@@ -252,6 +273,11 @@ function runMirror(world: Partial<MirrorWorld>, env: Record<string, string | und
 
 const apiPath = (entry: GhLogEntry) => entry.args[1] ?? "";
 const isMirror = (entry: GhLogEntry) => entry.token === MIRROR_TOKEN;
+/** `gh api` writes implicitly when given a body or fields, not only with `-X`. */
+const isWrite = (entry: GhLogEntry) =>
+	entry.args[0] === "release"
+		? ["create", "upload"].includes(entry.args[1] ?? "")
+		: ["-X", "-f", "--input"].some(flag => entry.args.includes(flag));
 
 test("publish to the mirror creates main update, tag, release and upload with mirror token", () => {
 	const run = runMirror({});
@@ -307,11 +333,7 @@ test("rerun makes no duplicate release when tag and release already exist", () =
 		},
 	});
 	assert.equal(run.status, 0, run.stderr);
-	const reads = run.log.filter(entry => {
-		const write = entry.args.includes("-X") && ["POST", "PATCH"].includes(entry.args[entry.args.indexOf("-X") + 1] ?? "");
-		const releaseWrite = entry.args[0] === "release" && ["create", "upload"].includes(entry.args[1] ?? "");
-		return !write && !releaseWrite;
-	});
+	const reads = run.log.filter(entry => !isWrite(entry));
 	assert.equal(reads.length, 3, JSON.stringify(run.log, null, 2));
 	const readTarget = (entry: GhLogEntry) => [entry.args[0], entry.args[1]];
 	const [tagRead, mirrorReleaseRead, forkReleaseRead] = reads;
@@ -324,6 +346,52 @@ test("rerun makes no duplicate release when tag and release already exist", () =
 		false,
 	);
 });
+
+test("the pushed commit mirrors the tracked plugin files on top of mirror main", () => {
+	const head = "c".repeat(40);
+	const run = runMirror({ mirrorMainHead: head });
+	assert.equal(run.status, 0, run.stderr);
+	const post = (suffix: string) => run.log.filter(c => apiPath(c) === `repos/${MIRROR}/git/${suffix}` && isWrite(c));
+
+	const blobs = post("blobs").map(c => Buffer.from(c.input?.content ?? "", "base64").toString("utf8"));
+	const entries = post("trees")[0]?.input?.tree ?? [];
+	assert.deepEqual(entries.map(e => e.path).sort(), ["README.md", "dist/manifest.json", "manifest.json"]);
+	for (const entry of entries) assert.deepEqual([entry.mode, entry.type], ["100644", "blob"]);
+	const readme = entries.find(e => e.path === "README.md");
+	assert.equal(
+		blobs[Number(readme?.sha.slice("blob".length)) - 1],
+		[
+			"# Language coach",
+			"",
+			"> This repository publishes the catalog releases (tags `v<version>`). The plugin is developed,",
+			"> built and tested in [EngramTools/amosblomqvist-learnharness](https://github.com/EngramTools/amosblomqvist-learnharness)",
+			"> under `plugins/language-coach`, so the build commands, paths and `language-coach-v<version>`",
+			"> tags below refer to that repository. File issues there.",
+			"",
+			"Intro.",
+			"",
+			"## Install",
+			"",
+		].join("\n"),
+	);
+
+	const commit = post("commits")[0]?.input;
+	assert.deepEqual(commit?.parents, [head]);
+	assert.equal(
+		commit?.message,
+		`Language coach v${VERSION} from EngramTools/amosblomqvist-learnharness@aaaaaaaa (plugins/language-coach)`,
+	);
+	assert.deepEqual(post("refs/heads/main")[0]?.args.slice(2), ["-X", "PATCH", "-f", `sha=mirror${"1".padStart(36, "0")}`]);
+});
+
+for (const failLookup of ["matching-refs", "releases"] as const) {
+	test(`a failed mirror ${failLookup} lookup stops the run before any write`, () => {
+		const run = runMirror({ failLookup });
+		assert.equal(run.status, 1);
+		assert.match(run.stderr, /HTTP 502/);
+		assert.deepEqual(run.log.filter(isWrite), []);
+	});
+}
 
 test("digest mismatch fails with both digests on stderr", () => {
 	const run = runMirror({

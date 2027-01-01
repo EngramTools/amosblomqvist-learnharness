@@ -11,6 +11,8 @@ const MIRROR_README_NOTE = [
 	"> under `plugins/language-coach`, so the build commands, paths and `language-coach-v<version>`",
 	"> tags below refer to that repository. File issues there.",
 ].join("\n");
+// GitHub asks for about a second between content-creating requests (secondary rate limit).
+const BLOB_DELAY_MS = Number(process.env.LANGUAGE_COACH_MIRROR_BLOB_DELAY_MS || 1000);
 
 function fail(message) {
 	console.error(message);
@@ -30,16 +32,6 @@ function runGh(args, token, input) {
 	return (result.stdout ?? "").trim();
 }
 
-function tryGh(args, token) {
-	const result = spawnSync("gh", args, {
-		encoding: "utf8",
-		env: { ...process.env, GH_TOKEN: token },
-		stdio: ["ignore", "pipe", "pipe"],
-	});
-	if (result.status !== 0) return null;
-	return (result.stdout ?? "").trim();
-}
-
 function mirrorToken() {
 	const token = process.env.LANGUAGE_COACH_MIRROR_TOKEN;
 	if (!token) fail("LANGUAGE_COACH_MIRROR_TOKEN is not set");
@@ -55,26 +47,21 @@ function mirrorGh(args, input) {
 }
 
 function exactTagSha(repo, tag, token) {
-	return (
-		tryGh(
-			[
-				"api",
-				`repos/${repo}/git/matching-refs/tags/${tag}`,
-				"--jq",
-				`.[] | select(.ref == "refs/tags/${tag}") | .object.sha`,
-			],
-			token,
-		) ?? null
+	return runGh(
+		[
+			"api",
+			`repos/${repo}/git/matching-refs/tags/${tag}`,
+			"--jq",
+			`.[] | select(.ref == "refs/tags/${tag}") | .object.sha`,
+		],
+		token,
 	);
 }
 
 function mirrorReadmeContent() {
 	const lines = fs.readFileSync(path.join(PLUGIN_PREFIX, "README.md"), "utf8").split("\n");
-	const nextBlock = lines.findIndex((line, index) => index > 0 && line.startsWith("#"));
-	const insertAt = nextBlock < 0 ? 1 : nextBlock;
-	const copy = [...lines];
-	copy.splice(insertAt, 0, "", MIRROR_README_NOTE, "");
-	return `${copy.join("\n")}\n`;
+	lines.splice(1, 0, "", MIRROR_README_NOTE);
+	return lines.join("\n");
 }
 
 function trackedPluginFiles() {
@@ -92,20 +79,17 @@ function mirrorPath(repoPath) {
 
 function createBlob(content) {
 	return JSON.parse(
-		mirrorGh([
-			"api",
-			`repos/${MIRROR_REPO}/git/blobs`,
-			"-f",
-			`content=${Buffer.from(content).toString("base64")}`,
-			"-f",
-			"encoding=base64",
-		]),
+		mirrorGh(["api", `repos/${MIRROR_REPO}/git/blobs`, "--input", "-"], {
+			content: Buffer.from(content).toString("base64"),
+			encoding: "base64",
+		}),
 	).sha;
 }
 
 function pushPluginSnapshot(version, builtSha) {
 	const parent = JSON.parse(mirrorGh(["api", `repos/${MIRROR_REPO}/git/ref/heads/main`])).object.sha;
-	const tree = trackedPluginFiles().map(repoPath => {
+	const tree = trackedPluginFiles().map((repoPath, index) => {
+		if (index > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, BLOB_DELAY_MS);
 		const targetPath = mirrorPath(repoPath);
 		const content = targetPath === "README.md" ? mirrorReadmeContent() : fs.readFileSync(repoPath);
 		return { path: targetPath, mode: "100644", type: "blob", sha: createBlob(content) };
@@ -140,8 +124,15 @@ function assetDigest(repo, releaseTag, assetName, token) {
 }
 
 function tryRelease(repo, releaseTag, token) {
-	const release = tryGh(["api", `repos/${repo}/releases/tags/${releaseTag}`], token);
-	return release === null ? null : JSON.parse(release);
+	const result = spawnSync("gh", ["api", `repos/${repo}/releases/tags/${releaseTag}`], {
+		encoding: "utf8",
+		env: { ...process.env, GH_TOKEN: token },
+		stdio: ["ignore", "pipe", "pipe"],
+	});
+	if (result.status === 0) return JSON.parse(result.stdout);
+	// Only a 404 means "no release"; any other failure must stop the run.
+	if (result.stderr?.includes("(HTTP 404)")) return null;
+	fail(result.stderr || `release lookup ${releaseTag} failed`);
 }
 
 function main() {
@@ -156,17 +147,16 @@ function main() {
 	const assetName = `language-coach-${version}.zip`;
 	if (!fs.existsSync(archive)) fail(`Missing archive ${archive}`);
 
-	const tagPresent = exactTagSha(MIRROR_REPO, tag, token);
-	let mirrorCommit = tagPresent;
-	if (!tagPresent) {
+	// Both lookups precede every write, so a failed one leaves the public mirror untouched.
+	let mirrorCommit = exactTagSha(MIRROR_REPO, tag, token);
+	const release = tryRelease(MIRROR_REPO, tag, token);
+	if (!mirrorCommit) {
 		mirrorCommit = pushPluginSnapshot(version, builtSha);
 		createTag(tag, mirrorCommit);
 	}
 
-	const release = tryRelease(MIRROR_REPO, tag, token);
 	let mirrorDigest = release?.assets.find(asset => asset.name === assetName)?.digest;
 	if (!release) {
-		const target = mirrorCommit ?? fail("Release tag missing without a mirror commit");
 		mirrorGh([
 			"release",
 			"create",
@@ -174,7 +164,7 @@ function main() {
 			"--repo",
 			MIRROR_REPO,
 			"--target",
-			target,
+			mirrorCommit,
 			"--title",
 			`Language coach ${version}`,
 			"--notes",
