@@ -284,9 +284,11 @@ new seed.
 The plugin builds every item from its word data: 8 meaning items per band. A `zh-CN` item
 shows the Chinese headword with its pinyin reading as a hint and offers four English glosses
 (CC-CEDICT) as the options; an `en-US` item shows the English headword with no hint and offers
-four Chinese glosses (ECDICT) as the options. The headword's first gloss is the correct option;
-the other three are meanings of other words of the same band, and they differ from item to
-item, so no option stands out across the band's items. Bands run from band 1 upward; a band
+four Chinese glosses (ECDICT) as the options. The headword's first gloss is the correct option,
+and the four options are shuffled. Words of a band that share a first gloss are all left out.
+The other three options are first glosses of band words that are not among the 8 items, taken in
+turn from item to item, and never a meaning of the item's own word; where those words cannot give
+three, the rest come from the other items of the band. Bands run from band 1 upward; a band
 passes at 6 of 8, and the first band under 6 ends the run and becomes the working level (the
 top band when every band passes). Grading regenerates the items from the run's seed and, in one
 write of `learner.json`, sets the working level and banks the correctly answered words of the

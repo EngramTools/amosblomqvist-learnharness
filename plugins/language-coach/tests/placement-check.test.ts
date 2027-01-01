@@ -50,32 +50,12 @@ function fixtureWords(language: CoachLanguage): Map<string, { band: number; glos
   return words;
 }
 
-/** Code-point order after NFC: the same sort the candidate rule uses, kept here so the fixtures decide who is dropped. */
-function compareCodePoints(left: string, right: string): number {
-  let offset = 0;
-  while (offset < left.length && offset < right.length) {
-    const leftPoint = left.codePointAt(offset)!;
-    const rightPoint = right.codePointAt(offset)!;
-    if (leftPoint !== rightPoint) return leftPoint - rightPoint;
-    offset += leftPoint > 0xffff ? 2 : 1;
-  }
-  return left.length - right.length;
-}
-
-/** The headwords a band may serve: glossed, NFC-sorted, first gloss unique inside the band (later duplicates dropped). */
+/** The headwords a band may serve: glossed, with a first gloss no other headword of the band shares. */
 function bandCandidates(language: CoachLanguage, band: number): Set<string> {
-  const ranked = [...fixtureWords(language)]
-    .filter(([, data]) => data.band === band && data.glosses[0] !== undefined)
-    .map(([headword, data]) => ({ headword: headword.normalize("NFC"), first: data.glosses[0]! }))
-    .sort((left, right) => compareCodePoints(left.headword, right.headword));
-  const seen = new Set<string>();
-  const candidates = new Set<string>();
-  for (const entry of ranked) {
-    if (seen.has(entry.first)) continue;
-    seen.add(entry.first);
-    candidates.add(entry.headword);
-  }
-  return candidates;
+  const glossed = [...fixtureWords(language)].filter(([, data]) => data.band === band && data.glosses[0] !== undefined);
+  return new Set(glossed
+    .filter(([, data]) => glossed.filter(([, other]) => other.glosses[0] === data.glosses[0]).length === 1)
+    .map(([headword]) => headword.normalize("NFC")));
 }
 
 type VocabLayout = { languages?: CoachLanguage[]; enEntries?: EnVocabEntry[] };
@@ -258,7 +238,7 @@ test("placement-band serves 8 seeded meaning items for every band of both langua
   }
 });
 
-test("every item of a band keeps four options and its own three distractors", async () => {
+test("a band with more than 11 candidates does not give every item the same three distractors", async () => {
   const backend = placementBackend();
   try {
     for (const language of ["en-US", "zh-CN"] as const) {
@@ -270,9 +250,34 @@ test("every item of a band keeps four options and its own three distractors", as
           assert.equal(new Set(item.options).size, 4, "the four options are distinct");
           assert.equal(item.options.filter((_, index) => index !== item.correct).length, 3, "every item carries three distractors");
         }
-        assert.ok(new Set(distractors).size > 1, `band ${band} does not answer every item with the same three distractors`);
+        // With 11 candidates only 3 words are left over, so every item has to offer the same three.
+        if (bandCandidates(language, band).size > PLACEMENT_ITEM_COUNT + 3) {
+          assert.ok(new Set(distractors).size > 1, `band ${band} does not answer every item with the same three distractors`);
+        }
       }
     }
+  } finally {
+    backend.cleanup();
+  }
+});
+
+test("a fixed seed pins a band's headwords and options", async () => {
+  const backend = placementBackend();
+  try {
+    // Worked out from the rule: sorted English band 2, shuffled under SEED, reads cheap weekend fruit all clothes
+    // chair hospital weather | bread bank milk station. The four after the | are read by one wrapping cursor
+    // (面包 银行 牛奶, 车站 面包 银行, ...) and each item's options are then shuffled by the same generator.
+    const items = itemsOf(await backend.call("placement-band", { language: "en-US", band: 2, seed: SEED }));
+    assert.deepEqual(items.map(item => [item.headword, item.options, item.correct]), [
+      ["cheap", ["牛奶", "面包", "便宜", "银行"], 2],
+      ["weekend", ["车站", "周末", "银行", "面包"], 1],
+      ["fruit", ["车站", "面包", "牛奶", "水果"], 3],
+      ["all", ["牛奶", "全部", "车站", "银行"], 1],
+      ["clothes", ["衣服", "牛奶", "面包", "银行"], 0],
+      ["chair", ["面包", "车站", "银行", "椅子"], 3],
+      ["hospital", ["面包", "医院", "牛奶", "车站"], 1],
+      ["weather", ["银行", "天气", "车站", "牛奶"], 1],
+    ]);
   } finally {
     backend.cleanup();
   }
@@ -293,19 +298,26 @@ const OVERLAPPING_BAND: EnVocabEntry[] = [
   ["kilo", 1, "", ["eleven"]],
 ];
 
-test("an accepted 11-word band with overlapping senses still serves four options per item", async () => {
+test("an item whose senses cover a leftover gloss fills from the other items in item order", async () => {
   const thin = placementBackend({ enEntries: OVERLAPPING_BAND });
   try {
     assert.equal(placementCandidates(thin.words("en-US"), "en-US", 1).length, 11, "the band holds the 11 words a band needs");
     const items = itemsOf(await thin.call("placement-band", { language: "en-US", band: 1, seed: 0 }));
     assert.equal(items.length, PLACEMENT_ITEM_COUNT);
+    const entries = new Map(OVERLAPPING_BAND.map(([headword, , , glosses]) => [headword, glosses]));
+    const served = items.map(item => item.headword);
+    const leftover = OVERLAPPING_BAND.filter(([headword]) => !served.includes(headword)).map(([, , , glosses]) => glosses[0]!);
+    assert.ok(leftover.includes("eleven"), "the seed leaves the shared sense among the three leftover words");
+    let filled = 0;
     for (const item of items) {
-      assert.equal(item.options.length, 4, "an item never drops below four options");
-      assert.equal(new Set(item.options).size, 4, "the four options are distinct");
-      assert.equal(item.options.filter((_, index) => index !== item.correct).length, 3, "every item carries three distractors");
+      const senses = new Set(entries.get(item.headword));
+      const usable = leftover.filter(gloss => !senses.has(gloss));
+      if (usable.length < 3) filled++;
+      const others = served.map(headword => entries.get(headword)![0]!).filter(gloss => !senses.has(gloss));
+      const expected = [...usable, ...others.slice(0, 3 - usable.length)];
+      assert.deepEqual(item.options.filter((_, index) => index !== item.correct).sort(), expected.sort(), item.headword);
     }
-    const distractors = items.map(item => item.options.filter((_, index) => index !== item.correct).sort().join("|"));
-    assert.ok(new Set(distractors).size > 1, "the band does not answer every item with the same three distractors");
+    assert.ok(filled > 0, "at least one item needed the fallback");
   } finally {
     thin.cleanup();
   }
@@ -328,9 +340,9 @@ test("a duplicate first gloss never appears, an unglossed headword is never serv
         }
       }
     }
-    assert.ok(!served["en-US"].has("joyful"), "a duplicate first gloss never appears");
+    assert.ok(!served["en-US"].has("happy") && !served["en-US"].has("joyful"), "a duplicate first gloss never appears");
     assert.ok(!served["en-US"].has("rain"), "an unglossed headword is never served");
-    assert.ok(!served["zh-CN"].has("高兴"), "a duplicate first gloss never appears");
+    assert.ok(!served["zh-CN"].has("快乐") && !served["zh-CN"].has("高兴"), "a duplicate first gloss never appears");
     assert.ok(!served["zh-CN"].has("分钟"), "an unglossed headword is never served");
     assert.ok(!served["zh-CN"].has("阿姨") && !served["zh-CN"].has("瓶颈"), "HSK 7-9 is never used");
   } finally {
@@ -482,12 +494,12 @@ test("validateAnswer rejects more bands than the language has, quickly", () => {
   }
 });
 
-test("keep-first: one member of a duplicate first-gloss pair is a candidate, the other is excluded", () => {
+test("headwords sharing a first gloss are all dropped from the candidates", () => {
   const backend = placementBackend();
   try {
     const heads = placementCandidates(backend.words("en-US"), "en-US", 1).map(candidate => candidate.headword);
-    assert.ok(heads.includes("happy") && !heads.includes("joyful"), "the earlier headword keeps the gloss");
-    assert.equal(heads.length, 12);
+    assert.ok(!heads.includes("happy") && !heads.includes("joyful"), "neither keeps the shared gloss");
+    assert.equal(heads.length, 11);
   } finally {
     backend.cleanup();
   }
@@ -891,11 +903,28 @@ test("a failed placement-band call offers a retry that loads the same band under
   }
 });
 
+test("the Try again button is disabled by its first click", async () => {
+  const f = frontendFixture();
+  const controller = new AbortController();
+  try {
+    f.failNextBandCall();
+    const container = f.document.createElement("div");
+    f.document.body.append(container);
+    f.renderer.mountAnswerEditor!(container, editorProps(controller.signal, { language: "en-US" }, () => {}));
+    await waitFor(() => container.querySelector(".lh-coach-placement__retry") !== null, "the retry control");
+    const retry = container.querySelector<HTMLButtonElement>(".lh-coach-placement__retry")!;
+    assert.equal(retry.disabled, false);
+    retry.click();
+    assert.equal(retry.disabled, true, "a second click cannot start a second load");
+  } finally {
+    controller.abort();
+    f.cleanup();
+  }
+});
+
 test("validateQuestion accepts a band of exactly 11 candidates after the duplicate-gloss rule", () => {
-  const entries: EnVocabEntry[] = [
-    ...PLACEMENT_EN_VOCAB.entries.filter(([headword]) => headword !== "all"),
-    ["milky", 2, "", ["牛奶"]],
-  ];
+  // "milky" shares "milk"'s first gloss, so both drop out of the 12 and 11 remain.
+  const entries: EnVocabEntry[] = [...PLACEMENT_EN_VOCAB.entries, ["milky", 2, "", ["牛奶"]]];
   const backend = placementBackend({ enEntries: entries });
   try {
     assert.equal(placementCandidates(backend.words("en-US"), "en-US", 2).length, 11);

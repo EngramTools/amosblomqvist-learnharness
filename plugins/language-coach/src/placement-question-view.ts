@@ -47,7 +47,11 @@ function showMessage(root: HTMLElement, text: string, retry?: () => void): void 
   button.type = "button";
   button.className = "lh-coach-placement__retry";
   button.textContent = "Try again";
-  button.addEventListener("click", retry);
+  button.addEventListener("click", () => {
+    // The button stays up until the reply lands: a second click must not start a second load.
+    button.disabled = true;
+    retry();
+  });
   root.append(button);
 }
 

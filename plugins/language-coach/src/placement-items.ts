@@ -55,69 +55,53 @@ function compareCodePoints(left: string, right: string): number {
   return left.length - right.length;
 }
 
-/** The band's glossed headwords sorted by code point after NFC, keeping only the first candidate of each first gloss.
- *  Keep-first: of a pair sharing a first gloss, the earlier headword is served and the later one is excluded, so a
- *  band of 12 words with one duplicate pair still holds 11 candidates. */
+/** The band's glossed headwords sorted by code point after NFC. Headwords that share a first gloss are all
+ *  dropped: that gloss would be a right answer for more than one of them. */
 export function placementCandidates(words: LanguageVocabulary, language: CoachLocale, band: number): Candidate[] {
   if (words.status !== "ready" || band < 1 || band > PLACEMENT_BANDS[language]) return [];
   const sorted = [...words.words]
     .filter(([, data]) => data.band === band)
     .map(([headword]) => headword.normalize("NFC"))
     .sort(compareCodePoints);
-  const claimed = new Set<string>();
-  const candidates: Candidate[] = [];
+  const glossed: Candidate[] = [];
+  const uses = new Map<string, number>();
   for (const headword of sorted) {
     const glosses = words.glosses[headword] ?? [];
     const first = glosses[0];
-    if (first === undefined || claimed.has(first)) continue;
-    claimed.add(first);
-    candidates.push({ headword, hint: language === "zh-CN" ? words.words.get(headword)?.pronunciation ?? "" : "", glosses });
+    if (first === undefined) continue;
+    uses.set(first, (uses.get(first) ?? 0) + 1);
+    glossed.push({ headword, hint: language === "zh-CN" ? words.words.get(headword)?.pronunciation ?? "" : "", glosses });
   }
-  return candidates;
-}
-
-/** The glosses the band offers as distractors: every sense of every other word of the band, minus this word's own senses. */
-function distractorPool(candidate: Candidate, peers: readonly Candidate[]): string[] {
-  const senses = new Set(candidate.glosses);
-  const pool = new Set<string>();
-  for (const peer of peers) {
-    if (peer.headword === candidate.headword) continue;
-    for (const gloss of peer.glosses) {
-      if (senses.has(gloss)) continue;
-      pool.add(gloss);
-    }
-  }
-  return [...pool];
+  return glossed.filter(candidate => uses.get(candidate.glosses[0]!) === 1);
 }
 
 /**
- * One item: the correct gloss plus three distractor glosses that are no sense of this headword, shuffled into place.
- * The pool is the whole band's glosses, so three distractors are always there; the rotation moves the start along
- * the pool, so the items of a band never share one set of distractors and no option stands out across the band.
- */
-function itemFor(candidate: Candidate, peers: readonly Candidate[], rotation: number, random: () => number): PlacementItem | undefined {
-  const pool = distractorPool(candidate, peers);
-  if (pool.length < PLACEMENT_DISTRACTOR_COUNT) return undefined;
-  const start = rotation % pool.length;
-  const rotated = [...pool.slice(start), ...pool.slice(0, start)];
-  const distractors = rotated.slice(0, PLACEMENT_DISTRACTOR_COUNT);
-  const options = shuffled([candidate.glosses[0]!, ...distractors], random);
-  return { headword: candidate.headword, hint: candidate.hint, options, correct: options.indexOf(candidate.glosses[0]!) };
-}
-
-/**
- * The band's 8 items under one seed: a Fisher-Yates shuffle of the candidates fixes the items, each item's
- * distractors come from the whole band's glosses, and the 4 options are shuffled with the same generator.
- * `gradeAnswer` and `validateAnswer` regenerate the items through exactly this function.
+ * The band's items under one seed. A Fisher-Yates shuffle of the candidates fixes the order and the first 8 are the
+ * items. Distractors are first glosses of the remaining candidates, read through one cursor that continues from item
+ * to item and wraps; a gloss that is any sense of the item's headword is skipped. When one full pass gives fewer than
+ * 3, the rest are first glosses of the other items, in item order. The 4 options are then shuffled with the same
+ * generator. `gradeAnswer` and `validateAnswer` regenerate the items through exactly this function.
  */
 export function placementItems(words: LanguageVocabulary, language: CoachLocale, band: number, seed: number): PlacementItem[] {
   const random = mulberry32(seed);
   const candidates = shuffled(placementCandidates(words, language, band), random);
-  const items: PlacementItem[] = [];
-  for (const candidate of candidates) {
-    if (items.length === PLACEMENT_ITEM_COUNT) break;
-    const item = itemFor(candidate, candidates, items.length * PLACEMENT_DISTRACTOR_COUNT, random);
-    if (item) items.push(item);
-  }
-  return items;
+  const chosen = candidates.slice(0, PLACEMENT_ITEM_COUNT);
+  const spare = candidates.slice(PLACEMENT_ITEM_COUNT);
+  let cursor = 0;
+  return chosen.map(({ headword, hint, glosses }) => {
+    const senses = new Set(glosses);
+    const distractors: string[] = [];
+    for (let read = 0; read < spare.length && distractors.length < PLACEMENT_DISTRACTOR_COUNT; read++) {
+      const gloss = spare[cursor]!.glosses[0]!;
+      cursor = (cursor + 1) % spare.length;
+      if (!senses.has(gloss)) distractors.push(gloss);
+    }
+    // The headword's own first gloss is one of its senses, so this never reads the item itself.
+    for (let index = 0; index < chosen.length && distractors.length < PLACEMENT_DISTRACTOR_COUNT; index++) {
+      const gloss = chosen[index]!.glosses[0]!;
+      if (!senses.has(gloss)) distractors.push(gloss);
+    }
+    const options = shuffled([glosses[0]!, ...distractors], random);
+    return { headword, hint, options, correct: options.indexOf(glosses[0]!) };
+  });
 }

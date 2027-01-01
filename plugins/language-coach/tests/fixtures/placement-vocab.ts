@@ -1,16 +1,16 @@
 /**
  * A small committed vocabulary for the placement-check tests, written into a scratch `vocab/` directory in
  * exactly the production loader's format (`en-US.json` for loadEn, `zh-CN.json` plus glosses for loadZh).
- * Every band holds 12 glossed candidates plus deliberate extras: band 1 also carries a headword whose first
- * gloss duplicates another's (dropped by the candidate rule), a gloss-less headword (never a candidate) and,
- * for zh-CN, a band-7 word the check must never serve. Glosses are English for zh-CN (CC-CEDICT style) and
+ * Every band holds 12 candidates except band 1, which holds the minimum of 11: two of its headwords share a
+ * first gloss (both dropped by the candidate rule) and one has no gloss (never a candidate). zh-CN also has
+ * band-7 words the check must never serve. Glosses are English for zh-CN (CC-CEDICT style) and
  * Chinese for en-US (ECDICT style).
  */
 export type EnVocabEntry = [string, number, string, string[]];
 
 export const PLACEMENT_EN_VOCAB = {
   entries: [
-    // Band 1: 12 candidates; "joyful" duplicates "happy"'s first gloss, "rain" carries no gloss.
+    // Band 1: 11 candidates; "happy" and "joyful" share a first gloss, "rain" carries no gloss.
     ["water", 1, "", ["水"]],
     ["hello", 1, "", ["你好"]],
     ["friend", 1, "", ["朋友"]],
@@ -70,7 +70,7 @@ export const PLACEMENT_EN_VOCAB = {
 };
 
 export const PLACEMENT_ZH_VOCAB = [
-  // Band 1: 12 candidates; 高兴 duplicates 快乐's first gloss (it sorts after it), 分钟 carries no gloss entry.
+  // Band 1: 11 candidates; 高兴 and 快乐 share a first gloss, 分钟 carries no gloss entry.
   ["水", "shuǐ", 1],
   ["朋友", "péng you", 1],
   ["学习", "xué xí", 1],
