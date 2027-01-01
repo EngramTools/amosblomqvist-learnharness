@@ -327,6 +327,20 @@ export class LearnerStore {
     this.commit(locale, { ...stored, words, passages: [...stored.passages, passage] });
   }
 
+  /** Set the working level and bank each missing headword as `known`, in one write; a banked word is never changed.
+   *  Returns the headwords it added, so the grade can report how many words became known. */
+  applyPlacement(locale: CoachLocale, workingLevel: number, headwords: string[]): string[] {
+    const stored = this.locales[locale] ?? { words: [], passages: [] };
+    const banked = new Set(stored.words.map(entry => entry.word));
+    const added = headwords.filter(word => !banked.has(word));
+    this.commit(locale, {
+      ...stored,
+      workingLevel,
+      words: [...stored.words, ...added.map(word => ({ word, status: "known" as const }))],
+    });
+    return added;
+  }
+
   private commit(locale: CoachLocale, next: StoredLocaleProfile): void {
     const locales = { ...this.locales, [locale]: next };
     writeStoredFile(this.directory, { locales, preferences: this.preferences });
